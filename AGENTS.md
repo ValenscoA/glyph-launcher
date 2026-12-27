@@ -1,0 +1,91 @@
+# AGENTS.md
+
+Persistent constraints for coding agents working on Glyph Launcher.
+
+## Mission
+
+Glyph is a Rune-first Minecraft launcher inspired by PrismLauncher. Rune owns launcher workflows, metadata resolution, instance state, download orchestration, argument construction, configuration, and extension logic. Rust is the native host and exists only where Rune or its official modules are insufficient, or where OS, security, cryptography, or performance requires native code.
+
+The project is pre-1.0 and the initial CLI proof of concept is the current milestone. Do not claim parity or unimplemented features as working.
+
+## Non-negotiable boundaries
+
+- Do not move launcher logic into Rust because it is easier there. Before adding a native binding, check `rune` and `rune-modules` `0.14.2` upstream source and document the limitation in `docs/ARCHITECTURE.md` and `docs/RESEARCH.md`.
+- Native modules are transport/OS/security primitives. They must not contain version resolution, rule evaluation, dependency resolution, download scheduling, instance policy, or launch-argument policy.
+- Keep `rune/` as the source of truth for launcher behavior. `src/` must remain a thin host plus native primitives.
+- Do not introduce Qt, Electron, C++, or a second scripting language.
+- Do not replace Rune modules that already work. Current deliberate choices:
+  - Use Rune `http`, `json`, `toml`, `time`, and `future` modules for metadata, config, concurrency, and parsing.
+  - Use `glyph::fs` because `rune_modules::fs` only exposes `read_to_string`.
+  - Use `glyph::net::download` because Rune's `http` client has no request timeout configuration and no streaming-to-file verification path.
+  - Use `glyph::process` because Rune's `process` module lacks `current_dir` and per-command environment control.
+  - Use `glyph::crypto`, `glyph::archive`, and `glyph::util::regex_is_match` because Rune has no first-party equivalents.
+  - Use `glyph::platform::java_candidates` only to enumerate OS-specific candidate executable paths; Rune probes and selects Java versions.
+- Keep the native API surface small and generic. New launcher-specific native functions need explicit justification and tests.
+
+## Repository layout
+
+- `rune/main.rn`: CLI entrypoint and top-level dispatch.
+- `rune/*.rn`: Rune launcher logic (rules, metadata, downloads, Java discovery, instances, launch, configuration, self-tests).
+- `src/host.rs`: Rune context construction, source loading, VM execution, host configuration, logging initialization.
+- `src/native/`: minimal native modules installed under `glyph::*`.
+- `docs/RESEARCH.md`: verified upstream findings and constraints.
+- `docs/ARCHITECTURE.md`: architectural decisions, boundaries, data flow, and known limitations.
+- `ROADMAP.md`: incremental milestones and acceptance criteria.
+- `tests/`: Rust integration tests for the CLI and Rune behavior.
+
+## Development workflow
+
+- Inspect the relevant Rune and PrismLauncher upstream source before relying on an API or format. Verify APIs against actual source, not memory.
+- Document significant architectural decisions in `docs/ARCHITECTURE.md` before implementing them.
+- Build and test after each meaningful step. Fix compilation errors and failing tests before moving on.
+- Before editing exported Rust symbols or shared contracts, check callers and update them in the same change.
+- Use `cargo fmt --check`, `cargo test`, and the Rune self-test before committing.
+- When changing launch/install behavior, run the narrow tests plus `glyph self-test`; when changing native code, run its unit tests.
+- Keep commits atomic and verified. Use Conventional Commits. Never commit credentials, access tokens, or build artifacts. Never force-push or rewrite shared history. Do not push without explicit approval.
+
+## Rune coding conventions
+
+- Keep Rune code in `rune/` and declare modules from `rune/main.rn` with `mod name;`. The host compiles `rune/main.rn` with Rune's `FileSourceLoader`.
+- Entrypoint signature is fixed by the host:
+  `pub async fn main(args, data_dir, launcher_version, launcher_name, mc_os, mc_arch, os_version)`
+  and must return an integer exit code (`0` success).
+- Use `Result` values and `?` for fallible flows. Return clear human-readable error strings; the top-level handler writes `error: ...` to stderr and exits non-zero.
+- Use Rune's `println!` for user output. Use `glyph::log::eprintln` for plain stderr because Rune `0.14.2` has no `eprintln!` macro. Use `glyph::log::{debug,info,warn,error}` for structured host logging.
+- Rune has no `mut` keyword; values are mutable by default. Avoid tuple/object destructuring patterns on dynamically typed values; access tuple fields with `.0`, `.1` and object entries with `entry.0`, `entry.1` to avoid compiler warnings.
+- `str::split` returns an iterator; call `.collect::<Vec>()` before indexing.
+- Native functions taking owned `String` or `Vec` can move/take Rune locals. Prefer borrowed parameters (`&str`) for sync native functions, and pass `.clone()` to native async functions that take owned values when the value is reused.
+- Never print, log, or serialize an access token. Dry-run launch output must always redact it.
+
+## Security rules
+
+- Never expose authentication tokens in logs, panics, errors, or diagnostics.
+- Until the account system is implemented, real launches require a complete session supplied through `GLYPH_MINECRAFT_*` environment variables. Do not add an offline-mode shortcut and present it as authenticated launching. `process-test` exercises process launching separately.
+- Strip `GLYPH_MINECRAFT_*` variables from child processes (enforced in `src/native/process.rs`). Note that Java requires the access token as a command-line argument, so it is visible in the process table for real launches; document this limitation.
+- Treat downloaded files and third-party Rune scripts as untrusted:
+  - Verify expected size and SHA-1 before atomic rename; write to a sibling temporary file first.
+  - Reject absolute paths, `..`, drive prefixes, and backslash traversal in archives; enforce entry and uncompressed-size limits.
+  - Validate version, instance, asset, and logging ids against a strict character allowlist before using them in paths.
+  - Use TLS (`rustls` via reqwest) with explicit connect, request, and download timeouts and bounded retries.
+- SHA-1 is used only because Mojang's metadata specifies it. Do not use it for authentication or new integrity protocols.
+- Third-party Rune extensions are not implemented. Future extensions must run in a separate VM with explicit capabilities/permissions, path scoping, instruction/memory budgets, and no implicit access to auth, process, or network modules. Native functions bypass Rune budgets unless they cooperate, so permission checks must live in the host/native boundary.
+
+## Licensing and attribution
+
+- Glyph is licensed `GPL-3.0-only` for compatibility with PrismLauncher (`GPL-3.0-only`) and the planned Slint GUI (`GPL-3.0-only` option). Rune is `MIT OR Apache-2.0`; Iced is `MIT`.
+- PrismLauncher source was inspected for architecture and format behavior only. Glyph is an independent implementation and must not copy PrismLauncher source code. If code is ever adapted, record the exact origin, authors, and license in `docs/RESEARCH.md` and the file header.
+- Respect upstream copyright and license notices. Do not remove license files or notices from dependencies.
+
+## Dependency policy
+
+- Pin Rune and Rune modules to the verified `0.14.2` release (`=0.14.2`) and commit `Cargo.lock`.
+- Prefer existing dependencies already required by Rune (`reqwest 0.12`, `tokio`, `serde_json`) over adding parallel stacks. Avoid duplicate major versions where practical.
+- Use audited, maintained crates for cryptography and archive handling (`sha1` from RustCrypto, `zip`). Keep crypto constrained to integrity verification until an auth design is reviewed.
+- Document compatibility requirements (`rust-version = "1.89"` in `Cargo.toml`; Rune `0.14.2` requires Rust 1.88).
+
+## Verification expectations
+
+- Rust unit tests cover native primitives: filesystem atomic writes, SHA-1, safe ZIP extraction, download verification, process capture, platform normalization, and Java candidate walking.
+- Rune self-tests (`glyph self-test`) cover rule evaluation, version range comparison, Java version parsing, placeholder substitution, config defaults/validation, and metadata/library plan construction.
+- CLI integration tests run the compiled binary against local fixtures where possible; live Mojang verification is documented separately and must not be required for ordinary `cargo test`.
+- Report only checks actually run. State unverified behavior explicitly.
