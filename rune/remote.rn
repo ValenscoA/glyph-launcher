@@ -1,26 +1,20 @@
 use glyph::log;
+use glyph::net;
 
 async fn fetch_once(url, timeout_secs) {
     let timeout = if timeout_secs > 0 { timeout_secs } else { 1 };
-    let request = http::get(url);
-    let deadline = time::sleep(time::Duration::from_secs(timeout));
-
-    select {
-        _ = deadline => Err(`timed out after ${timeout}s`),
-        outcome = request => match outcome {
-            Ok(response) => {
-                let status = response.status();
-                if status.is_success() {
-                    match response.text().await {
-                        Ok(text) => Ok(text),
-                        Err(error) => Err(`reading response failed: ${error}`),
-                    }
-                } else {
-                    Err(`HTTP ${status.as_u16()}`)
-                }
+    let outcome = net::request("GET", url.clone(), [], "", timeout).await;
+    match outcome {
+        Ok(response) => {
+            let status = response.0;
+            let text = response.1;
+            if status >= 200 && status < 300 {
+                Ok(text)
+            } else {
+                Err(`HTTP ${status}`)
             }
-            Err(error) => Err(`request failed: ${error}`),
-        },
+        }
+        Err(error) => Err(`request failed: ${error}`),
     }
 }
 
@@ -28,7 +22,7 @@ pub async fn fetch_text(url, timeout_secs, retries) {
     let tries = retries + 1;
     let attempt = 0;
     while attempt < tries {
-        let outcome = fetch_once(url, timeout_secs).await;
+        let outcome = fetch_once(url.clone(), timeout_secs).await;
         match outcome {
             Ok(text) => return Ok(text),
             Err(error) => {

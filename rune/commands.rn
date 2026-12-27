@@ -591,6 +591,9 @@ async fn cmd_launch(args, env, plan_only) {
     }
 
     let java_major = java_info["major"];
+    if base["native_jars"].len() > 0 {
+        let _repaired = download::prepare_natives(base["native_jars"], layout["instance_dir"])?;
+    }
     println!("{}", `Launching '${instance_name}' (Minecraft ${version_id}) with Java ${java_major}`);
     let java_exe = spec["java"];
     let command_args = spec["command_args"];

@@ -91,20 +91,26 @@ pub async fn load_version_json(config, entry, refresh) {
     let version_id = util::req_str(entry, "id")?;
     validate_version_id(version_id)?;
     let url = entry_url(entry)?;
-    let expected_sha1 = util::opt_str(entry, "sha1");
+    let expected_sha1 = util::req_str(entry, "sha1")?;
+    let hash_valid = glyph::util::regex_is_match("^[0-9a-fA-F]{40}$", expected_sha1)?;
+    if !hash_valid {
+        return Err(`version manifest entry for '${version_id}' has an invalid SHA-1`);
+    }
+    let expected_sha1 = expected_sha1.to_lowercase();
     let data_dir = util::req_str(config, "data_dir")?;
     let cache = version_cache_path(data_dir, version_id);
 
     if !refresh && fs::is_file(cache) {
         match fs::read_to_string(cache) {
             Ok(text) => {
-                let hash_ok = match expected_sha1 {
-                    Some(expected) => crypto::sha1_string(text) == expected.to_lowercase(),
-                    None => true,
-                };
-                if hash_ok {
+                if crypto::sha1_string(text) == expected_sha1 {
                     match json::from_string(text) {
-                        Ok(data) => return Ok(data),
+                        Ok(data) => {
+                            if data is Object && util::opt_str(data, "id") == Some(version_id) {
+                                return Ok(data);
+                            }
+                            log::warn(`cached version metadata id mismatch for ${version_id}; refreshing`);
+                        }
                         Err(error) => log::warn(`cached version metadata for ${version_id} is invalid: ${error}`),
                     }
                 } else {
@@ -118,15 +124,16 @@ pub async fn load_version_json(config, entry, refresh) {
     let timeout = util::req_i64(config, "http_timeout_secs")?;
     let retries = util::req_i64(config, "download_retries")?;
     let text = remote::fetch_text(url, timeout, retries).await?;
-    if let Some(expected) = expected_sha1 {
-        if crypto::sha1_string(text) != expected.to_lowercase() {
-            return Err(`SHA-1 mismatch for version metadata '${version_id}'`);
-        }
+    if crypto::sha1_string(text) != expected_sha1 {
+        return Err(`SHA-1 mismatch for version metadata '${version_id}'`);
     }
     let data = match json::from_string(text) {
         Ok(value) => value,
         Err(error) => return Err(`invalid version metadata JSON for '${version_id}': ${error}`),
     };
+    if !(data is Object) {
+        return Err(`invalid version metadata for '${version_id}': root must be an object`);
+    }
     if util::req_str(data, "id")? != version_id {
         return Err(`version metadata id mismatch: expected '${version_id}'`);
     }
@@ -137,22 +144,6 @@ pub async fn load_version_json(config, entry, refresh) {
 
 pub async fn load_version_for_instance(config, version_id) {
     validate_version_id(version_id)?;
-    let data_dir = util::req_str(config, "data_dir")?;
-    let cache = version_cache_path(data_dir, version_id);
-    if fs::is_file(cache) {
-        match fs::read_to_string(cache) {
-            Ok(text) => match json::from_string(text) {
-                Ok(data) => {
-                    if util::req_str(data, "id")? == version_id {
-                        return Ok(data);
-                    }
-                }
-                Err(error) => log::warn(`cached version metadata for ${version_id} is invalid: ${error}`),
-            },
-            Err(error) => log::warn(`cannot read cached version metadata for ${version_id}: ${error}`),
-        }
-    }
-
     let manifest = load_manifest(config, false).await?;
     let entry = find_version_entry(manifest, version_id)?;
     load_version_json(config, entry, false).await

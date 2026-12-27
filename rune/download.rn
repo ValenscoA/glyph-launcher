@@ -160,15 +160,14 @@ pub async fn download_all(downloads, config) {
 
     Ok(#{
         "total": total,
-        "verified": verified,
+        "verified": total,
         "downloaded": downloaded,
         "bytes_downloaded": bytes_downloaded,
         "failed": 0,
     })
 }
 
-pub fn ensure_natives_dirs(instance_dir) {
-    let natives_dir = fs::join_path(instance_dir, "natives");
+fn ensure_natives_subdirs(natives_dir) {
     fs::create_dir_all(natives_dir)?;
     for name in ["java", "jna", "lwjgl", "netty"] {
         fs::create_dir_all(fs::join_path(natives_dir, name))?;
@@ -176,14 +175,20 @@ pub fn ensure_natives_dirs(instance_dir) {
     Ok(natives_dir)
 }
 
-pub fn prepare_natives(native_jars, instance_dir) {
+pub fn ensure_natives_dirs(instance_dir) {
     let natives_dir = fs::join_path(instance_dir, "natives");
-    let temp_dir = fs::join_path(instance_dir, "natives.tmp");
-    if fs::is_dir(temp_dir) {
-        fs::remove_dir_all(temp_dir)?;
-    }
-    fs::create_dir_all(temp_dir)?;
+    ensure_natives_subdirs(natives_dir)
+}
 
+fn remove_path(path) {
+    if fs::is_dir(path) {
+        let _ = fs::remove_dir_all(path);
+    } else if fs::exists(path) {
+        let _ = fs::remove_file(path);
+    }
+}
+
+fn extract_native_jars(native_jars, temp_dir) {
     let extracted = 0;
     for jar in native_jars {
         let archive_path = util::req_str(jar, "path")?;
@@ -197,14 +202,77 @@ pub fn prepare_natives(native_jars, instance_dir) {
                 }
             }
         }
-        let count = archive::extract_zip(archive_path, temp_dir, excludes)?;
+        let count = archive::extract_zip(archive_path, temp_dir.clone(), excludes)?;
         extracted += count;
     }
-
-    if fs::is_dir(natives_dir) {
-        fs::remove_dir_all(natives_dir)?;
-    }
-    fs::rename(temp_dir, natives_dir)?;
-    ensure_natives_dirs(instance_dir)?;
     Ok(extracted)
+}
+
+pub fn prepare_natives(native_jars, instance_dir) {
+    let natives_dir = fs::join_path(instance_dir, "natives");
+    let temp_dir = fs::join_path(instance_dir, "natives.tmp");
+    let backup_dir = fs::join_path(instance_dir, "natives.old");
+
+    // Recover a previous interrupted swap before doing anything else.
+    if fs::exists(backup_dir) {
+        if !fs::exists(natives_dir) {
+            fs::rename(backup_dir.clone(), natives_dir.clone())?;
+        } else {
+            remove_path(backup_dir.clone());
+        }
+    }
+    if fs::exists(temp_dir) {
+        remove_path(temp_dir.clone());
+    }
+
+    // Modern versions have no legacy native jars; never erase LWJGL's extracted
+    // libraries or other runtime files from the natives directory.
+    if native_jars.len() == 0 {
+        ensure_natives_subdirs(natives_dir)?;
+        return Ok(0);
+    }
+
+    fs::create_dir_all(temp_dir.clone())?;
+    let extracted = match extract_native_jars(native_jars, temp_dir.clone()) {
+        Ok(value) => value,
+        Err(error) => {
+            remove_path(temp_dir.clone());
+            return Err(error);
+        }
+    };
+    if let Err(error) = ensure_natives_subdirs(temp_dir.clone()) {
+        remove_path(temp_dir.clone());
+        return Err(error);
+    }
+
+    let backed_up = false;
+    if fs::exists(natives_dir) {
+        if let Err(error) = fs::rename(natives_dir.clone(), backup_dir.clone()) {
+            remove_path(temp_dir.clone());
+            return Err(error);
+        }
+        backed_up = true;
+    }
+
+    match fs::rename(temp_dir.clone(), natives_dir.clone()) {
+        Ok(_) => {
+            if backed_up {
+                remove_path(backup_dir);
+            }
+            Ok(extracted)
+        }
+        Err(error) => {
+            if backed_up {
+                match fs::rename(backup_dir.clone(), natives_dir.clone()) {
+                    Ok(_) => {}
+                    Err(restore_error) => {
+                        remove_path(temp_dir.clone());
+                        return Err(`failed to install natives: ${error}; failed to restore backup: ${restore_error}`);
+                    }
+                }
+            }
+            remove_path(temp_dir);
+            Err(error)
+        }
+    }
 }

@@ -1,4 +1,4 @@
-use std::fs;
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -59,39 +59,95 @@ fn write_string(path: &str, contents: &str) -> io::Result<()> {
         }
     }
 
-    let tmp = temp_sibling(&path);
-    let result = (|| -> io::Result<()> {
-        let mut file = fs::File::create(&tmp)?;
+    let (tmp, mut file) = create_temp_sibling(&path)?;
+    let write_result = (|| -> io::Result<()> {
         file.write_all(contents.as_bytes())?;
         file.flush()?;
-        drop(file);
-
-        match fs::rename(&tmp, &path) {
-            Ok(()) => Ok(()),
-            Err(rename_error) => {
-                if path.exists() {
-                    fs::remove_file(&path)?;
-                    fs::rename(&tmp, &path).map_err(|_| rename_error)
-                } else {
-                    Err(rename_error)
-                }
-            }
-        }
+        file.sync_all()?;
+        Ok(())
     })();
+    drop(file);
+    if let Err(error) = write_result {
+        let _ = fs::remove_file(&tmp);
+        return Err(error);
+    }
 
+    let result = replace_file(&tmp, &path);
     if result.is_err() {
         let _ = fs::remove_file(&tmp);
     }
     result
 }
 
-fn temp_sibling(path: &Path) -> PathBuf {
+fn create_temp_sibling(path: &Path) -> io::Result<(PathBuf, File)> {
     let name = path
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("glyph");
-    let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    path.with_file_name(format!(".{name}.tmp-{}-{counter}", std::process::id()))
+    for _ in 0..100 {
+        let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let tmp = path.with_file_name(format!(".{name}.tmp-{}-{counter}", std::process::id()));
+        match OpenOptions::new().write(true).create_new(true).open(&tmp) {
+            Ok(file) => return Ok((tmp, file)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "could not create a unique temporary file",
+    ))
+}
+
+fn unique_backup_sibling(path: &Path) -> io::Result<PathBuf> {
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("glyph");
+    for _ in 0..100 {
+        let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let backup = path.with_file_name(format!(".{name}.bak-{}-{counter}", std::process::id()));
+        if fs::symlink_metadata(&backup).is_err() {
+            return Ok(backup);
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "could not create a unique backup path",
+    ))
+}
+
+fn replace_file(tmp: &Path, path: &Path) -> io::Result<()> {
+    match fs::rename(tmp, path) {
+        Ok(()) => Ok(()),
+        Err(rename_error) => {
+            if fs::symlink_metadata(path).is_err() {
+                return Err(rename_error);
+            }
+            let backup = unique_backup_sibling(path)?;
+            fs::rename(path, &backup)?;
+            match fs::rename(tmp, path) {
+                Ok(()) => {
+                    let _ = fs::remove_file(&backup);
+                    Ok(())
+                }
+                Err(replace_error) => {
+                    let restored = fs::rename(&backup, path);
+                    if restored.is_err() {
+                        return Err(io::Error::new(
+                            replace_error.kind(),
+                            format!(
+                                "cannot replace '{}': {replace_error}; failed to restore backup '{}'",
+                                path.display(),
+                                backup.display()
+                            ),
+                        ));
+                    }
+                    Err(replace_error)
+                }
+            }
+        }
+    }
 }
 
 fn exists(path: &str) -> bool {
@@ -166,6 +222,21 @@ mod tests {
         assert_eq!(read_to_string(&target.to_string_lossy()).unwrap(), "second");
         let entries = list_dir(&root.join("nested").to_string_lossy()).unwrap();
         assert_eq!(entries, vec![target.to_string_lossy().into_owned()]);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn creates_distinct_exclusive_temporary_files() {
+        let root = temp_root("exclusive");
+        let target = root.join("target.toml");
+        let (first_path, first) = create_temp_sibling(&target).unwrap();
+        let (second_path, second) = create_temp_sibling(&target).unwrap();
+        assert_ne!(first_path, second_path);
+        assert!(first_path.is_file());
+        assert!(second_path.is_file());
+        drop(first);
+        drop(second);
+        assert_eq!(list_dir(&root.to_string_lossy()).unwrap().len(), 2);
         fs::remove_dir_all(&root).unwrap();
     }
 

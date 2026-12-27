@@ -97,10 +97,13 @@ pub async fn probe(java_path) {
     }
 
     if major <= 0 {
-        let output = match process::run_captured(canonical.clone(), ["-version"], None, []).await {
+        let output = match process::run_captured(canonical.clone(), ["-version"], None, [], 10).await {
             Ok(value) => value,
             Err(error) => return Err(`cannot execute '${canonical}': ${error}`),
         };
+        if !output.1 {
+            return Err(`'${canonical} -version' exited with an unsuccessful status`);
+        }
         let combined = output.2 + "\n" + output.3;
         let discovered = match quoted_version(combined) {
             Some(value) => value,

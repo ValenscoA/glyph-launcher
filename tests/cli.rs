@@ -67,14 +67,18 @@ impl FixtureServer {
             handle: Some(handle),
         }
     }
-}
 
-impl Drop for FixtureServer {
-    fn drop(&mut self) {
+    fn stop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         if let Some(handle) = self.handle.take() {
             let _ = handle.join();
         }
+    }
+}
+
+impl Drop for FixtureServer {
+    fn drop(&mut self) {
+        self.stop();
     }
 }
 
@@ -225,6 +229,19 @@ fn run_glyph(
     command.output().expect("run glyph binary")
 }
 
+fn run_glyph_from_dir(cwd: &Path, data_dir: &Path, java_home: &Path, args: &[&str]) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_glyph"));
+    command
+        .current_dir(cwd)
+        .arg("--data-dir")
+        .arg(data_dir)
+        .args(args)
+        .env_remove("GLYPH_RUNE_DIR")
+        .env("JAVA_HOME", java_home)
+        .env("GLYPH_LOG", "warn");
+    command.output().expect("run glyph binary from custom cwd")
+}
+
 fn assert_success(output: &Output, context: &str) {
     assert!(
         output.status.success(),
@@ -236,6 +253,13 @@ fn assert_success(output: &Output, context: &str) {
 }
 
 fn build_fixture(server_base: &str, native_jar: Vec<u8>) -> (HashMap<String, Vec<u8>>, Value) {
+    build_fixture_with_native(server_base, Some(native_jar))
+}
+
+fn build_fixture_with_native(
+    server_base: &str,
+    native_jar: Option<Vec<u8>>,
+) -> (HashMap<String, Vec<u8>>, Value) {
     let mut routes = HashMap::new();
 
     let asset_one = b"abc".to_vec();
@@ -266,7 +290,41 @@ fn build_fixture(server_base: &str, native_jar: Vec<u8>) -> (HashMap<String, Vec
         library_bytes.clone(),
     );
     routes.insert("/logs/client.xml".to_string(), logging_bytes.clone());
-    routes.insert("/libraries/n/l/n.jar".to_string(), native_jar.clone());
+
+    let mut libraries = vec![
+        json!({
+            "name": "a:b:1",
+            "downloads": {"artifact": {
+                "path": "a/b/1/b-1.jar",
+                "url": format!("{server_base}/libraries/a/b/1/b-1.jar"),
+                "sha1": sha1_hex(&library_bytes),
+                "size": library_bytes.len()
+            }}
+        }),
+        json!({
+            "name": "osx:only:1",
+            "rules": [{"action": "allow", "os": {"name": "osx"}}],
+            "downloads": {"artifact": {
+                "path": "o/s/x.jar",
+                "url": format!("{server_base}/libraries/o/s/x.jar"),
+                "sha1": "e".repeat(40),
+                "size": 1
+            }}
+        }),
+    ];
+    if let Some(native_jar) = native_jar {
+        routes.insert("/libraries/n/l/n.jar".to_string(), native_jar.clone());
+        libraries.push(json!({
+            "name": "legacy:native:1",
+            "natives": {"linux": "natives-linux", "osx": "natives-macos", "windows": "natives-windows"},
+            "extract": {"exclude": ["META-INF/"]},
+            "downloads": {"classifiers": {
+                "natives-linux": {"path": "n/l/n.jar", "url": format!("{server_base}/libraries/n/l/n.jar"), "sha1": sha1_hex(&native_jar), "size": native_jar.len()},
+                "natives-macos": {"path": "n/l/n.jar", "url": format!("{server_base}/libraries/n/l/n.jar"), "sha1": sha1_hex(&native_jar), "size": native_jar.len()},
+                "natives-windows": {"path": "n/l/n.jar", "url": format!("{server_base}/libraries/n/l/n.jar"), "sha1": sha1_hex(&native_jar), "size": native_jar.len()}
+            }}
+        }));
+    }
 
     let version = json!({
         "id": "test-release",
@@ -316,37 +374,7 @@ fn build_fixture(server_base: &str, native_jar: Vec<u8>) -> (HashMap<String, Vec
                 {"rules": [{"action": "allow", "features": {"is_demo_user": true}}], "value": "--demo"}
             ]
         },
-        "libraries": [
-            {
-                "name": "a:b:1",
-                "downloads": {"artifact": {
-                    "path": "a/b/1/b-1.jar",
-                    "url": format!("{server_base}/libraries/a/b/1/b-1.jar"),
-                    "sha1": sha1_hex(&library_bytes),
-                    "size": library_bytes.len()
-                }}
-            },
-            {
-                "name": "osx:only:1",
-                "rules": [{"action": "allow", "os": {"name": "osx"}}],
-                "downloads": {"artifact": {
-                    "path": "o/s/x.jar",
-                    "url": format!("{server_base}/libraries/o/s/x.jar"),
-                    "sha1": "e".repeat(40),
-                    "size": 1
-                }}
-            },
-            {
-                "name": "legacy:native:1",
-                "natives": {"linux": "natives-linux", "osx": "natives-macos", "windows": "natives-windows"},
-                "extract": {"exclude": ["META-INF/"]},
-                "downloads": {"classifiers": {
-                    "natives-linux": {"path": "n/l/n.jar", "url": format!("{server_base}/libraries/n/l/n.jar"), "sha1": sha1_hex(&native_jar), "size": native_jar.len()},
-                    "natives-macos": {"path": "n/l/n.jar", "url": format!("{server_base}/libraries/n/l/n.jar"), "sha1": sha1_hex(&native_jar), "size": native_jar.len()},
-                    "natives-windows": {"path": "n/l/n.jar", "url": format!("{server_base}/libraries/n/l/n.jar"), "sha1": sha1_hex(&native_jar), "size": native_jar.len()}
-                }}
-            }
-        ]
+        "libraries": libraries
     });
     let version_bytes = serde_json::to_vec(&version).unwrap();
     routes.insert("/version.json".to_string(), version_bytes.clone());
@@ -538,6 +566,224 @@ fn fixture_install_verify_plan_and_tamper_recovery() {
     assert_eq!(fs::read(&object_one).unwrap(), b"abc");
 }
 
+#[test]
+fn cwd_rune_script_is_not_loaded() {
+    let temp = TempDir::new("cwd-rune");
+    let jdk = fake_jdk(&temp.path);
+    let cwd = temp.path.join("untrusted");
+    fs::create_dir_all(cwd.join("rune")).unwrap();
+    fs::write(
+        cwd.join("rune/main.rn"),
+        r#"use glyph::fs;
+
+pub async fn main(args, data_dir, launcher_version, launcher_name, mc_os, mc_arch, os_version) {
+    let _ = fs::write_string("HOSTILE_RUNE_MARKER", "executed");
+    0
+}
+"#,
+    )
+    .unwrap();
+
+    let data_dir = temp.path.join("data");
+    let output = run_glyph_from_dir(&cwd, &data_dir, &jdk, &["version"]);
+    assert_success(&output, "version from untrusted cwd");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Glyph 0.1.0"));
+    assert!(
+        !cwd.join("HOSTILE_RUNE_MARKER").exists(),
+        "cwd/rune/main.rn must not be executed"
+    );
+}
+
+#[test]
+fn tampered_version_cache_is_rejected_and_refetched() {
+    let temp = TempDir::new("version-cache");
+    let data_dir = temp.path.join("data");
+    let jdk = fake_jdk(&temp.path);
+    let native_jar = build_zip(&[("native/libtest.so", b"native-bytes")]);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let base_url = format!("http://{addr}");
+    let (routes, _) = build_fixture(&base_url, native_jar);
+    let mut server = FixtureServer::start(listener, routes);
+    write_fixture_config(&data_dir, &server.base_url);
+
+    let install = run_glyph(
+        &data_dir,
+        &jdk,
+        &["install", "test-release", "--instance", "fixture"],
+        &[],
+    );
+    assert_success(&install, "install before cache tamper");
+
+    let cache = data_dir.join("meta/versions/test-release.json");
+    let original = fs::read_to_string(&cache).unwrap();
+    assert!(original.contains("com.example.Main"));
+    let mut tampered: Value = serde_json::from_str(&original).unwrap();
+    tampered["mainClass"] = json!("evil.Main");
+    let tampered_bytes = serde_json::to_vec(&tampered).unwrap();
+
+    fs::write(&cache, &tampered_bytes).unwrap();
+    let repaired_plan = run_glyph(&data_dir, &jdk, &["plan", "fixture"], &[]);
+    assert_success(&repaired_plan, "plan with tampered cache and live server");
+    let repaired_stdout = String::from_utf8_lossy(&repaired_plan.stdout);
+    assert!(repaired_stdout.contains("com.example.Main"));
+    assert!(!repaired_stdout.contains("evil.Main"));
+    assert!(fs::read_to_string(&cache)
+        .unwrap()
+        .contains("com.example.Main"));
+
+    fs::write(&cache, &tampered_bytes).unwrap();
+    server.stop();
+    let offline_plan = run_glyph(&data_dir, &jdk, &["plan", "fixture"], &[]);
+    assert_eq!(offline_plan.status.code(), Some(1));
+    let offline_all = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&offline_plan.stdout),
+        String::from_utf8_lossy(&offline_plan.stderr)
+    );
+    assert!(!offline_all.contains("evil.Main"));
+    assert!(!offline_all.contains("Command (access token redacted)"));
+}
+
+#[test]
+fn modern_reinstall_preserves_natives_and_recovers_interrupted_swap() {
+    let temp = TempDir::new("natives-preserve");
+    let data_dir = temp.path.join("data");
+    let jdk = fake_jdk(&temp.path);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let base_url = format!("http://{addr}");
+    let (routes, _) = build_fixture_with_native(&base_url, None);
+    let server = FixtureServer::start(listener, routes);
+    write_fixture_config(&data_dir, &server.base_url);
+
+    let install = run_glyph(
+        &data_dir,
+        &jdk,
+        &["install", "test-release", "--instance", "modern"],
+        &[],
+    );
+    assert_success(&install, "install modern fixture");
+
+    let natives = data_dir.join("instances/modern/natives");
+    for dir in ["java", "jna", "lwjgl", "netty"] {
+        assert!(natives.join(dir).is_dir(), "missing natives/{dir}");
+    }
+    fs::write(natives.join("lwjgl/keep.so"), b"keep-me").unwrap();
+    fs::write(natives.join("modern.dat"), b"modern-data").unwrap();
+
+    // Simulate a crash between moving old natives aside and installing new ones.
+    fs::rename(&natives, data_dir.join("instances/modern/natives.old")).unwrap();
+    let recovered = run_glyph(
+        &data_dir,
+        &jdk,
+        &["install", "test-release", "--instance", "modern"],
+        &[],
+    );
+    assert_success(&recovered, "reinstall recovers interrupted swap");
+    assert_eq!(fs::read(natives.join("lwjgl/keep.so")).unwrap(), b"keep-me");
+    assert_eq!(
+        fs::read(natives.join("modern.dat")).unwrap(),
+        b"modern-data"
+    );
+    assert!(!data_dir.join("instances/modern/natives.old").exists());
+
+    let reinstall = run_glyph(
+        &data_dir,
+        &jdk,
+        &["install", "test-release", "--instance", "modern"],
+        &[],
+    );
+    assert_success(&reinstall, "reinstall modern fixture");
+    assert_eq!(fs::read(natives.join("lwjgl/keep.so")).unwrap(), b"keep-me");
+    assert_eq!(
+        fs::read(natives.join("modern.dat")).unwrap(),
+        b"modern-data"
+    );
+}
+
+#[test]
+fn failed_native_extraction_preserves_previous_natives() {
+    let temp = TempDir::new("natives-rollback");
+    let data_dir = temp.path.join("data");
+    let jdk = fake_jdk(&temp.path);
+
+    let good_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let good_base = format!("http://{}", good_listener.local_addr().unwrap());
+    let good_jar = build_zip(&[("native/libtest.so", b"good-native-bytes")]);
+    let (good_routes, _) = build_fixture(&good_base, good_jar);
+    let good_server = FixtureServer::start(good_listener, good_routes);
+    write_fixture_config(&data_dir, &good_server.base_url);
+    let install = run_glyph(
+        &data_dir,
+        &jdk,
+        &["install", "test-release", "--instance", "fixture"],
+        &[],
+    );
+    assert_success(&install, "install good fixture");
+
+    let natives = data_dir.join("instances/fixture/natives");
+    let sentinel = natives.join("sentinel.txt");
+    fs::write(&sentinel, b"old-natives").unwrap();
+
+    let bad_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let bad_base = format!("http://{}", bad_listener.local_addr().unwrap());
+    let bad_jar = build_zip(&[("../escape.txt", b"evil")]);
+    let (bad_routes, _) = build_fixture(&bad_base, bad_jar);
+    let bad_server = FixtureServer::start(bad_listener, bad_routes);
+    write_fixture_config(&data_dir, &bad_server.base_url);
+
+    let broken = run_glyph(
+        &data_dir,
+        &jdk,
+        &[
+            "install",
+            "test-release",
+            "--instance",
+            "fixture",
+            "--refresh",
+        ],
+        &[],
+    );
+    assert_eq!(broken.status.code(), Some(1));
+    assert_eq!(fs::read(&sentinel).unwrap(), b"old-natives");
+    assert_eq!(
+        fs::read(natives.join("native/libtest.so")).unwrap(),
+        b"good-native-bytes"
+    );
+    assert!(!data_dir.join("instances/fixture/natives.tmp").exists());
+    assert!(!data_dir.join("instances/fixture/natives.old").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn java_probe_rejects_failing_candidate() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = TempDir::new("java-probe");
+    let jdk = temp.path.join("broken-jdk");
+    fs::create_dir_all(jdk.join("bin")).unwrap();
+    let java = jdk.join("bin/java");
+    fs::write(
+        &java,
+        "#!/bin/sh\nprintf 'openjdk version \"17.0.1\"\\n' >&2\nexit 1\n",
+    )
+    .unwrap();
+    let mut permissions = fs::metadata(&java).unwrap().permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(&java, permissions).unwrap();
+
+    let output = run_glyph(
+        &temp.path.join("data"),
+        &jdk,
+        &["java", "--java", java.to_str().unwrap()],
+        &[],
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("unsuccessful status"), "stderr: {stderr}");
+}
+
 #[cfg(unix)]
 #[test]
 fn launch_runs_stub_java_with_session_and_strips_auth_env() {
@@ -560,6 +806,9 @@ fn launch_runs_stub_java_with_session_and_strips_auth_env() {
         &[],
     );
     assert_success(&install, "install for launch");
+    let extracted_native = data_dir.join("instances/fixture/natives/native/libtest.so");
+    assert_eq!(fs::read(&extracted_native).unwrap(), b"native-bytes");
+    fs::remove_file(&extracted_native).unwrap();
 
     let capture = temp.path.join("capture.txt");
     let token = "real-session-token-value";
@@ -573,6 +822,7 @@ fn launch_runs_stub_java_with_session_and_strips_auth_env() {
 
     let launch = run_glyph(&data_dir, &jdk, &["launch", "fixture"], &session_env);
     assert_success(&launch, "launch with stub java");
+    assert_eq!(fs::read(&extracted_native).unwrap(), b"native-bytes");
     let stdout = String::from_utf8_lossy(&launch.stdout);
     let stderr = String::from_utf8_lossy(&launch.stderr);
     assert!(!stdout.contains(token), "token leaked to stdout: {stdout}");

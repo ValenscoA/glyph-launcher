@@ -43,6 +43,7 @@ pub fn session_fields(session) {
         "xuid": xuid,
         "user_type": user_type,
         "client_id": client_id,
+        "session": "token:" + access_token + ":" + uuid,
     })
 }
 
@@ -61,6 +62,7 @@ pub fn redacted_auth(session) {
                 "xuid": fields.3,
                 "user_type": user_type,
                 "client_id": fields.5,
+                "session": "token:<redacted>:" + fields.1,
             };
         }
     }
@@ -71,6 +73,7 @@ pub fn redacted_auth(session) {
         "xuid": "",
         "user_type": "msa",
         "client_id": "",
+        "session": "token:<redacted>:<uuid>",
     }
 }
 
@@ -123,7 +126,7 @@ pub fn build_spec(version_json, config, platform_info, paths, instance_layout, b
         "auth_uuid": auth["uuid"],
         "auth_access_token": auth["access_token"],
         "auth_xuid": auth["xuid"],
-        "auth_session": auth["access_token"],
+        "auth_session": auth["session"],
         "user_type": auth["user_type"],
         "clientid": auth["client_id"],
         "user_properties": "{}",

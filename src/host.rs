@@ -138,16 +138,18 @@ fn parse_host_args() -> Result<(PathBuf, Vec<String>)> {
 fn locate_rune_dir() -> Result<PathBuf> {
     let mut candidates = Vec::new();
 
-    if let Ok(cwd) = env::current_dir() {
-        candidates.push(cwd.join("rune"));
-    }
     if let Ok(exe) = env::current_exe() {
         if let Some(dir) = exe.parent() {
             candidates.push(dir.join("rune"));
             candidates.push(dir.join("../share/glyph/rune"));
             candidates.push(dir.join("../rune"));
+            candidates.push(dir.join("../../rune"));
         }
     }
+    // Development builds may run from target/{debug,release}; the executable-relative
+    // candidate above covers that layout. Only retain the manifest path for debug builds,
+    // where trusting the build directory is acceptable and useful for cargo run/test.
+    #[cfg(debug_assertions)]
     candidates.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("rune"));
 
     for candidate in &candidates {

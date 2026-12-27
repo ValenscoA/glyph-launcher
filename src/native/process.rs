@@ -1,9 +1,13 @@
 use std::io;
 use std::process::Stdio;
+use std::time::Duration;
 
 use rune::{ContextError, Module};
+use tokio::io::AsyncReadExt;
 
 use crate::native::auth::AUTH_ENV_VARS;
+
+const MAX_CAPTURE_BYTES: usize = 64 * 1024;
 
 pub fn module() -> Result<Module, ContextError> {
     let mut m = Module::with_crate_item("glyph", ["process"])?;
@@ -51,6 +55,7 @@ async fn run_captured(
     args: Vec<String>,
     cwd: Option<String>,
     env: Vec<String>,
+    timeout_secs: i64,
 ) -> io::Result<(i64, bool, String, String)> {
     let mut command = build_command(program, args, cwd, env)?;
     command
@@ -59,11 +64,61 @@ async fn run_captured(
         .stderr(Stdio::piped())
         .kill_on_drop(true);
 
-    let output = command.output().await?;
-    let code = output.status.code().map(i64::from).unwrap_or(-1);
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    Ok((code, output.status.success(), stdout, stderr))
+    let mut child = command.spawn()?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| io::Error::other("captured stdout pipe missing"))?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| io::Error::other("captured stderr pipe missing"))?;
+    let limit = Duration::from_secs(timeout_secs.clamp(1, 300) as u64);
+    let capture = async {
+        let (stdout_result, stderr_result, status_result) =
+            tokio::join!(read_limited(stdout), read_limited(stderr), child.wait());
+        let (stdout, stdout_overflow) = stdout_result?;
+        let (stderr, stderr_overflow) = stderr_result?;
+        let status = status_result?;
+        if stdout_overflow || stderr_overflow {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("captured process output exceeded {MAX_CAPTURE_BYTES} bytes"),
+            ));
+        }
+        let code = status.code().map(i64::from).unwrap_or(-1);
+        let stdout = String::from_utf8_lossy(&stdout).into_owned();
+        let stderr = String::from_utf8_lossy(&stderr).into_owned();
+        Ok((code, status.success(), stdout, stderr))
+    };
+    match tokio::time::timeout(limit, capture).await {
+        Ok(result) => result,
+        Err(_) => {
+            let _ = child.kill().await;
+            Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "captured process timed out",
+            ))
+        }
+    }
+}
+
+async fn read_limited<R>(mut reader: R) -> io::Result<(Vec<u8>, bool)>
+where
+    R: tokio::io::AsyncRead + Unpin,
+{
+    let mut output = Vec::new();
+    let mut buffer = [0u8; 8 * 1024];
+    loop {
+        let read = reader.read(&mut buffer).await?;
+        if read == 0 {
+            return Ok((output, false));
+        }
+        if output.len().saturating_add(read) > MAX_CAPTURE_BYTES {
+            return Ok((output, true));
+        }
+        output.extend_from_slice(&buffer[..read]);
+    }
 }
 
 async fn run_inherited(
@@ -93,6 +148,7 @@ mod tests {
             vec!["-c".to_string(), "printf glyph".to_string()],
             None,
             Vec::new(),
+            10,
         )
         .await
         .expect("spawn sh");
@@ -108,9 +164,43 @@ mod tests {
             vec!["-c".to_string(), "true".to_string()],
             None,
             vec!["NOT_A_PAIR".to_string()],
+            10,
         )
         .await
         .expect_err("malformed env must fail");
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+    }
+
+    #[tokio::test]
+    async fn times_out_long_running_processes() {
+        let started = std::time::Instant::now();
+        let error = run_captured(
+            "sh".to_string(),
+            vec!["-c".to_string(), "sleep 5".to_string()],
+            None,
+            Vec::new(),
+            1,
+        )
+        .await
+        .expect_err("sleep should time out");
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert!(started.elapsed() < Duration::from_secs(4));
+    }
+
+    #[tokio::test]
+    async fn rejects_oversized_captured_output() {
+        let error = run_captured(
+            "sh".to_string(),
+            vec![
+                "-c".to_string(),
+                "head -c 200000 /dev/zero | tr '\\0' x".to_string(),
+            ],
+            None,
+            Vec::new(),
+            10,
+        )
+        .await
+        .expect_err("large output should be rejected");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
     }
 }

@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use reqwest::header::ACCEPT_ENCODING;
+use reqwest::Method;
 use rune::{ContextError, Module};
 use sha1::{Digest, Sha1};
 use tokio::io::AsyncWriteExt;
@@ -25,6 +26,8 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 pub fn module() -> Result<Module, ContextError> {
     let mut m = Module::with_crate_item("glyph", ["net"])?;
     m.function("download", download).build()?;
+    m.function("request", request).build()?;
+    m.function("form_encode", form_encode).build()?;
     Ok(m)
 }
 
@@ -56,10 +59,16 @@ async fn download(
     }
 
     let destination = PathBuf::from(destination);
-    let tmp = temp_sibling(&destination);
+    if let Some(parent) = destination.parent() {
+        if !parent.as_os_str().is_empty() {
+            tokio::fs::create_dir_all(parent).await?;
+        }
+    }
+    let (tmp, file) = create_temp_file(&destination).await?;
     let result = download_to(
         &url,
         &tmp,
+        file,
         &destination,
         &expected_sha1,
         expected_size,
@@ -76,6 +85,7 @@ async fn download(
 async fn download_to(
     url: &str,
     tmp: &Path,
+    file: tokio::fs::File,
     destination: &Path,
     expected_sha1: &str,
     expected_size: i64,
@@ -105,13 +115,6 @@ async fn download_to(
         }
     }
 
-    if let Some(parent) = destination.parent() {
-        if !parent.as_os_str().is_empty() {
-            tokio::fs::create_dir_all(parent).await?;
-        }
-    }
-
-    let file = tokio::fs::File::create(tmp).await?;
     let mut writer = tokio::io::BufWriter::with_capacity(64 * 1024, file);
     let mut hasher = Sha1::new();
     let mut total: i64 = 0;
@@ -157,30 +160,221 @@ async fn download_to(
         ));
     }
 
-    match tokio::fs::rename(tmp, destination).await {
-        Ok(()) => {}
-        Err(rename_error) => {
-            if tokio::fs::try_exists(destination).await.unwrap_or(false) {
-                tokio::fs::remove_file(destination).await?;
-                tokio::fs::rename(tmp, destination)
-                    .await
-                    .map_err(|_| rename_error)?;
-            } else {
-                return Err(rename_error);
-            }
-        }
-    }
+    replace_file(tmp, destination).await?;
 
     Ok(total)
 }
 
-fn temp_sibling(path: &Path) -> PathBuf {
+async fn create_temp_file(path: &Path) -> io::Result<(PathBuf, tokio::fs::File)> {
     let name = path
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("glyph");
-    let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    path.with_file_name(format!(".{name}.tmp-{}-{counter}", std::process::id()))
+    for _ in 0..100 {
+        let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let tmp = path.with_file_name(format!(".{name}.tmp-{}-{counter}", std::process::id()));
+        match tokio::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+            .await
+        {
+            Ok(file) => return Ok((tmp, file)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "could not create a unique temporary file",
+    ))
+}
+
+async fn unique_backup_path(path: &Path) -> io::Result<PathBuf> {
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("glyph");
+    for _ in 0..100 {
+        let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let backup = path.with_file_name(format!(".{name}.bak-{}-{counter}", std::process::id()));
+        if !tokio::fs::try_exists(&backup).await.unwrap_or(false) {
+            return Ok(backup);
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "could not create a unique backup path",
+    ))
+}
+
+async fn replace_file(tmp: &Path, destination: &Path) -> io::Result<()> {
+    match tokio::fs::rename(tmp, destination).await {
+        Ok(()) => Ok(()),
+        Err(rename_error) => {
+            if !tokio::fs::try_exists(destination).await.unwrap_or(false) {
+                return Err(rename_error);
+            }
+            let backup = unique_backup_path(destination).await?;
+            tokio::fs::rename(destination, &backup).await?;
+            match tokio::fs::rename(tmp, destination).await {
+                Ok(()) => {
+                    let _ = tokio::fs::remove_file(&backup).await;
+                    Ok(())
+                }
+                Err(replace_error) => {
+                    let restored = tokio::fs::rename(&backup, destination).await;
+                    if restored.is_err() {
+                        return Err(io::Error::new(
+                            replace_error.kind(),
+                            format!(
+                                "cannot replace '{}': {replace_error}; failed to restore backup '{}'",
+                                destination.display(),
+                                backup.display()
+                            ),
+                        ));
+                    }
+                    Err(replace_error)
+                }
+            }
+        }
+    }
+}
+
+const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+
+async fn request(
+    method: String,
+    url: String,
+    headers: Vec<String>,
+    body: String,
+    timeout_secs: i64,
+) -> io::Result<(i64, String)> {
+    request_with_limit(
+        &method,
+        &url,
+        &headers,
+        &body,
+        timeout_secs,
+        MAX_RESPONSE_BYTES,
+    )
+    .await
+}
+
+async fn request_with_limit(
+    method: &str,
+    url: &str,
+    headers: &[String],
+    body: &str,
+    timeout_secs: i64,
+    max_bytes: usize,
+) -> io::Result<(i64, String)> {
+    if max_bytes == 0 || max_bytes > MAX_RESPONSE_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("response byte limit must be between 1 and {MAX_RESPONSE_BYTES}"),
+        ));
+    }
+    if headers.len() > 32 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "too many HTTP headers",
+        ));
+    }
+    let method = match method {
+        "GET" => Method::GET,
+        "POST" => Method::POST,
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "unsupported HTTP method; expected GET or POST",
+            ))
+        }
+    };
+    let is_get = method == Method::GET;
+    let mut builder = client()?
+        .request(method, url)
+        .header(ACCEPT_ENCODING, "identity")
+        .timeout(Duration::from_secs(timeout_secs.clamp(1, 3600) as u64));
+    for entry in headers {
+        if entry.len() > 8192 || entry.contains('\r') || entry.contains('\n') {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid HTTP header",
+            ));
+        }
+        let Some((name, value)) = entry.split_once(':') else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "HTTP headers must use 'Name: value'",
+            ));
+        };
+        let name = name.trim();
+        let value = value.trim();
+        if name.is_empty()
+            || name.bytes().any(|byte| byte <= 0x20 || byte >= 0x7f)
+            || value.contains('\0')
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid HTTP header",
+            ));
+        }
+        builder = builder.header(name, value);
+    }
+    if !is_get || !body.is_empty() {
+        builder = builder.body(body.to_owned());
+    }
+
+    let mut response = builder
+        .send()
+        .await
+        .map_err(|error| io::Error::other(format!("request failed for {url}: {error}")))?;
+    let status = i64::from(response.status().as_u16());
+    if let Some(length) = response.content_length() {
+        if length > max_bytes as u64 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("response from {url} exceeds the {max_bytes}-byte limit"),
+            ));
+        }
+    }
+    let mut bytes: Vec<u8> = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|error| io::Error::other(format!("response read failed for {url}: {error}")))?
+    {
+        if bytes.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("response from {url} exceeds the {max_bytes}-byte limit"),
+            ));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let text = String::from_utf8(bytes).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("response from {url} is not valid UTF-8"),
+        )
+    })?;
+    Ok((status, text))
+}
+
+fn form_encode(value: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(value.len());
+    for &byte in value.as_bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(byte as char);
+        } else {
+            out.push('%');
+            out.push(HEX[(byte >> 4) as usize] as char);
+            out.push(HEX[(byte & 0x0f) as usize] as char);
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -291,6 +485,61 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
         assert!(!destination.exists());
         assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn request_reports_status_and_enforces_response_limit() {
+        let body = b"hello";
+        let url = serve_once(http_response("200 OK", body)).await;
+        let error = request_with_limit("GET", &url, &[], "", 10, 4)
+            .await
+            .expect_err("oversized response must fail");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+
+        let url = serve_once(http_response("404 Not Found", b"missing")).await;
+        let (status, text) = request("GET".to_string(), url, Vec::new(), String::new(), 10)
+            .await
+            .unwrap();
+        assert_eq!(status, 404);
+        assert_eq!(text, "missing");
+    }
+
+    #[tokio::test]
+    async fn request_rejects_unsafe_headers_without_sending() {
+        let error = request(
+            "POST".to_string(),
+            "http://127.0.0.1:1/never".to_string(),
+            vec!["X-Test: value\r\nInjected: yes".to_string()],
+            String::new(),
+            1,
+        )
+        .await
+        .expect_err("newline in header must fail");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+    }
+
+    #[test]
+    fn form_encodes_oauth_values() {
+        assert_eq!(form_encode("abcXYZ019-_.~"), "abcXYZ019-_.~");
+        assert_eq!(
+            form_encode("XboxLive.signin offline_access"),
+            "XboxLive.signin%20offline_access"
+        );
+        assert_eq!(form_encode("a b+c/✓"), "a%20b%2Bc%2F%E2%9C%93");
+    }
+
+    #[tokio::test]
+    async fn creates_distinct_exclusive_temporary_files() {
+        let root = temp_dir("temp-exclusive");
+        let destination = root.join("file.bin");
+        let (first_path, first) = create_temp_file(&destination).await.unwrap();
+        let (second_path, second) = create_temp_file(&destination).await.unwrap();
+        assert_ne!(first_path, second_path);
+        assert!(first_path.is_file());
+        assert!(second_path.is_file());
+        drop(first);
+        drop(second);
         std::fs::remove_dir_all(&root).unwrap();
     }
 

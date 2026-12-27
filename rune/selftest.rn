@@ -102,6 +102,9 @@ pub fn run(data_dir) {
     check(counter, is_err(util::validate_id("../escape", "instance name")), "traversal id rejected")?;
     check(counter, util::safe_relative_path("a/b/c.jar")? == "a/b/c.jar", "safe relative path accepted")?;
     check(counter, is_err(util::safe_relative_path("../evil")), "parent relative path rejected")?;
+    check(counter, is_err(util::safe_relative_path("C:evil.jar")), "drive-prefixed relative path rejected")?;
+    check(counter, is_err(util::safe_relative_path("a/C:evil.jar")), "nested drive prefix rejected")?;
+    check(counter, is_err(util::safe_relative_path("a/b\0c.jar")), "control character path rejected")?;
     check(counter, util::url_join("https://example.invalid/base/", "x") == "https://example.invalid/base/x", "url join trailing slash")?;
     check(counter, util::url_join("https://example.invalid/base", "x") == "https://example.invalid/base/x", "url join no trailing slash")?;
     let defaults = config::defaults(root);
@@ -119,6 +122,10 @@ pub fn run(data_dir) {
     let valid_session = ("token-value", "0123456789abcdef0123456789abcdef", "Steve", "", "", "");
     let session_ok = launch::session_fields(valid_session)?;
     check(counter, session_ok["user_type"] == "msa", "default session user type")?;
+    check(counter, session_ok["session"] == "token:token-value:0123456789abcdef0123456789abcdef", "legacy auth_session token format")?;
+    let redacted_session = launch::redacted_auth(Some(valid_session));
+    check(counter, redacted_session["session"] == "token:<redacted>:0123456789abcdef0123456789abcdef", "dry-run auth_session redaction")?;
+    check(counter, !redacted_session["session"].contains("token-value"), "dry-run session omits raw token")?;
     let bad_session = ("token-value", "not-a-uuid", "Steve", "", "", "");
     check(counter, is_err(launch::session_fields(bad_session)), "invalid session UUID rejected")?;
 
@@ -280,6 +287,7 @@ pub fn run(data_dir) {
         "xuid": "",
         "user_type": "msa",
         "client_id": "",
+        "session": "token:<redacted>:0123456789abcdef0123456789abcdef",
     };
     let spec_cfg = config::defaults(root);
     let options = #{"width": 854, "height": 480};
@@ -313,12 +321,14 @@ pub fn run(data_dir) {
         "mainClass": "com.example.LegacyMain",
         "assetIndex": #{"id": "legacy-assets", "url": "http://example.invalid/a.json", "sha1": "1111111111111111111111111111111111111111", "size": 1},
         "downloads": #{"client": #{"url": "http://example.invalid/c.jar", "sha1": "2222222222222222222222222222222222222222", "size": 1}},
-        "minecraftArguments": "--username ${auth_player_name} --gameDir ${game_directory}",
+        "minecraftArguments": "--username ${auth_player_name} --gameDir ${game_directory} --session ${auth_session}",
         "libraries": [],
     };
     let legacy_base = metadata::build_base_plan(legacy, paths, platform_ctx)?;
-    let legacy_spec = launch::build_spec(legacy, spec_cfg, platform_info, paths, layout, legacy_base, "/usr/bin/java", auth, #{ "width": 0, "height": 0 })?;
-    check(counter, has_string(legacy_spec["game_args"], "--username") && has_string(legacy_spec["game_args"], "TestPlayer"), "legacy minecraftArguments parsed")?;
+    let legacy_auth = launch::session_fields(valid_session)?;
+    let legacy_spec = launch::build_spec(legacy, spec_cfg, platform_info, paths, layout, legacy_base, "/usr/bin/java", legacy_auth, #{ "width": 0, "height": 0 })?;
+    check(counter, has_string(legacy_spec["game_args"], "--username") && has_string(legacy_spec["game_args"], "Steve"), "legacy minecraftArguments parsed")?;
+    check(counter, has_string(legacy_spec["game_args"], "token:token-value:0123456789abcdef0123456789abcdef"), "legacy auth_session substituted")?;
 
     if fs::is_dir(root) {
         fs::remove_dir_all(root)?;

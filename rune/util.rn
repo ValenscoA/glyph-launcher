@@ -111,8 +111,17 @@ pub fn validate_id(value, label) {
 }
 
 pub fn safe_relative_path(relative) {
-    if relative.is_empty() || relative.starts_with("/") || relative.contains("\\") {
+    if relative.is_empty() || relative.starts_with("/") || relative.contains("\\") || relative.contains(":") {
         return Err(`unsafe relative path: '${relative}'`);
+    }
+    let bytes = relative.as_bytes();
+    let index = 0;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if byte < 32 || byte == 127 {
+            return Err(`unsafe relative path: '${relative}'`);
+        }
+        index += 1;
     }
     for part in relative.split("/") {
         if part.is_empty() || part == "." || part == ".." {

@@ -1,4 +1,4 @@
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
@@ -49,6 +49,12 @@ fn extract_zip(
                 format!("unsafe path in archive: {raw_name}"),
             )
         })?;
+        if entry.is_symlink() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("symbolic link entry in archive: {raw_name}"),
+            ));
+        }
 
         if clean.as_os_str().is_empty() {
             continue;
@@ -81,8 +87,29 @@ fn extract_zip(
         if let Some(parent) = output.parent() {
             fs::create_dir_all(parent)?;
         }
-        let mut out = File::create(&output)?;
-        io::copy(&mut entry, &mut out)?;
+        let mut out = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&output)
+            .map_err(|error| {
+                io::Error::new(
+                    error.kind(),
+                    format!(
+                        "cannot create extracted file '{}': {error}",
+                        output.display()
+                    ),
+                )
+            })?;
+        let copied = io::copy(&mut entry, &mut out)?;
+        if copied != entry.size() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "archive entry '{raw_name}' size mismatch: expected {}, extracted {copied}",
+                    entry.size()
+                ),
+            ));
+        }
         extracted += 1;
     }
 
@@ -99,20 +126,41 @@ fn safe_relative_path(name: &str) -> Option<PathBuf> {
     if path.is_absolute() || normalized.starts_with('/') {
         return None;
     }
-    let bytes = normalized.as_bytes();
-    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+    if normalized.bytes().any(|byte| byte < 0x20 || byte == 0x7f) || normalized.contains(':') {
         return None;
     }
 
     let mut clean = PathBuf::new();
     for component in path.components() {
         match component {
-            Component::Normal(part) => clean.push(part),
+            Component::Normal(part) => {
+                let text = part.to_str()?;
+                if is_windows_unsafe_component(text) {
+                    return None;
+                }
+                clean.push(part);
+            }
             Component::CurDir => {}
             Component::ParentDir | Component::RootDir | Component::Prefix(_) => return None,
         }
     }
     Some(clean)
+}
+
+fn is_windows_unsafe_component(component: &str) -> bool {
+    if component.ends_with('.') || component.ends_with(' ') {
+        return true;
+    }
+    let stem = component
+        .split('.')
+        .next()
+        .unwrap_or(component)
+        .to_ascii_uppercase();
+    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (stem.len() == 4
+            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.as_bytes()[3].is_ascii_digit()
+            && stem.as_bytes()[3] != b'0')
 }
 
 #[cfg(test)]
@@ -145,6 +193,13 @@ mod tests {
             Some(PathBuf::from("a").join("b"))
         );
         assert!(safe_relative_path("").is_none());
+        assert!(safe_relative_path("C:evil.dll").is_none());
+        assert!(safe_relative_path("a/C:evil.dll").is_none());
+        assert!(safe_relative_path("a/b\0c").is_none());
+        assert!(safe_relative_path("CON").is_none());
+        assert!(safe_relative_path("nested/aux.txt").is_none());
+        assert!(safe_relative_path("trailing.").is_none());
+        assert!(safe_relative_path("trailing ").is_none());
     }
 
     #[test]
@@ -177,6 +232,54 @@ mod tests {
         );
         assert!(!out.join("META-INF/MANIFEST.MF").exists());
         assert!(!out.join("skip/ignored.txt").exists());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn rejects_symlink_entries() {
+        let root =
+            std::env::temp_dir().join(format!("glyph-archive-symlink-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let archive_path = root.join("symlink.zip");
+        let cursor = Cursor::new(Vec::new());
+        let mut writer = zip::ZipWriter::new(cursor);
+        let options =
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        writer.add_symlink("link", "/etc/passwd", options).unwrap();
+        let bytes = writer.finish().unwrap().into_inner();
+        fs::write(&archive_path, bytes).unwrap();
+        let out = root.join("out");
+        let error = extract_zip(
+            &archive_path.to_string_lossy(),
+            &out.to_string_lossy(),
+            Vec::new(),
+        )
+        .expect_err("symlink entry must be rejected");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(!out.join("link").exists());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn rejects_existing_destination_files_without_overwriting() {
+        let root =
+            std::env::temp_dir().join(format!("glyph-archive-existing-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let archive_path = root.join("existing.zip");
+        fs::write(&archive_path, build_zip(&[("same.txt", b"from-archive")])).unwrap();
+        let out = root.join("out");
+        fs::create_dir_all(&out).unwrap();
+        fs::write(out.join("same.txt"), b"preexisting").unwrap();
+        let error = extract_zip(
+            &archive_path.to_string_lossy(),
+            &out.to_string_lossy(),
+            Vec::new(),
+        )
+        .expect_err("existing destination file must not be overwritten");
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(out.join("same.txt")).unwrap(), b"preexisting");
         fs::remove_dir_all(&root).unwrap();
     }
 
