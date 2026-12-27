@@ -1,0 +1,166 @@
+use crate::remote;
+use crate::util;
+use glyph::crypto;
+use glyph::fs;
+use glyph::log;
+
+pub fn validate_version_id(id) {
+    if id == "" || id == "." || id == ".." {
+        return Err(`invalid version id '${id}'`);
+    }
+    let valid = glyph::util::regex_is_match("^[A-Za-z0-9._-]+$", id)?;
+    if !valid {
+        return Err(`invalid version id '${id}'`);
+    }
+    Ok(id)
+}
+
+pub fn cache_path(data_dir) {
+    let meta = fs::join_path(data_dir, "meta");
+    fs::join_path(meta, "version_manifest_v2.json")
+}
+
+pub fn version_cache_path(data_dir, version_id) {
+    let meta = fs::join_path(data_dir, "meta");
+    let versions = fs::join_path(meta, "versions");
+    fs::join_path(versions, `${version_id}.json`)
+}
+
+pub fn entry_url(entry) {
+    util::req_str(entry, "url")
+}
+
+fn validate_manifest(data) {
+    let latest = util::req_obj(data, "latest")?;
+    let _release = util::req_str(latest, "release")?;
+    let _snapshot = util::req_str(latest, "snapshot")?;
+    let versions = util::req_vec(data, "versions")?;
+    if versions.len() == 0 {
+        return Err("version manifest has no versions");
+    }
+    Ok(data)
+}
+
+pub async fn load_manifest(config, refresh) {
+    let data_dir = util::req_str(config, "data_dir")?;
+    let cache = cache_path(data_dir);
+    if !refresh && fs::is_file(cache) {
+        match fs::read_to_string(cache) {
+            Ok(text) => match json::from_string(text) {
+                Ok(data) => match validate_manifest(data) {
+                    Ok(valid) => return Ok(valid),
+                    Err(error) => log::warn(`ignoring invalid cached manifest: ${error}`),
+                },
+                Err(error) => log::warn(`ignoring unreadable cached manifest: ${error}`),
+            },
+            Err(error) => log::warn(`cannot read cached manifest: ${error}`),
+        }
+    }
+
+    let url = util::req_str(config, "manifest_url")?;
+    let timeout = util::req_i64(config, "http_timeout_secs")?;
+    let retries = util::req_i64(config, "download_retries")?;
+    let text = remote::fetch_text(url, timeout, retries).await?;
+    let data = match json::from_string(text) {
+        Ok(value) => value,
+        Err(error) => return Err(`invalid version manifest JSON from '${url}': ${error}`),
+    };
+    let valid = validate_manifest(data)?;
+    fs::write_string(cache, text)?;
+    log::info(`cached version manifest from ${url}`);
+    Ok(valid)
+}
+
+pub fn resolve_version_id(manifest, requested) {
+    let wanted = requested.trim();
+    if wanted == "" || wanted == "latest-release" {
+        return Ok(manifest["latest"]["release"]);
+    }
+    if wanted == "latest-snapshot" {
+        return Ok(manifest["latest"]["snapshot"]);
+    }
+    Ok(wanted)
+}
+
+pub fn find_version_entry(manifest, requested) {
+    let version_id = resolve_version_id(manifest, requested)?;
+    validate_version_id(version_id)?;
+    let versions = util::req_vec(manifest, "versions")?;
+    for entry in versions {
+        if entry["id"] == version_id {
+            return Ok(entry);
+        }
+    }
+    Err(`version '${version_id}' was not found in the version manifest`)
+}
+
+pub async fn load_version_json(config, entry, refresh) {
+    let version_id = util::req_str(entry, "id")?;
+    validate_version_id(version_id)?;
+    let url = entry_url(entry)?;
+    let expected_sha1 = util::opt_str(entry, "sha1");
+    let data_dir = util::req_str(config, "data_dir")?;
+    let cache = version_cache_path(data_dir, version_id);
+
+    if !refresh && fs::is_file(cache) {
+        match fs::read_to_string(cache) {
+            Ok(text) => {
+                let hash_ok = match expected_sha1 {
+                    Some(expected) => crypto::sha1_string(text) == expected.to_lowercase(),
+                    None => true,
+                };
+                if hash_ok {
+                    match json::from_string(text) {
+                        Ok(data) => return Ok(data),
+                        Err(error) => log::warn(`cached version metadata for ${version_id} is invalid: ${error}`),
+                    }
+                } else {
+                    log::warn(`cached version metadata SHA-1 mismatch for ${version_id}; refreshing`);
+                }
+            }
+            Err(error) => log::warn(`cannot read cached version metadata for ${version_id}: ${error}`),
+        }
+    }
+
+    let timeout = util::req_i64(config, "http_timeout_secs")?;
+    let retries = util::req_i64(config, "download_retries")?;
+    let text = remote::fetch_text(url, timeout, retries).await?;
+    if let Some(expected) = expected_sha1 {
+        if crypto::sha1_string(text) != expected.to_lowercase() {
+            return Err(`SHA-1 mismatch for version metadata '${version_id}'`);
+        }
+    }
+    let data = match json::from_string(text) {
+        Ok(value) => value,
+        Err(error) => return Err(`invalid version metadata JSON for '${version_id}': ${error}`),
+    };
+    if util::req_str(data, "id")? != version_id {
+        return Err(`version metadata id mismatch: expected '${version_id}'`);
+    }
+    fs::write_string(cache, text)?;
+    log::info(`cached version metadata ${version_id}`);
+    Ok(data)
+}
+
+pub async fn load_version_for_instance(config, version_id) {
+    validate_version_id(version_id)?;
+    let data_dir = util::req_str(config, "data_dir")?;
+    let cache = version_cache_path(data_dir, version_id);
+    if fs::is_file(cache) {
+        match fs::read_to_string(cache) {
+            Ok(text) => match json::from_string(text) {
+                Ok(data) => {
+                    if util::req_str(data, "id")? == version_id {
+                        return Ok(data);
+                    }
+                }
+                Err(error) => log::warn(`cached version metadata for ${version_id} is invalid: ${error}`),
+            },
+            Err(error) => log::warn(`cannot read cached version metadata for ${version_id}: ${error}`),
+        }
+    }
+
+    let manifest = load_manifest(config, false).await?;
+    let entry = find_version_entry(manifest, version_id)?;
+    load_version_json(config, entry, false).await
+}

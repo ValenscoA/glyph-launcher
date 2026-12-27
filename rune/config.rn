@@ -1,0 +1,133 @@
+use crate::util;
+use glyph::fs;
+
+pub fn defaults(data_dir) {
+    #{
+        "data_dir": data_dir,
+        "manifest_url": "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json",
+        "resource_base_url": "https://resources.download.minecraft.net",
+        "download_concurrency": 16,
+        "download_retries": 3,
+        "http_timeout_secs": 30,
+        "download_timeout_secs": 300,
+        "java_path": "",
+        "jvm_args": [],
+        "verify_on_launch": true,
+    }
+}
+
+pub fn config_path(data_dir) {
+    fs::join_path(data_dir, "config.toml")
+}
+
+pub fn load(data_dir) {
+    let config = defaults(data_dir);
+    let path = config_path(data_dir);
+    if !fs::is_file(path) {
+        return Ok(config);
+    }
+
+    let text = match fs::read_to_string(path) {
+        Ok(value) => value,
+        Err(error) => return Err(`cannot read config '${path}': ${error}`),
+    };
+    let parsed = match toml::from_string(text) {
+        Ok(value) => value,
+        Err(error) => return Err(`invalid TOML in '${path}': ${error}`),
+    };
+    if !(parsed is Object) {
+        return Err(`invalid config '${path}': root must be a table`);
+    }
+
+    if parsed.contains_key("manifest_url") {
+        config["manifest_url"] = util::req_str(parsed, "manifest_url")?;
+    }
+    if parsed.contains_key("resource_base_url") {
+        config["resource_base_url"] = util::req_str(parsed, "resource_base_url")?;
+    }
+    if parsed.contains_key("download_concurrency") {
+        config["download_concurrency"] = util::req_i64(parsed, "download_concurrency")?;
+    }
+    if parsed.contains_key("download_retries") {
+        config["download_retries"] = util::req_i64(parsed, "download_retries")?;
+    }
+    if parsed.contains_key("http_timeout_secs") {
+        config["http_timeout_secs"] = util::req_i64(parsed, "http_timeout_secs")?;
+    }
+    if parsed.contains_key("download_timeout_secs") {
+        config["download_timeout_secs"] = util::req_i64(parsed, "download_timeout_secs")?;
+    }
+    if parsed.contains_key("java_path") {
+        config["java_path"] = util::req_str(parsed, "java_path")?;
+    }
+    if parsed.contains_key("verify_on_launch") {
+        let value = util::field(parsed, "verify_on_launch")?;
+        if !(value is bool) {
+            return Err("config field 'verify_on_launch' must be a boolean");
+        }
+        config["verify_on_launch"] = value;
+    }
+    if parsed.contains_key("jvm_args") {
+        let args = util::req_vec(parsed, "jvm_args")?;
+        let copy = [];
+        for arg in args {
+            if !(arg is String) {
+                return Err("config field 'jvm_args' must contain only strings");
+            }
+            copy.push(arg);
+        }
+        config["jvm_args"] = copy;
+    }
+
+    validate(config)?;
+    Ok(config)
+}
+
+pub fn validate(config) {
+    let manifest_url = util::req_str(config, "manifest_url")?;
+    if !(manifest_url.starts_with("https://") || manifest_url.starts_with("http://")) {
+        return Err("config field 'manifest_url' must be an HTTP(S) URL");
+    }
+    let resource_base_url = util::req_str(config, "resource_base_url")?;
+    if !(resource_base_url.starts_with("https://") || resource_base_url.starts_with("http://")) {
+        return Err("config field 'resource_base_url' must be an HTTP(S) URL");
+    }
+    let concurrency = util::req_i64(config, "download_concurrency")?;
+    if concurrency < 1 || concurrency > 64 {
+        return Err("config field 'download_concurrency' must be between 1 and 64");
+    }
+    let retries = util::req_i64(config, "download_retries")?;
+    if retries < 0 || retries > 10 {
+        return Err("config field 'download_retries' must be between 0 and 10");
+    }
+    let http_timeout = util::req_i64(config, "http_timeout_secs")?;
+    if http_timeout < 1 || http_timeout > 300 {
+        return Err("config field 'http_timeout_secs' must be between 1 and 300");
+    }
+    let download_timeout = util::req_i64(config, "download_timeout_secs")?;
+    if download_timeout < 1 || download_timeout > 3600 {
+        return Err("config field 'download_timeout_secs' must be between 1 and 3600");
+    }
+    Ok(true)
+}
+
+pub fn save(data_dir, config) {
+    validate(config)?;
+    let stored = #{
+        "manifest_url": config["manifest_url"],
+        "resource_base_url": config["resource_base_url"],
+        "download_concurrency": config["download_concurrency"],
+        "download_retries": config["download_retries"],
+        "http_timeout_secs": config["http_timeout_secs"],
+        "download_timeout_secs": config["download_timeout_secs"],
+        "java_path": config["java_path"],
+        "jvm_args": config["jvm_args"],
+        "verify_on_launch": config["verify_on_launch"],
+    };
+    let text = match toml::to_string(stored) {
+        Ok(value) => value,
+        Err(error) => return Err(`cannot serialize config: ${error}`),
+    };
+    fs::write_string(config_path(data_dir), text)?;
+    Ok(config_path(data_dir))
+}

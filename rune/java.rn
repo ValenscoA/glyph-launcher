@@ -1,0 +1,229 @@
+use crate::util;
+use glyph::fs;
+use glyph::log;
+use glyph::platform;
+use glyph::process;
+
+pub fn parse_major(version) {
+    let cleaned = version.trim();
+    let dash_parts = cleaned.split("-").collect::<Vec>();
+    let head = dash_parts[0];
+    let parts = head.split(".").collect::<Vec>();
+    if parts.len() == 0 {
+        return Err(`cannot parse Java version '${version}'`);
+    }
+    if parts[0] == "1" {
+        if parts.len() < 2 {
+            return Err(`cannot parse Java 8 version '${version}'`);
+        }
+        return parse_number(parts[1], version);
+    }
+    parse_number(parts[0], version)
+}
+
+fn parse_number(text, original) {
+    match text.parse::<i64>() {
+        Ok(value) if value > 0 => Ok(value),
+        _ => Err(`cannot parse Java version '${original}'`),
+    }
+}
+
+fn release_value(text, key) {
+    for line in text.split("\n") {
+        let trimmed = line.trim();
+        if trimmed.starts_with(key) {
+            if let Some(pair) = trimmed.split_once("=") {
+                if pair.0.trim() == key {
+                    let raw = pair.1.trim();
+                    if raw.starts_with("\"") && raw.ends_with("\"") && raw.len() >= 2 {
+                        return Some(raw[1..raw.len() - 1]);
+                    }
+                    return Some(raw);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn quoted_version(text) {
+    let pieces = text.split("\"").collect::<Vec>();
+    if pieces.len() >= 2 {
+        let candidate = pieces[1].trim();
+        if candidate != "" {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+pub async fn probe(java_path) {
+    let canonical = match fs::canonicalize(java_path) {
+        Ok(value) => value,
+        Err(error) => return Err(`cannot resolve Java path '${java_path}': ${error}`),
+    };
+    let bin_dir = match fs::parent_dir(canonical) {
+        Some(value) => value,
+        None => return Err(`invalid Java path '${canonical}'`),
+    };
+    let home = match fs::parent_dir(bin_dir) {
+        Some(value) => value,
+        None => return Err(`invalid Java home for '${canonical}'`),
+    };
+
+    let release_path = fs::join_path(home, "release");
+    let version_text = "";
+    let major = 0;
+    let arch = "";
+    let vendor = "";
+
+    if fs::is_file(release_path) {
+        let text = match fs::read_to_string(release_path) {
+            Ok(value) => value,
+            Err(error) => return Err(`cannot read '${release_path}': ${error}`),
+        };
+        if let Some(value) = release_value(text, "JAVA_VERSION") {
+            version_text = value;
+            if let Ok(parsed) = parse_major(version_text) {
+                major = parsed;
+            }
+        }
+        if let Some(value) = release_value(text, "OS_ARCH") {
+            arch = value;
+        }
+        if let Some(value) = release_value(text, "IMPLEMENTOR") {
+            vendor = value;
+        }
+    }
+
+    if major <= 0 {
+        let output = match process::run_captured(canonical.clone(), ["-version"], None, []).await {
+            Ok(value) => value,
+            Err(error) => return Err(`cannot execute '${canonical}': ${error}`),
+        };
+        let combined = output.2 + "\n" + output.3;
+        let discovered = match quoted_version(combined) {
+            Some(value) => value,
+            None => return Err(`cannot parse output of '${canonical} -version'`),
+        };
+        version_text = discovered;
+        major = parse_major(version_text)?;
+    }
+
+    Ok(#{
+        "path": canonical,
+        "home": home,
+        "major": major,
+        "version": version_text,
+        "arch": arch,
+        "vendor": vendor,
+    })
+}
+
+pub async fn discover() {
+    let raw = platform::java_candidates();
+    let seen = [];
+    let found = [];
+    for candidate in raw {
+        let outcome = probe(candidate).await;
+        match outcome {
+            Ok(info) => {
+                let path = info["path"];
+                if !util::contains_string(seen, path) {
+                    seen.push(path);
+                    found.push(info);
+                }
+            }
+            Err(error) => log::debug(`skipping Java candidate: ${error}`),
+        }
+    }
+    Ok(found)
+}
+
+fn ensure_compatible(info, required_major) {
+    if required_major > 0 && info["major"] < required_major {
+        return Err(`Java at '${info["path"]}' is major ${info["major"]}, but version metadata requires Java ${required_major} or newer`);
+    }
+    Ok(true)
+}
+
+fn summarize_majors(list) {
+    let text = "";
+    let first = true;
+    for info in list {
+        let part = `${info["major"]}`;
+        if first {
+            text += part;
+            first = false;
+        } else {
+            text += ", ";
+            text += part;
+        }
+    }
+    if text == "" {
+        "none".to_string()
+    } else {
+        text
+    }
+}
+
+pub async fn resolve_for(required_major, override_path, config) {
+    let path = override_path;
+    if path == "" {
+        path = config["java_path"];
+    }
+    if path != "" {
+        let info = probe(path).await?;
+        ensure_compatible(info, required_major)?;
+        return Ok(info);
+    }
+
+    let discovered = discover().await?;
+    if discovered.len() == 0 {
+        return Err("no Java runtime found; install a JDK or pass --java <path>");
+    }
+
+    let exact = -1;
+    let best_ge_index = -1;
+    let best_ge_major = -1;
+    let highest_index = -1;
+    let highest_major = -1;
+    let index = 0;
+    while index < discovered.len() {
+        let info = discovered[index];
+        let major = info["major"];
+        if major > highest_major {
+            highest_major = major;
+            highest_index = index;
+        }
+        if required_major > 0 {
+            if major == required_major && exact < 0 {
+                exact = index;
+            }
+            if major >= required_major && (best_ge_index < 0 || major < best_ge_major) {
+                best_ge_index = index;
+                best_ge_major = major;
+            }
+        }
+        index += 1;
+    }
+
+    if required_major <= 0 {
+        return Ok(discovered[highest_index]);
+    }
+    if exact >= 0 {
+        return Ok(discovered[exact]);
+    }
+    if best_ge_index >= 0 {
+        return Ok(discovered[best_ge_index]);
+    }
+    Err(`no compatible Java runtime found: version metadata requires Java ${required_major} or newer; detected majors: ${summarize_majors(discovered)}`)
+}
+
+pub fn describe(info) {
+    let arch = info["arch"];
+    if arch == "" {
+        arch = "unknown";
+    }
+    `Java ${info["major"]} (${arch}) ${info["path"]}`
+}

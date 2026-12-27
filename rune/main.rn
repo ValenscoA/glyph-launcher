@@ -1,0 +1,7 @@
+pub async fn main(args, data_dir, launcher_version, launcher_name, mc_os, mc_arch, os_version) {
+    println!("Glyph Rune runtime initialized");
+    println!("data_dir={data_dir}");
+    println!("os={mc_os} arch={mc_arch} os_version={os_version}");
+    println!("args={args:?}");
+    0
+}

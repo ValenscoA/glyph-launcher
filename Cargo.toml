@@ -1,0 +1,25 @@
+[package]
+name = "glyph"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+license = "GPL-3.0-only"
+description = "A Rune-first Minecraft launcher with a minimal Rust host runtime"
+repository = "https://github.com/glyph-launcher/glyph"
+
+[dependencies]
+anyhow = "1"
+regex = "1"
+reqwest = { version = "0.12.8", default-features = false, features = ["rustls-tls"] }
+rune = "=0.14.2"
+rune-modules = { version = "=0.14.2", default-features = false, features = ["full", "core", "test"] }
+sha1 = "0.11"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "fs", "time", "process", "net", "io-util"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

@@ -1,0 +1,55 @@
+use std::fs::File;
+use std::io::{self, Read};
+
+use rune::{ContextError, Module};
+use sha1::{Digest, Sha1};
+
+pub fn module() -> Result<Module, ContextError> {
+    let mut m = Module::with_crate_item("glyph", ["crypto"])?;
+    m.function("sha1_string", sha1_string).build()?;
+    m.function("sha1_file", sha1_file).build()?;
+    Ok(m)
+}
+
+fn sha1_string(text: &str) -> String {
+    hex_encode(&Sha1::digest(text.as_bytes()))
+}
+
+fn sha1_file(path: &str) -> io::Result<String> {
+    let mut file = File::open(path)?;
+    let mut hasher = Sha1::new();
+    let mut buffer = [0u8; 64 * 1024];
+
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+
+    Ok(hex_encode(&hasher.finalize()))
+}
+
+pub(crate) fn hex_encode(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &byte in bytes {
+        out.push(DIGITS[(byte >> 4) as usize] as char);
+        out.push(DIGITS[(byte & 0x0f) as usize] as char);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hashes_known_vector() {
+        assert_eq!(
+            sha1_string("hello world"),
+            "2aae6c35c94fcfb415dbe95f408b9ce91ee846ed"
+        );
+    }
+}

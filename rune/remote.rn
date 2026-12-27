@@ -1,0 +1,54 @@
+use glyph::log;
+
+async fn fetch_once(url, timeout_secs) {
+    let timeout = if timeout_secs > 0 { timeout_secs } else { 1 };
+    let request = http::get(url);
+    let deadline = time::sleep(time::Duration::from_secs(timeout));
+
+    select {
+        _ = deadline => Err(`timed out after ${timeout}s`),
+        outcome = request => match outcome {
+            Ok(response) => {
+                let status = response.status();
+                if status.is_success() {
+                    match response.text().await {
+                        Ok(text) => Ok(text),
+                        Err(error) => Err(`reading response failed: ${error}`),
+                    }
+                } else {
+                    Err(`HTTP ${status.as_u16()}`)
+                }
+            }
+            Err(error) => Err(`request failed: ${error}`),
+        },
+    }
+}
+
+pub async fn fetch_text(url, timeout_secs, retries) {
+    let tries = retries + 1;
+    let attempt = 0;
+    while attempt < tries {
+        let outcome = fetch_once(url, timeout_secs).await;
+        match outcome {
+            Ok(text) => return Ok(text),
+            Err(error) => {
+                if attempt + 1 >= tries {
+                    return Err(`fetching '${url}' failed after ${tries} attempt(s): ${error}`);
+                }
+                log::warn(`fetch attempt ${attempt + 1} for ${url} failed: ${error}; retrying`);
+                let delay_ms = 250 * (attempt + 1);
+                time::sleep(time::Duration::from_millis(delay_ms)).await;
+            }
+        }
+        attempt += 1;
+    }
+    Err(`fetching '${url}' failed`)
+}
+
+pub async fn fetch_json(url, timeout_secs, retries) {
+    let text = fetch_text(url, timeout_secs, retries).await?;
+    match json::from_string(text) {
+        Ok(data) => Ok((data, text)),
+        Err(error) => Err(`invalid JSON from '${url}': ${error}`),
+    }
+}

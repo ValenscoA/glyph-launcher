@@ -1,0 +1,248 @@
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use rune::{ContextError, Module};
+
+const MAX_SCAN_DEPTH: usize = 4;
+const MAX_CANDIDATES: usize = 256;
+
+pub fn module() -> Result<Module, ContextError> {
+    let mut m = Module::with_crate_item("glyph", ["platform"])?;
+    m.function("java_candidates", java_candidates).build()?;
+    m.function("path_separator", path_separator).build()?;
+    m.function("now_unix", now_unix).build()?;
+    Ok(m)
+}
+
+pub fn normalize_mc_os(os: &str) -> String {
+    match os {
+        "macos" => "osx".to_string(),
+        other => other.to_string(),
+    }
+}
+
+pub fn normalize_mc_arch(arch: &str) -> String {
+    match arch {
+        "x86_64" | "amd64" | "x64" => "x86_64".to_string(),
+        "x86" | "i386" | "i586" | "i686" => "x86".to_string(),
+        "aarch64" | "arm64" => "arm64".to_string(),
+        "arm" | "armv7" | "armv7l" => "arm32".to_string(),
+        other => other.to_string(),
+    }
+}
+
+pub fn detect_os_version() -> String {
+    if cfg!(target_os = "linux") {
+        return fs::read_to_string("/proc/sys/kernel/osrelease")
+            .map(|value| value.trim().to_string())
+            .unwrap_or_default();
+    }
+
+    if cfg!(target_os = "macos") {
+        if let Ok(output) = std::process::Command::new("sw_vers")
+            .arg("-productVersion")
+            .output()
+        {
+            if output.status.success() {
+                return String::from_utf8_lossy(&output.stdout).trim().to_string();
+            }
+        }
+        return String::new();
+    }
+
+    if cfg!(target_os = "windows") {
+        if let Ok(output) = std::process::Command::new("cmd").args(["/C", "ver"]).output() {
+            let text = String::from_utf8_lossy(&output.stdout);
+            let mut version = String::new();
+            let mut started = false;
+            for ch in text.chars() {
+                if ch.is_ascii_digit() {
+                    started = true;
+                    version.push(ch);
+                } else if started && (ch == '.' || ch == ' ') {
+                    if ch == ' ' {
+                        break;
+                    }
+                    version.push(ch);
+                } else if started {
+                    break;
+                }
+            }
+            if !version.is_empty() {
+                return version;
+            }
+        }
+    }
+
+    String::new()
+}
+
+fn java_candidates() -> Vec<String> {
+    let exe = if cfg!(target_os = "windows") {
+        "java.exe"
+    } else {
+        "java"
+    };
+    let mut candidates = Vec::new();
+
+    for env_name in ["GLYPH_JAVA_HOME", "JAVA_HOME"] {
+        if let Some(home) = env::var_os(env_name) {
+            push_if_file(&mut candidates, PathBuf::from(home).join("bin").join(exe));
+        }
+    }
+
+    if let Some(path) = env::var_os("PATH") {
+        for dir in env::split_paths(&path) {
+            push_if_file(&mut candidates, dir.join(exe));
+        }
+    }
+
+    let mut roots = platform_java_roots();
+    for root in roots.drain(..) {
+        walk_for_java(&root, exe, 0, &mut candidates);
+    }
+
+    candidates
+}
+
+fn platform_java_roots() -> Vec<PathBuf> {
+    let home = env::var_os("HOME").map(PathBuf::from);
+    let mut roots = Vec::new();
+
+    if cfg!(target_os = "linux") {
+        roots.extend([
+            PathBuf::from("/usr/lib/jvm"),
+            PathBuf::from("/usr/lib64/jvm"),
+            PathBuf::from("/usr/java"),
+            PathBuf::from("/usr/local/lib/jvm"),
+            PathBuf::from("/opt"),
+        ]);
+        if let Some(home) = &home {
+            roots.extend([
+                home.join(".jdks"),
+                home.join(".sdkman/candidates/java"),
+                home.join(".asdf/installs/java"),
+                home.join(".local/share/JDKs"),
+                home.join(".local/share/glyph/java"),
+            ]);
+        }
+    } else if cfg!(target_os = "macos") {
+        roots.extend([
+            PathBuf::from("/Library/Java/JavaVirtualMachines"),
+            PathBuf::from("/System/Library/Java/JavaVirtualMachines"),
+            PathBuf::from("/opt/homebrew/opt"),
+            PathBuf::from("/usr/local/opt"),
+        ]);
+        if let Some(home) = &home {
+            roots.extend([
+                home.join("Library/Java/JavaVirtualMachines"),
+                home.join(".sdkman/candidates/java"),
+                home.join(".asdf/installs/java"),
+                home.join(".jdks"),
+            ]);
+        }
+    } else if cfg!(target_os = "windows") {
+        for env_name in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"] {
+            if let Some(base) = env::var_os(env_name) {
+                let base = PathBuf::from(base);
+                roots.extend([
+                    base.join("Java"),
+                    base.join("Eclipse Adoptium"),
+                    base.join("Eclipse Foundation"),
+                    base.join("Microsoft"),
+                    base.join("Zulu"),
+                    base.join("BellSoft"),
+                    base.join("Amazon Corretto"),
+                    base.join("Programs/Eclipse Adoptium"),
+                    base.join("Programs/Microsoft"),
+                ]);
+            }
+        }
+        if let Some(home) = &home {
+            roots.extend([
+                home.join(".jdks"),
+                home.join(".sdkman/candidates/java"),
+                home.join("scoop/apps"),
+            ]);
+        }
+    }
+
+    roots
+}
+
+fn walk_for_java(dir: &Path, exe: &str, depth: usize, out: &mut Vec<String>) {
+    if depth > MAX_SCAN_DEPTH || out.len() >= MAX_CANDIDATES {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut paths: Vec<PathBuf> = entries.filter_map(Result::ok).map(|entry| entry.path()).collect();
+    paths.sort();
+
+    for path in paths {
+        if out.len() >= MAX_CANDIDATES {
+            break;
+        }
+        let Ok(metadata) = fs::metadata(&path) else {
+            continue;
+        };
+        if !metadata.is_dir() {
+            continue;
+        }
+
+        push_if_file(out, path.join("bin").join(exe));
+
+        let is_symlink = fs::symlink_metadata(&path)
+            .map(|meta| meta.file_type().is_symlink())
+            .unwrap_or(true);
+        let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("");
+        let skip = matches!(
+            name,
+            "bin" | "lib" | "share" | "include" | "man" | "legal" | "jmods" | "modules" | "conf"
+        );
+        if depth < MAX_SCAN_DEPTH && !is_symlink && !skip && !name.starts_with('.') {
+            walk_for_java(&path, exe, depth + 1, out);
+        }
+    }
+}
+
+fn push_if_file(out: &mut Vec<String>, path: PathBuf) {
+    if out.len() < MAX_CANDIDATES && path.is_file() {
+        let value = path.to_string_lossy().into_owned();
+        if !out.contains(&value) {
+            out.push(value);
+        }
+    }
+}
+
+fn path_separator() -> String {
+    if cfg!(target_os = "windows") {
+        ";".to_string()
+    } else {
+        ":".to_string()
+    }
+}
+
+fn now_unix() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_minecraft_platform_names() {
+        assert_eq!(normalize_mc_os("macos"), "osx");
+        assert_eq!(normalize_mc_os("linux"), "linux");
+        assert_eq!(normalize_mc_arch("aarch64"), "arm64");
+        assert_eq!(normalize_mc_arch("x86_64"), "x86_64");
+        assert_eq!(normalize_mc_arch("x86"), "x86");
+    }
+}
