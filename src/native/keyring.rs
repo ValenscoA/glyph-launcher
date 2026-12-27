@@ -1,0 +1,212 @@
+use std::env;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use rune::{ContextError, Module};
+use sha1::{Digest, Sha1};
+
+use crate::native::crypto::hex_encode;
+
+pub fn module() -> Result<Module, ContextError> {
+    let mut m = Module::with_crate_item("glyph", ["keyring"])?;
+    m.function("set_secret", set_secret).build()?;
+    m.function("get_secret", get_secret).build()?;
+    m.function("delete_secret", delete_secret).build()?;
+    m.function("available", available).build()?;
+    Ok(m)
+}
+
+fn available() -> io::Result<()> {
+    if test_backend_dir().is_some() {
+        return Ok(());
+    }
+    let entry =
+        keyring::Entry::new("glyph-launcher", "availability-check").map_err(map_keyring_error)?;
+    drop(entry);
+    Ok(())
+}
+
+fn validate(service: &str, account: &str) -> io::Result<()> {
+    if service.is_empty() || account.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "keyring service and account must not be empty",
+        ));
+    }
+    if service.len() > 256 || account.len() > 512 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "keyring service or account is too long",
+        ));
+    }
+    if service.contains('\0') || account.contains('\0') {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "keyring identifiers must not contain NUL",
+        ));
+    }
+    Ok(())
+}
+
+fn set_secret(service: &str, account: &str, secret: &str) -> io::Result<()> {
+    validate(service, account)?;
+    if let Some(dir) = test_backend_dir() {
+        return test_set(&dir, service, account, secret);
+    }
+    let entry = keyring::Entry::new(service, account).map_err(map_keyring_error)?;
+    entry.set_password(secret).map_err(map_keyring_error)
+}
+
+fn get_secret(service: &str, account: &str) -> io::Result<Option<String>> {
+    validate(service, account)?;
+    if let Some(dir) = test_backend_dir() {
+        return test_get(&dir, service, account);
+    }
+    let entry = keyring::Entry::new(service, account).map_err(map_keyring_error)?;
+    match entry.get_password() {
+        Ok(secret) => Ok(Some(secret)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(error) => Err(map_keyring_error(error)),
+    }
+}
+
+fn delete_secret(service: &str, account: &str) -> io::Result<bool> {
+    validate(service, account)?;
+    if let Some(dir) = test_backend_dir() {
+        return test_delete(&dir, service, account);
+    }
+    let entry = keyring::Entry::new(service, account).map_err(map_keyring_error)?;
+    match entry.delete_credential() {
+        Ok(()) => Ok(true),
+        Err(keyring::Error::NoEntry) => Ok(false),
+        Err(error) => Err(map_keyring_error(error)),
+    }
+}
+
+fn map_keyring_error(error: keyring::Error) -> io::Error {
+    // keyring errors describe backend failures, not secret material.
+    io::Error::other(format!("OS keyring operation failed: {error}"))
+}
+
+// Debug builds use a file-backed store only when explicitly requested by tests.
+// Release builds never evaluate this path and always use the OS keyring.
+fn test_backend_dir() -> Option<PathBuf> {
+    if !cfg!(debug_assertions) {
+        return None;
+    }
+    env::var_os("GLYPH_KEYRING_TEST_DIR")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
+fn test_path(dir: &Path, service: &str, account: &str) -> PathBuf {
+    let mut hasher = Sha1::new();
+    hasher.update(service.as_bytes());
+    hasher.update([0]);
+    hasher.update(account.as_bytes());
+    dir.join(format!("{}.secret", hex_encode(&hasher.finalize())))
+}
+
+fn test_set(dir: &Path, service: &str, account: &str, secret: &str) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    let path = test_path(dir, service, account);
+    fs::write(&path, secret.as_bytes())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut permissions = fs::metadata(&path)?.permissions();
+        permissions.set_mode(0o600);
+        fs::set_permissions(&path, permissions)?;
+    }
+    Ok(())
+}
+
+fn test_get(dir: &Path, service: &str, account: &str) -> io::Result<Option<String>> {
+    let path = test_path(dir, service, account);
+    match fs::read_to_string(path) {
+        Ok(secret) => Ok(Some(secret)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn test_delete(dir: &Path, service: &str, account: &str) -> io::Result<bool> {
+    let path = test_path(dir, service, account);
+    match fs::remove_file(path) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_empty_or_nul_identifiers() {
+        let error = set_secret("", "account", "secret").unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        let error = set_secret("service", "ac\0count", "secret").unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+    }
+
+    #[test]
+    fn os_keyring_roundtrip_when_backend_available() {
+        if test_backend_dir().is_some() {
+            return;
+        }
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let account = format!("selftest-{}-{nonce}", std::process::id());
+        let entry = match keyring::Entry::new("glyph-launcher-selftest", &account) {
+            Ok(entry) => entry,
+            Err(_) => return,
+        };
+        if entry.set_password("glyph-keyring-selftest-value").is_err() {
+            return;
+        }
+        assert_eq!(
+            entry.get_password().expect("read back keyring secret"),
+            "glyph-keyring-selftest-value"
+        );
+        entry.delete_credential().expect("delete keyring secret");
+    }
+
+    #[test]
+    fn debug_test_backend_roundtrips_without_plaintext_filenames() {
+        if !cfg!(debug_assertions) {
+            return;
+        }
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("glyph-keyring-test-{}-{nonce}", std::process::id()));
+        env::set_var("GLYPH_KEYRING_TEST_DIR", &dir);
+        let result = (|| -> io::Result<()> {
+            assert_eq!(get_secret("glyph-test", "account:test")?, None);
+            set_secret("glyph-test", "account:test", "{\"token\":\"secret-value\"}")?;
+            assert_eq!(
+                get_secret("glyph-test", "account:test")?,
+                Some("{\"token\":\"secret-value\"}".to_string())
+            );
+            let names: Vec<String> = fs::read_dir(&dir)?
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            assert_eq!(names.len(), 1);
+            assert!(!names[0].contains("secret-value"));
+            assert!(delete_secret("glyph-test", "account:test")?);
+            assert!(!delete_secret("glyph-test", "account:test")?);
+            assert_eq!(get_secret("glyph-test", "account:test")?, None);
+            Ok(())
+        })();
+        env::remove_var("GLYPH_KEYRING_TEST_DIR");
+        let _ = fs::remove_dir_all(&dir);
+        result.unwrap();
+    }
+}

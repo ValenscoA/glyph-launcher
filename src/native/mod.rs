@@ -2,6 +2,7 @@ pub mod archive;
 pub mod auth;
 pub mod crypto;
 pub mod fs;
+pub mod keyring;
 pub mod log;
 pub mod net;
 pub mod platform;
@@ -19,6 +20,7 @@ pub fn install_all(context: &mut rune::Context) -> Result<(), ContextError> {
     context.install(process::module()?)?;
     context.install(auth::module()?)?;
     context.install(log::module()?)?;
+    context.install(keyring::module()?)?;
     context.install(util::module()?)?;
     Ok(())
 }

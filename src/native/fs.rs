@@ -24,6 +24,8 @@ pub fn module() -> Result<Module, ContextError> {
     m.function("rename", rename).build()?;
     m.function("canonicalize", canonicalize).build()?;
     m.function("file_size", file_size).build()?;
+    m.function("set_private_permissions", set_private_permissions)
+        .build()?;
     Ok(m)
 }
 
@@ -197,6 +199,21 @@ fn file_size(path: &str) -> io::Result<i64> {
     i64::try_from(size).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "file is too large"))
 }
 
+fn set_private_permissions(path: &str) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut permissions = fs::metadata(path)?.permissions();
+        permissions.set_mode(0o600);
+        fs::set_permissions(path, permissions)?;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -237,6 +254,19 @@ mod tests {
         drop(first);
         drop(second);
         assert_eq!(list_dir(&root.to_string_lossy()).unwrap().len(), 2);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sets_private_permissions_on_unix() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = temp_root("permissions");
+        let path = root.join("accounts.json");
+        write_string(&path.to_string_lossy(), "{}").unwrap();
+        set_private_permissions(&path.to_string_lossy()).unwrap();
+        let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
         fs::remove_dir_all(&root).unwrap();
     }
 

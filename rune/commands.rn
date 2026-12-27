@@ -1,3 +1,5 @@
+use crate::accounts;
+use crate::auth;
 use crate::config;
 use crate::download;
 use crate::instance;
@@ -9,6 +11,7 @@ use crate::selftest;
 use crate::util;
 use glyph::fs;
 use glyph::log;
+use glyph::platform;
 
 pub fn print_help(env) {
     println!("Glyph {} - Rune-first Minecraft launcher", env["launcher_version"]);
@@ -31,15 +34,18 @@ pub fn print_help(env) {
     println!("  launch <instance> [--dry-run] [--java P] [--width N --height N]");
     println!("                                        Launch an instance (session required unless dry-run)");
     println!("  config [init]                         Show effective config or write defaults");
+    println!("  login [--client-id ID]                Sign in with Microsoft using device code");
+    println!("  logout [account] [--all]              Remove stored account credentials");
+    println!("  accounts [list|select <account>]      List accounts or select the active account");
     println!("  self-test                             Run Rune-side self-tests");
     println!("");
     println!("Global options: --data-dir <path> (Rune), --rune-dir <path> (host)");
     println!("Data directory: {}", env["data_dir"]);
     println!("");
-    println!("Real launch session environment (M1 temporary interface):");
+    println!("Real launches use the active account stored in the OS keyring. A temporary");
+    println!("existing-session environment override is still accepted for automation:");
     println!("  GLYPH_MINECRAFT_ACCESS_TOKEN, GLYPH_MINECRAFT_UUID, GLYPH_MINECRAFT_USERNAME");
     println!("  optional: GLYPH_MINECRAFT_XUID, GLYPH_MINECRAFT_USER_TYPE, GLYPH_MINECRAFT_CLIENT_ID");
-    println!("  Microsoft authentication is not implemented yet. Use --dry-run or process-test.");
     Ok(0)
 }
 
@@ -136,6 +142,10 @@ pub async fn run(argv, env) {
         "verify" => cmd_verify(rest, env).await,
         "plan" => cmd_launch(rest, env, true).await,
         "launch" => cmd_launch(rest, env, false).await,
+        "login" => cmd_login(rest, env).await,
+        "logout" => cmd_logout(rest, env),
+        "accounts" => cmd_accounts(rest, env),
+        "account" => cmd_accounts(rest, env),
         "config" => cmd_config(rest, env),
         "self-test" => cmd_selftest(rest, env),
         _ => Err(`unknown command '${command}'; run 'glyph help'`),
@@ -552,14 +562,28 @@ async fn cmd_launch(args, env, plan_only) {
     println!("Java: {}", java::describe(java_info));
 
     let maybe_session = glyph::auth::session_from_env();
+    let account_store = accounts::load_store(data_dir.clone())?;
+    let active_account = accounts::active_account(account_store.clone())?;
     let auth = if dry_run {
-        launch::redacted_auth(maybe_session)
+        match maybe_session {
+            Some(session) => launch::redacted_auth(Some(session)),
+            None => match active_account {
+                Some(account) => launch::redacted_auth(Some(accounts::redacted_tuple(account)?)),
+                None => launch::redacted_auth(None),
+            },
+        }
     } else {
         match maybe_session {
             Some(session) => launch::session_fields(session)?,
-            None => {
-                return Err("no Minecraft session available; Microsoft authentication is not implemented yet. Set GLYPH_MINECRAFT_ACCESS_TOKEN, GLYPH_MINECRAFT_UUID, and GLYPH_MINECRAFT_USERNAME for an existing session, or use --dry-run and 'glyph process-test'");
-            }
+            None => match active_account {
+                Some(account) => {
+                    let session = accounts::resolve_session(data_dir.clone(), cfg.clone(), account).await?;
+                    launch::session_fields(session)?
+                }
+                None => {
+                    return Err("no Minecraft session available; run 'glyph login' to sign in with Microsoft, or set GLYPH_MINECRAFT_ACCESS_TOKEN, GLYPH_MINECRAFT_UUID, and GLYPH_MINECRAFT_USERNAME for an existing session");
+                }
+            },
         }
     };
 
@@ -604,6 +628,195 @@ async fn cmd_launch(args, env, plan_only) {
         return Ok(1);
     }
     Ok(code)
+}
+
+fn account_status(account, now) {
+    if let Some(needs) = util::opt_bool(account, "needs_reauth") {
+        if needs {
+            return Ok("re-authentication required");
+        }
+    }
+    let expires = match util::opt_i64(account, "minecraft_expires_at") {
+        Some(value) => value,
+        None => 0,
+    };
+    if expires <= now {
+        return Ok("token expired; refresh on launch");
+    }
+    if expires - now < 300 {
+        return Ok("token expires soon");
+    }
+    Ok("ready")
+}
+
+async fn cmd_login(args, env) {
+    let client_flag = "";
+    let i = 0;
+    while i < args.len() {
+        let arg = args[i];
+        if arg == "--client-id" {
+            i += 1;
+            if i >= args.len() {
+                return Err("--client-id requires an Entra application client ID");
+            }
+            client_flag = args[i];
+        } else if arg.starts_with("--client-id=") {
+            client_flag = arg[12..];
+        } else {
+            return Err(`unexpected argument '${arg}' for login`);
+        }
+        i += 1;
+    }
+
+    let loaded = load_config_for(env["data_dir"])?;
+    let data_dir = loaded.0;
+    let cfg = loaded.1;
+    let client_id = auth::resolve_client_id(client_flag, cfg)?;
+    let store = accounts::load_store(data_dir.clone())?;
+    match glyph::keyring::available() {
+        Ok(_) => {}
+        Err(error) => return Err(`secure OS keyring is not available: ${error}`),
+    }
+
+    let endpoints = auth::endpoints();
+    let device = auth::request_device_code(endpoints.clone(), client_id.clone()).await?;
+    println!("Signing in with Microsoft...");
+    println!("Open {} and enter code {}.", device["verification_uri"], device["user_code"]);
+    println!("Waiting for sign-in (Ctrl+C to cancel; credentials are stored only after all verification steps succeed)...");
+    let ms_token = auth::poll_device_code(endpoints.clone(), client_id.clone(), device.clone()).await?;
+    println!("Microsoft sign-in complete; authenticating Xbox Live and Minecraft...");
+    let chain = auth::authenticate_with_ms_token(
+        endpoints,
+        client_id.clone(),
+        ms_token["access_token"].clone(),
+        ms_token["refresh_token"].clone(),
+    ).await?;
+    let profile = chain["profile"];
+    let profile_id = util::req_str(profile, "id")?;
+    let profile_name = util::req_str(profile, "name")?;
+    let owned = chain["owned_minecraft"];
+    let _stored = accounts::save_authenticated(data_dir, store, client_id, chain)?;
+    if owned == true {
+        println!("Minecraft ownership: verified");
+    } else {
+        println!("Warning: no Minecraft Java Edition entitlement found (Xbox Game Pass accounts may still have a profile).");
+    }
+    println!("Signed in as {} ({}).", profile_name, profile_id);
+    println!("Active account selected.");
+    Ok(0)
+}
+
+fn cmd_logout(args, env) {
+    let all = false;
+    let selector = "";
+    let i = 0;
+    while i < args.len() {
+        let arg = args[i];
+        if arg == "--all" {
+            all = true;
+        } else if arg.starts_with("--") {
+            return Err(`unknown option '${arg}'`);
+        } else if selector == "" {
+            selector = arg;
+        } else {
+            return Err(`unexpected argument '${arg}'`);
+        }
+        i += 1;
+    }
+    if all && selector != "" {
+        return Err("--all cannot be combined with an account selector");
+    }
+
+    let data_dir = prepare_data_dir(env["data_dir"])?;
+    let store = accounts::load_store(data_dir.clone())?;
+    let targets = [];
+    if all {
+        let accounts = util::req_vec(store.clone(), "accounts")?;
+        let index = 0;
+        while index < accounts.len() {
+            targets.push(accounts[index]);
+            index += 1;
+        }
+    } else if selector != "" {
+        targets.push(accounts::find_account(store.clone(), selector)?);
+    } else {
+        match accounts::active_account(store.clone())? {
+            Some(account) => targets.push(account),
+            None => return Err("no active account to log out; use 'glyph logout --all' or specify an account"),
+        }
+    }
+
+    if targets.len() == 0 {
+        println!("No accounts to log out.");
+        return Ok(0);
+    }
+
+    let updated_store = store;
+    let index = 0;
+    while index < targets.len() {
+        let account = targets[index];
+        let uuid = util::req_str(account, "uuid")?;
+        let name = util::req_str(account, "name")?;
+        let _deleted = accounts::delete_session(uuid.clone())?;
+        updated_store = accounts::remove_account(updated_store, uuid)?;
+        println!("Logged out {}.", name);
+        index += 1;
+    }
+    let _saved = accounts::save_store(data_dir, updated_store)?;
+    Ok(0)
+}
+
+fn cmd_accounts(args, env) {
+    let data_dir = prepare_data_dir(env["data_dir"])?;
+    let store = accounts::load_store(data_dir.clone())?;
+    let action = if args.len() == 0 { "list" } else { args[0] };
+    if action == "list" {
+        if args.len() > 1 {
+            return Err("usage: glyph accounts [list|select <account>]");
+        }
+        let accounts = util::req_vec(store.clone(), "accounts")?;
+        if accounts.len() == 0 {
+            println!("No accounts. Run 'glyph login' to sign in with Microsoft.");
+            return Ok(0);
+        }
+        let active = match util::opt_str(store, "active") {
+            Some(value) => value,
+            None => "",
+        };
+        let now = platform::now_unix();
+        let index = 0;
+        while index < accounts.len() {
+            let account = accounts[index];
+            let uuid = util::req_str(account, "uuid")?;
+            let name = util::req_str(account, "name")?;
+            let marker = if uuid == active { "*" } else { " " };
+            let status = account_status(account.clone(), now)?;
+            let ownership = match util::opt_bool(account, "owned_minecraft") {
+                Some(value) => {
+                    if value {
+                        "owned"
+                    } else {
+                        "no-entitlement"
+                    }
+                }
+                None => "unknown",
+            };
+            println!("{} {:16} {} {} ({})", marker, name, uuid, status, ownership);
+            index += 1;
+        }
+        return Ok(0);
+    }
+    if action == "select" {
+        if args.len() != 2 {
+            return Err("usage: glyph accounts select <uuid|player name>");
+        }
+        let updated = accounts::set_active(store, args[1])?;
+        let _saved = accounts::save_store(data_dir, updated.clone())?;
+        let selected = accounts::find_account(updated, args[1])?;
+        println!("Active account: {} ({})", selected["name"], selected["uuid"]);
+        return Ok(0);
+    }
+    Err("usage: glyph accounts [list|select <account>]")
 }
 
 pub fn cmd_config(args, env) {

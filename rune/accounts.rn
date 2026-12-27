@@ -1,0 +1,423 @@
+use crate::auth;
+use crate::util;
+use glyph::fs;
+use glyph::keyring;
+use glyph::log;
+use glyph::platform;
+
+fn keyring_service() {
+    "glyph-launcher"
+}
+
+fn keyring_account(uuid) {
+    "account:" + uuid
+}
+
+pub fn accounts_path(data_dir) {
+    fs::join_path(data_dir, "accounts.json")
+}
+
+fn empty_store() {
+    #{
+        "schema": 1,
+        "active": "",
+        "accounts": [],
+    }
+}
+
+fn validate_store(data) {
+    if !(data is Object) {
+        return Err("invalid accounts file: root must be an object");
+    }
+    let accounts = util::req_vec(data, "accounts")?;
+    let active = match util::opt_str(data, "active") {
+        Some(value) => value,
+        None => "",
+    };
+    let index = 0;
+    while index < accounts.len() {
+        let account = accounts[index];
+        if !(account is Object) {
+            return Err("invalid account entry: expected an object");
+        }
+        let _uuid = util::req_str(account, "uuid")?;
+        let _name = util::req_str(account, "name")?;
+        index += 1;
+    }
+    Ok(#{
+        "schema": 1,
+        "active": active,
+        "accounts": accounts,
+    })
+}
+
+pub fn load_store(data_dir) {
+    let path = accounts_path(data_dir);
+    if !fs::is_file(path) {
+        return Ok(empty_store());
+    }
+    let text = match fs::read_to_string(path.clone()) {
+        Ok(value) => value,
+        Err(error) => return Err(`cannot read accounts file '${path}': ${error}`),
+    };
+    let data = match json::from_string(text) {
+        Ok(value) => value,
+        Err(error) => return Err(`invalid accounts file '${path}': ${error}`),
+    };
+    validate_store(data)
+}
+
+pub fn save_store(data_dir, store) {
+    let path = accounts_path(data_dir);
+    let text = match json::to_string(store.clone()) {
+        Ok(value) => value,
+        Err(error) => return Err(`cannot serialize accounts: ${error}`),
+    };
+    fs::write_string(path.clone(), text)?;
+    fs::set_private_permissions(path)?;
+    Ok(true)
+}
+
+fn normalize_text(value) {
+    value.trim().to_lowercase()
+}
+
+fn normalize_uuid_text(value) {
+    normalize_text(value).replace("-", "")
+}
+
+pub fn find_account(store, selector) {
+    let wanted_name = normalize_text(selector);
+    let wanted_uuid = normalize_uuid_text(selector);
+    if wanted_name == "" {
+        return Err("account selector must not be empty");
+    }
+    let accounts = util::req_vec(store, "accounts")?;
+    let uuid_matches = [];
+    let name_matches = [];
+    let index = 0;
+    while index < accounts.len() {
+        let account = accounts[index];
+        let uuid = normalize_uuid_text(util::req_str(account, "uuid")?);
+        let name = normalize_text(util::req_str(account, "name")?);
+        if uuid == wanted_uuid {
+            uuid_matches.push(account);
+        } else if name == wanted_name {
+            name_matches.push(account);
+        }
+        index += 1;
+    }
+    if uuid_matches.len() == 1 {
+        return Ok(uuid_matches[0]);
+    }
+    if uuid_matches.len() > 1 {
+        return Err("multiple accounts share that UUID");
+    }
+    if name_matches.len() == 1 {
+        return Ok(name_matches[0]);
+    }
+    if name_matches.len() > 1 {
+        return Err("multiple accounts share that player name; select by UUID");
+    }
+    Err(`account '${selector}' was not found`)
+}
+
+pub fn active_account(store) {
+    let active = match util::opt_str(store, "active") {
+        Some(value) => value,
+        None => "",
+    };
+    if active == "" {
+        return Ok(None);
+    }
+    let accounts = util::req_vec(store, "accounts")?;
+    let index = 0;
+    while index < accounts.len() {
+        let account = accounts[index];
+        if util::req_str(account, "uuid")? == active {
+            return Ok(Some(account));
+        }
+        index += 1;
+    }
+    Ok(None)
+}
+
+pub fn set_active(store, selector) {
+    let account = find_account(store.clone(), selector)?;
+    let uuid = util::req_str(account, "uuid")?;
+    store["active"] = uuid;
+    Ok(store)
+}
+
+pub fn remove_account(store, uuid) {
+    let accounts = util::req_vec(store, "accounts")?;
+    let remaining = [];
+    let index = 0;
+    while index < accounts.len() {
+        let account = accounts[index];
+        if util::req_str(account, "uuid")? != uuid {
+            remaining.push(account);
+        }
+        index += 1;
+    }
+    store["accounts"] = remaining;
+    let active = match util::opt_str(store, "active") {
+        Some(value) => value,
+        None => "",
+    };
+    if active == uuid {
+        if remaining.len() > 0 {
+            store["active"] = util::req_str(remaining[0], "uuid")?;
+        } else {
+            store["active"] = "";
+        }
+    }
+    Ok(store)
+}
+
+fn upsert_account(store, account) {
+    let uuid = util::req_str(account, "uuid")?;
+    let accounts = util::req_vec(store, "accounts")?;
+    let index = 0;
+    let replaced = false;
+    while index < accounts.len() {
+        let existing = accounts[index];
+        if util::req_str(existing, "uuid")? == uuid {
+            accounts[index] = account;
+            replaced = true;
+        }
+        index += 1;
+    }
+    if !replaced {
+        accounts.push(account);
+    }
+    store["accounts"] = accounts;
+    store["active"] = uuid;
+    Ok(store)
+}
+
+fn save_session(uuid, payload) {
+    let text = match json::to_string(payload) {
+        Ok(value) => value,
+        Err(error) => return Err(`cannot serialize session: ${error}`),
+    };
+    keyring::set_secret(keyring_service(), keyring_account(uuid), text)?;
+    Ok(true)
+}
+
+fn load_session(uuid) {
+    let stored = match keyring::get_secret(keyring_service(), keyring_account(uuid)) {
+        Ok(value) => value,
+        Err(error) => return Err(`cannot read credentials from OS keyring: ${error}`),
+    };
+    let text = match stored {
+        Some(value) => value,
+        None => return Ok(None),
+    };
+    let data = match json::from_string(text) {
+        Ok(value) => value,
+        Err(_) => return Err("stored credentials are corrupt; run 'glyph login' again"),
+    };
+    if !(data is Object) {
+        return Err("stored credentials are corrupt; run 'glyph login' again");
+    }
+    let refresh_token = match util::opt_str(data, "refresh_token") {
+        Some(value) => value,
+        None => return Err("stored credentials are incomplete; run 'glyph login' again"),
+    };
+    let access_token = match util::opt_str(data, "minecraft_access_token") {
+        Some(value) => value,
+        None => return Err("stored credentials are incomplete; run 'glyph login' again"),
+    };
+    Ok(Some(#{
+        "refresh_token": refresh_token,
+        "minecraft_access_token": access_token,
+    }))
+}
+
+pub fn delete_session(uuid) {
+    keyring::delete_secret(keyring_service(), keyring_account(uuid))
+}
+
+fn to_launch_tuple(account, access_token) {
+    let uuid = util::req_str(account, "uuid")?;
+    let name = util::req_str(account, "name")?;
+    let xuid = match util::opt_str(account, "xuid") {
+        Some(value) => value,
+        None => "",
+    };
+    let client_id = match util::opt_str(account, "client_id") {
+        Some(value) => value,
+        None => "",
+    };
+    Ok((access_token, uuid, name, xuid, "msa", client_id))
+}
+
+pub fn redacted_tuple(account) {
+    let uuid = util::req_str(account, "uuid")?;
+    let name = util::req_str(account, "name")?;
+    let xuid = match util::opt_str(account, "xuid") {
+        Some(value) => value,
+        None => "",
+    };
+    let client_id = match util::opt_str(account, "client_id") {
+        Some(value) => value,
+        None => "",
+    };
+    Ok(("redacted", uuid, name, xuid, "msa", client_id))
+}
+
+fn replace_account(store, updated) {
+    let uuid = util::req_str(updated, "uuid")?;
+    let accounts = util::req_vec(store, "accounts")?;
+    let index = 0;
+    while index < accounts.len() {
+        if util::req_str(accounts[index], "uuid")? == uuid {
+            accounts[index] = updated;
+            break;
+        }
+        index += 1;
+    }
+    store["accounts"] = accounts;
+    Ok(store)
+}
+
+fn mark_reauth(data_dir, uuid) {
+    let store = load_store(data_dir)?;
+    let account = find_account(store.clone(), uuid)?;
+    account["needs_reauth"] = true;
+    account["minecraft_expires_at"] = 0;
+    let updated = replace_account(store, account)?;
+    save_store(data_dir, updated)?;
+    Ok(true)
+}
+
+pub fn save_authenticated(data_dir, store, client_id, chain) {
+    let profile = chain["profile"];
+    let uuid = util::req_str(profile, "id")?;
+    let name = util::req_str(profile, "name")?;
+    let now = platform::now_unix();
+    let added_at = now;
+    let accounts = util::req_vec(store, "accounts")?;
+    let index = 0;
+    while index < accounts.len() {
+        let existing = accounts[index];
+        if util::req_str(existing, "uuid")? == uuid {
+            if let Some(created) = util::opt_i64(existing, "added_at") {
+                added_at = created;
+            }
+        }
+        index += 1;
+    }
+    let account = #{
+        "uuid": uuid,
+        "name": name,
+        "xuid": chain["xuid"],
+        "user_type": "msa",
+        "client_id": client_id,
+        "minecraft_expires_at": chain["minecraft_expires_at"],
+        "owned_minecraft": chain["owned_minecraft"],
+        "needs_reauth": false,
+        "added_at": added_at,
+    };
+    let payload = #{
+        "schema": 1,
+        "refresh_token": chain["refresh_token"],
+        "minecraft_access_token": chain["minecraft_access_token"],
+    };
+    save_session(uuid, payload)?;
+    let updated = upsert_account(store, account)?;
+    match save_store(data_dir, updated.clone()) {
+        Ok(_) => Ok(updated),
+        Err(error) => {
+            match delete_session(uuid) {
+                Ok(_) => {}
+                Err(_) => {}
+            }
+            Err(error)
+        }
+    }
+}
+
+pub async fn resolve_session(data_dir, config, account) {
+    let uuid = util::req_str(account, "uuid")?;
+    let name = util::req_str(account, "name")?;
+    if let Some(needs) = util::opt_bool(account, "needs_reauth") {
+        if needs {
+            return Err(`account '${name}' needs to sign in again; run 'glyph login'`);
+        }
+    }
+    let session = match load_session(uuid)? {
+        Some(value) => value,
+        None => return Err(`stored credentials for '${name}' are missing; run 'glyph login'`),
+    };
+    let access_token = util::req_str(session, "minecraft_access_token")?;
+    let refresh_token = util::req_str(session, "refresh_token")?;
+    let expires_at = match util::opt_i64(account, "minecraft_expires_at") {
+        Some(value) => value,
+        None => 0,
+    };
+    let now = platform::now_unix();
+    if access_token != "" && expires_at > now + 300 {
+        return to_launch_tuple(account, access_token);
+    }
+    if refresh_token == "" {
+        return Err(`session for '${name}' expired and has no refresh token; run 'glyph login'`);
+    }
+    let stored_client_id = match util::opt_str(account, "client_id") {
+        Some(value) => value,
+        None => "",
+    };
+    let client_id = auth::resolve_client_id(stored_client_id, config)?;
+    let endpoints = auth::endpoints();
+    let refreshed = match auth::refresh_tokens(endpoints.clone(), client_id.clone(), refresh_token.clone()).await {
+        Ok(value) => value,
+        Err(error) => {
+            if error.contains("expired or revoked") {
+                match mark_reauth(data_dir, uuid.clone()) {
+                    Ok(_) => {}
+                    Err(store_error) => log::warn(`could not persist re-authentication state: ${store_error}`),
+                }
+            }
+            return Err(error);
+        }
+    };
+    let new_refresh = refreshed["refresh_token"];
+    let chain = auth::authenticate_with_ms_token(
+        endpoints.clone(),
+        client_id.clone(),
+        refreshed["access_token"].clone(),
+        new_refresh.clone(),
+    ).await?;
+    let profile = chain["profile"];
+    let profile_id = util::req_str(profile, "id")?;
+    if profile_id != uuid {
+        return Err("Minecraft profile changed during token refresh; run 'glyph login'");
+    }
+    let payload = #{
+        "schema": 1,
+        "refresh_token": new_refresh,
+        "minecraft_access_token": chain["minecraft_access_token"],
+    };
+    save_session(uuid, payload)?;
+    let store = load_store(data_dir)?;
+    let existing = find_account(store.clone(), uuid.clone())?;
+    let added_at = match util::opt_i64(existing, "added_at") {
+        Some(value) => value,
+        None => platform::now_unix(),
+    };
+    let updated_account = #{
+        "uuid": uuid,
+        "name": util::req_str(profile, "name")?,
+        "xuid": chain["xuid"],
+        "user_type": "msa",
+        "client_id": client_id,
+        "minecraft_expires_at": chain["minecraft_expires_at"],
+        "owned_minecraft": chain["owned_minecraft"],
+        "needs_reauth": false,
+        "added_at": added_at,
+    };
+    let updated_store = replace_account(store, updated_account.clone())?;
+    save_store(data_dir, updated_store)?;
+    to_launch_tuple(updated_account, chain["minecraft_access_token"])
+}

@@ -13,6 +13,9 @@ pub fn module() -> Result<Module, ContextError> {
     m.function("java_candidates", java_candidates).build()?;
     m.function("path_separator", path_separator).build()?;
     m.function("now_unix", now_unix).build()?;
+    m.function("random_uuid_v4", random_uuid_v4).build()?;
+    m.function("env_var", env_var).build()?;
+    m.function("is_debug_build", is_debug_build).build()?;
     Ok(m)
 }
 
@@ -242,6 +245,31 @@ fn now_unix() -> i64 {
         .unwrap_or(0)
 }
 
+fn random_uuid_v4() -> std::io::Result<String> {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes)
+        .map_err(|error| std::io::Error::other(format!("random source failed: {error}")))?;
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let hex = crate::native::crypto::hex_encode(&bytes);
+    Ok(format!(
+        "{}-{}-{}-{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
+    ))
+}
+
+fn env_var(name: &str) -> Option<String> {
+    env::var(name).ok()
+}
+
+fn is_debug_build() -> bool {
+    cfg!(debug_assertions)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -253,6 +281,20 @@ mod tests {
         assert_eq!(normalize_mc_arch("aarch64"), "arm64");
         assert_eq!(normalize_mc_arch("x86_64"), "x86_64");
         assert_eq!(normalize_mc_arch("x86"), "x86");
+    }
+
+    #[test]
+    fn generates_version_four_uuids() {
+        let value = random_uuid_v4().unwrap();
+        assert_eq!(value.len(), 36);
+        let parts: Vec<&str> = value.split('-').collect();
+        assert_eq!(
+            parts.iter().map(|part| part.len()).collect::<Vec<_>>(),
+            vec![8, 4, 4, 4, 12]
+        );
+        assert_eq!(&parts[2][0..1], "4");
+        assert!(matches!(&parts[3][0..1], "8" | "9" | "a" | "b"));
+        assert!(value.chars().all(|ch| ch == '-' || ch.is_ascii_hexdigit()));
     }
 
     #[test]

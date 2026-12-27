@@ -1,5 +1,5 @@
 use std::env;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -150,7 +150,7 @@ fn locate_rune_dir() -> Result<PathBuf> {
     // candidate above covers that layout. Only retain the manifest path for debug builds,
     // where trusting the build directory is acceptable and useful for cargo run/test.
     #[cfg(debug_assertions)]
-    candidates.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("rune"));
+    candidates.push(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("rune"));
 
     for candidate in &candidates {
         if candidate.join("main.rn").is_file() {

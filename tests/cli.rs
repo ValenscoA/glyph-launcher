@@ -133,6 +133,31 @@ fn sha1_hex(bytes: &[u8]) -> String {
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+fn count_files(dir: &Path) -> usize {
+    match fs::read_dir(dir) {
+        Ok(entries) => entries.count(),
+        Err(_) => 0,
+    }
+}
+
+fn assert_no_secrets(text: &str, label: &str) {
+    for secret in [
+        "test-device-code-secret",
+        "ms-access-secret",
+        "ms-refresh-secret",
+        "mc-access-secret",
+        "xsts-token-secret",
+        "xbl-token-secret",
+        "ms-refresh-rotated",
+        "mc-access-refreshed-token",
+    ] {
+        assert!(
+            !text.contains(secret),
+            "{label} leaked secret marker {secret}: {text}"
+        );
+    }
+}
+
 fn build_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
     let cursor = Cursor::new(Vec::new());
     let mut writer = zip::ZipWriter::new(cursor);
@@ -370,6 +395,8 @@ fn build_fixture_with_native(
                 "--assetIndex", "${assets_index_name}",
                 "--uuid", "${auth_uuid}",
                 "--accessToken", "${auth_access_token}",
+                "--clientId", "${clientid}",
+                "--xuid", "${auth_xuid}",
                 {"rules": [{"action": "allow", "features": {"has_custom_resolution": true}}], "value": ["--width", "${resolution_width}", "--height", "${resolution_height}"]},
                 {"rules": [{"action": "allow", "features": {"is_demo_user": true}}], "value": "--demo"}
             ]
@@ -401,6 +428,363 @@ fn build_fixture_with_native(
         "asset_two": {"hash": hash_two, "size": asset_two.len()}
     });
     (routes, hashes)
+}
+
+const TEST_CLIENT_ID: &str = "00001111-aaaa-2222-bbbb-3333cccc4444";
+
+struct AuthMockState {
+    device_polls: usize,
+    refresh_calls: usize,
+    launcher_logins: usize,
+    profile_id: String,
+    profile_name: String,
+    xuid: String,
+    decline_device: bool,
+    reject_refresh: bool,
+    disable_primary_login: bool,
+}
+
+struct AuthMockServer {
+    base_url: String,
+    state: Arc<Mutex<AuthMockState>>,
+    stop: Arc<AtomicBool>,
+    handle: Option<thread::JoinHandle<()>>,
+}
+
+impl AuthMockServer {
+    fn start() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let base_url = format!("http://{addr}");
+        let state = Arc::new(Mutex::new(AuthMockState {
+            device_polls: 0,
+            refresh_calls: 0,
+            launcher_logins: 0,
+            profile_id: "0123456789abcdef0123456789abcdef".to_string(),
+            profile_name: "AuthPlayer".to_string(),
+            xuid: "1234567890123456".to_string(),
+            decline_device: false,
+            reject_refresh: false,
+            disable_primary_login: false,
+        }));
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_thread = Arc::clone(&stop);
+        let state_thread = Arc::clone(&state);
+        let base_thread = base_url.clone();
+        let handle = thread::spawn(move || {
+            while !stop_thread.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((stream, _)) => handle_auth_connection(stream, &state_thread, &base_thread),
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+        Self {
+            base_url,
+            state,
+            stop,
+            handle: Some(handle),
+        }
+    }
+
+    fn set_profile(&self, id: &str, name: &str, xuid: &str) {
+        let mut state = self.state.lock().unwrap();
+        state.profile_id = id.to_string();
+        state.profile_name = name.to_string();
+        state.xuid = xuid.to_string();
+    }
+
+    fn set_decline_device(&self, value: bool) {
+        self.state.lock().unwrap().decline_device = value;
+    }
+
+    fn set_reject_refresh(&self, value: bool) {
+        self.state.lock().unwrap().reject_refresh = value;
+    }
+
+    fn set_disable_primary_login(&self, value: bool) {
+        self.state.lock().unwrap().disable_primary_login = value;
+    }
+
+    fn refresh_calls(&self) -> usize {
+        self.state.lock().unwrap().refresh_calls
+    }
+
+    fn stop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+impl Drop for AuthMockServer {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn auth_response(status: u16, value: Value) -> (u16, String) {
+    (status, value.to_string())
+}
+
+fn handle_auth_connection(
+    mut stream: TcpStream,
+    state: &Arc<Mutex<AuthMockState>>,
+    base_url: &str,
+) {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    let mut request = Vec::new();
+    let mut buffer = [0u8; 4096];
+    let mut header_end = None;
+    while header_end.is_none() {
+        match stream.read(&mut buffer) {
+            Ok(0) => return,
+            Ok(read) => {
+                request.extend_from_slice(&buffer[..read]);
+                if let Some(position) = request.windows(4).position(|window| window == b"\r\n\r\n")
+                {
+                    header_end = Some(position);
+                }
+            }
+            Err(_) => return,
+        }
+    }
+    let header_end = header_end.unwrap();
+    let headers_text = String::from_utf8_lossy(&request[..header_end]).into_owned();
+    let content_length = headers_text
+        .lines()
+        .find_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            if key.eq_ignore_ascii_case("content-length") {
+                value.trim().parse::<usize>().ok()
+            } else {
+                None
+            }
+        })
+        .unwrap_or(0);
+    let body_start = header_end + 4;
+    let body_end = body_start.saturating_add(content_length);
+    while request.len() < body_end {
+        match stream.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => request.extend_from_slice(&buffer[..read]),
+            Err(_) => break,
+        }
+    }
+    let body =
+        String::from_utf8_lossy(&request[body_start..body_end.min(request.len())]).into_owned();
+    let first_line = headers_text.lines().next().unwrap_or("");
+    let mut parts = first_line.split_whitespace();
+    let method = parts.next().unwrap_or("");
+    let target = parts.next().unwrap_or("/");
+    let path = target.split('?').next().unwrap_or("/");
+    let authorization = headers_text
+        .lines()
+        .find_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            if key.eq_ignore_ascii_case("authorization") {
+                Some(value.trim().to_string())
+            } else {
+                None
+            }
+        })
+        .unwrap_or_default();
+
+    let (status, response_body) = if method == "POST" && path == "/devicecode" {
+        if !body.contains("client_id=00001111-aaaa-2222-bbbb-3333cccc4444")
+            || !body.contains("scope=XboxLive.signin%20XboxLive.offline_access")
+        {
+            auth_response(400, json!({"error": "invalid_request"}))
+        } else {
+            auth_response(
+                200,
+                json!({
+                    "device_code": "test-device-code-secret",
+                    "user_code": "TEST-CODE",
+                    "verification_uri": format!("{base_url}/device"),
+                    "expires_in": 60,
+                    "interval": 1,
+                    "message": "Enter TEST-CODE"
+                }),
+            )
+        }
+    } else if method == "POST" && path == "/token" {
+        let mut guard = state.lock().unwrap();
+        if body.contains("grant_type=refresh_token") {
+            guard.refresh_calls += 1;
+            if guard.reject_refresh {
+                auth_response(400, json!({"error": "invalid_grant"}))
+            } else if body.contains("refresh_token=ms-refresh-secret")
+                || body.contains("refresh_token=ms-refresh-rotated")
+            {
+                auth_response(
+                    200,
+                    json!({
+                        "token_type": "Bearer",
+                        "expires_in": 3600,
+                        "access_token": "ms-access-refreshed",
+                        "refresh_token": "ms-refresh-rotated"
+                    }),
+                )
+            } else {
+                auth_response(400, json!({"error": "invalid_grant"}))
+            }
+        } else if body.contains("grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code")
+        {
+            if guard.decline_device {
+                auth_response(400, json!({"error": "authorization_declined"}))
+            } else {
+                guard.device_polls += 1;
+                if guard.device_polls == 1 {
+                    auth_response(400, json!({"error": "authorization_pending"}))
+                } else {
+                    auth_response(
+                        200,
+                        json!({
+                            "token_type": "Bearer",
+                            "expires_in": 3600,
+                            "access_token": "ms-access-secret",
+                            "refresh_token": "ms-refresh-secret"
+                        }),
+                    )
+                }
+            }
+        } else {
+            auth_response(400, json!({"error": "invalid_request"}))
+        }
+    } else if method == "POST" && path == "/user/authenticate" {
+        let parsed: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+        let ticket = parsed["Properties"]["RpsTicket"].as_str().unwrap_or("");
+        if ticket == "d=ms-access-secret" || ticket == "d=ms-access-refreshed" {
+            auth_response(
+                200,
+                json!({
+                    "Token": "xbl-token-secret",
+                    "DisplayClaims": {"xui": [{"uhs": "userhash-value"}]}
+                }),
+            )
+        } else {
+            auth_response(401, json!({"error": "invalid_ticket"}))
+        }
+    } else if method == "POST" && path == "/xsts/authorize" {
+        let parsed: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+        let token = parsed["Properties"]["UserTokens"][0].as_str().unwrap_or("");
+        let relying = parsed["RelyingParty"].as_str().unwrap_or("");
+        let sandbox = parsed["Properties"]["SandboxId"].as_str().unwrap_or("");
+        if token == "xbl-token-secret"
+            && relying == "rp://api.minecraftservices.com/"
+            && sandbox == "RETAIL"
+        {
+            let guard = state.lock().unwrap();
+            auth_response(
+                200,
+                json!({
+                    "Token": "xsts-token-secret",
+                    "DisplayClaims": {"xui": [{"uhs": "userhash-value", "xid": guard.xuid}]}
+                }),
+            )
+        } else {
+            auth_response(401, json!({"XErr": 2148916262u64}))
+        }
+    } else if method == "POST"
+        && path == "/launcher/login"
+        && state.lock().unwrap().disable_primary_login
+    {
+        auth_response(404, json!({"error": "not_found"}))
+    } else if method == "POST"
+        && (path == "/launcher/login" || path == "/authentication/login_with_xbox")
+    {
+        let parsed: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+        let identity = if path == "/launcher/login" {
+            parsed["xtoken"].as_str().unwrap_or("")
+        } else {
+            parsed["identityToken"].as_str().unwrap_or("")
+        };
+        let platform = parsed["platform"].as_str().unwrap_or("");
+        if identity == "XBL3.0 x=userhash-value;xsts-token-secret"
+            && (path == "/authentication/login_with_xbox" || platform == "PC_LAUNCHER")
+        {
+            let mut guard = state.lock().unwrap();
+            guard.launcher_logins += 1;
+            let token = if guard.launcher_logins == 1 {
+                "mc-access-secret"
+            } else {
+                "mc-access-refreshed-token"
+            };
+            auth_response(
+                200,
+                json!({
+                    "username": "00000000-0000-0000-0000-000000000000",
+                    "roles": [],
+                    "access_token": token,
+                    "token_type": "Bearer",
+                    "expires_in": 86400
+                }),
+            )
+        } else {
+            auth_response(401, json!({"error": "UNAUTHORIZED"}))
+        }
+    } else if method == "GET"
+        && (path == "/entitlements/license" || path == "/entitlements/mcstore")
+    {
+        if authorization == "Bearer mc-access-secret"
+            || authorization == "Bearer mc-access-refreshed-token"
+        {
+            auth_response(
+                200,
+                json!({
+                    "items": [
+                        {"name": "game_minecraft", "signature": "test"},
+                        {"name": "product_minecraft", "signature": "test"}
+                    ],
+                    "signature": "test",
+                    "keyId": "1"
+                }),
+            )
+        } else {
+            auth_response(401, json!({"path": path}))
+        }
+    } else if method == "GET" && path == "/minecraft/profile" {
+        if authorization == "Bearer mc-access-secret"
+            || authorization == "Bearer mc-access-refreshed-token"
+        {
+            let guard = state.lock().unwrap();
+            if guard.profile_id.is_empty() {
+                auth_response(404, json!({"error": "NOT_FOUND"}))
+            } else {
+                auth_response(
+                    200,
+                    json!({"id": guard.profile_id, "name": guard.profile_name}),
+                )
+            }
+        } else {
+            auth_response(401, json!({"path": path}))
+        }
+    } else {
+        auth_response(404, json!({"error": "not_found"}))
+    };
+
+    let reason = match status {
+        200 => "200 OK",
+        400 => "400 Bad Request",
+        401 => "401 Unauthorized",
+        403 => "403 Forbidden",
+        404 => "404 Not Found",
+        _ => "500 Internal Server Error",
+    };
+    let mut response = format!(
+        "HTTP/1.1 {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        response_body.len()
+    )
+    .into_bytes();
+    response.extend_from_slice(response_body.as_bytes());
+    let _ = stream.write_all(&response);
+    let _ = stream.flush();
 }
 
 #[test]
@@ -782,6 +1166,295 @@ fn java_probe_rejects_failing_candidate() {
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("unsuccessful status"), "stderr: {stderr}");
+}
+
+#[test]
+fn auth_login_accounts_selection_and_logout() {
+    let temp = TempDir::new("auth-accounts");
+    let data_dir = temp.path.join("data");
+    let keyring_dir = temp.path.join("keyring");
+    let keyring_str = keyring_dir.to_str().unwrap();
+    let jdk = fake_jdk(&temp.path);
+    let server = AuthMockServer::start();
+    let auth_env = [
+        ("GLYPH_AUTH_TEST_BASE_URL", server.base_url.as_str()),
+        ("GLYPH_KEYRING_TEST_DIR", keyring_str),
+        ("GLYPH_MICROSOFT_CLIENT_ID", TEST_CLIENT_ID),
+    ];
+
+    let no_client = run_glyph(
+        &data_dir,
+        &jdk,
+        &["login"],
+        &[
+            ("GLYPH_AUTH_TEST_BASE_URL", server.base_url.as_str()),
+            ("GLYPH_KEYRING_TEST_DIR", keyring_str),
+        ],
+    );
+    assert_eq!(no_client.status.code(), Some(1));
+    let no_client_stderr = String::from_utf8_lossy(&no_client.stderr);
+    assert!(no_client_stderr.contains("No Microsoft client ID is configured"));
+
+    server.set_decline_device(true);
+    let declined = run_glyph(&data_dir, &jdk, &["login"], &auth_env);
+    assert_eq!(declined.status.code(), Some(1));
+    let declined_stderr = String::from_utf8_lossy(&declined.stderr);
+    assert!(
+        declined_stderr.contains("declined"),
+        "stderr: {declined_stderr}"
+    );
+    assert!(!data_dir.join("accounts.json").exists());
+    assert_eq!(count_files(&keyring_dir), 0);
+    server.set_decline_device(false);
+
+    let login = run_glyph(&data_dir, &jdk, &["login"], &auth_env);
+    assert_success(&login, "first login");
+    let login_all = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&login.stdout),
+        String::from_utf8_lossy(&login.stderr)
+    );
+    assert!(login_all.contains("TEST-CODE"));
+    assert!(login_all.contains("Signed in as AuthPlayer"));
+    assert!(login_all.contains("Minecraft ownership: verified"));
+    assert_no_secrets(&login_all, "login output");
+
+    let accounts_text = fs::read_to_string(data_dir.join("accounts.json")).unwrap();
+    assert!(accounts_text.contains("AuthPlayer"));
+    assert!(accounts_text.contains("0123456789abcdef0123456789abcdef"));
+    assert_no_secrets(&accounts_text, "accounts.json");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(data_dir.join("accounts.json"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+    assert_eq!(count_files(&keyring_dir), 1);
+    let keyring_text: String = fs::read_dir(&keyring_dir)
+        .unwrap()
+        .map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap())
+        .collect();
+    assert!(keyring_text.contains("ms-refresh-secret"));
+    assert!(keyring_text.contains("mc-access-secret"));
+
+    let list = run_glyph(&data_dir, &jdk, &["accounts"], &auth_env);
+    assert_success(&list, "accounts list");
+    let list_stdout = String::from_utf8_lossy(&list.stdout);
+    assert!(list_stdout.contains("*"));
+    assert!(list_stdout.contains("AuthPlayer"));
+    assert!(list_stdout.contains("0123456789abcdef0123456789abcdef"));
+    assert_no_secrets(&list_stdout, "accounts list");
+
+    server.set_profile(
+        "fedcba9876543210fedcba9876543210",
+        "SecondPlayer",
+        "9876543210",
+    );
+    server.set_disable_primary_login(true);
+    let login_second = run_glyph(&data_dir, &jdk, &["login"], &auth_env);
+    assert_success(&login_second, "second login");
+    assert_eq!(count_files(&keyring_dir), 2);
+    let store: Value =
+        serde_json::from_str(&fs::read_to_string(data_dir.join("accounts.json")).unwrap()).unwrap();
+    assert_eq!(store["accounts"].as_array().unwrap().len(), 2);
+    assert_eq!(store["active"], "fedcba9876543210fedcba9876543210");
+
+    let list_two = run_glyph(&data_dir, &jdk, &["account", "list"], &auth_env);
+    assert_success(&list_two, "account alias list");
+    let list_two_stdout = String::from_utf8_lossy(&list_two.stdout);
+    assert!(list_two_stdout.contains("*"));
+    assert!(list_two_stdout.contains("SecondPlayer"));
+    assert!(list_two_stdout.contains("AuthPlayer"));
+
+    let select = run_glyph(
+        &data_dir,
+        &jdk,
+        &["accounts", "select", "AuthPlayer"],
+        &auth_env,
+    );
+    assert_success(&select, "select first account");
+    let store: Value =
+        serde_json::from_str(&fs::read_to_string(data_dir.join("accounts.json")).unwrap()).unwrap();
+    assert_eq!(store["active"], "0123456789abcdef0123456789abcdef");
+
+    let logout = run_glyph(&data_dir, &jdk, &["logout"], &auth_env);
+    assert_success(&logout, "logout active");
+    let store: Value =
+        serde_json::from_str(&fs::read_to_string(data_dir.join("accounts.json")).unwrap()).unwrap();
+    assert_eq!(store["accounts"].as_array().unwrap().len(), 1);
+    assert_eq!(store["active"], "fedcba9876543210fedcba9876543210");
+    assert_eq!(count_files(&keyring_dir), 1);
+
+    let logout_all = run_glyph(&data_dir, &jdk, &["logout", "--all"], &auth_env);
+    assert_success(&logout_all, "logout all");
+    let store: Value =
+        serde_json::from_str(&fs::read_to_string(data_dir.join("accounts.json")).unwrap()).unwrap();
+    assert_eq!(store["accounts"].as_array().unwrap().len(), 0);
+    assert_eq!(store["active"], "");
+    assert_eq!(count_files(&keyring_dir), 0);
+
+    server.set_profile("", "", "");
+    let no_profile = run_glyph(&data_dir, &jdk, &["login"], &auth_env);
+    assert_eq!(no_profile.status.code(), Some(1));
+    let no_profile_stderr = String::from_utf8_lossy(&no_profile.stderr);
+    assert!(
+        no_profile_stderr.contains("no Minecraft profile"),
+        "stderr: {no_profile_stderr}"
+    );
+    assert_eq!(count_files(&keyring_dir), 0);
+    let store: Value =
+        serde_json::from_str(&fs::read_to_string(data_dir.join("accounts.json")).unwrap()).unwrap();
+    assert_eq!(store["accounts"].as_array().unwrap().len(), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn stored_account_plan_and_refresh_on_launch() {
+    let temp = TempDir::new("auth-launch");
+    let data_dir = temp.path.join("data");
+    let keyring_dir = temp.path.join("keyring");
+    let keyring_str = keyring_dir.to_str().unwrap();
+    let jdk = fake_jdk_with_script(&temp.path);
+
+    let native_jar = build_zip(&[("native/libtest.so", b"native-bytes")]);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let base_url = format!("http://{addr}");
+    let (routes, _) = build_fixture(&base_url, native_jar);
+    let asset_server = FixtureServer::start(listener, routes);
+    write_fixture_config(&data_dir, &asset_server.base_url);
+
+    let install = run_glyph(
+        &data_dir,
+        &jdk,
+        &["install", "test-release", "--instance", "fixture"],
+        &[],
+    );
+    assert_success(&install, "install fixture for account launch");
+
+    let auth_server = AuthMockServer::start();
+    let auth_env = [
+        ("GLYPH_AUTH_TEST_BASE_URL", auth_server.base_url.as_str()),
+        ("GLYPH_KEYRING_TEST_DIR", keyring_str),
+        ("GLYPH_MICROSOFT_CLIENT_ID", TEST_CLIENT_ID),
+    ];
+    let login = run_glyph(&data_dir, &jdk, &["login"], &auth_env);
+    assert_success(&login, "login for account launch");
+
+    let plan = run_glyph(&data_dir, &jdk, &["plan", "fixture"], &auth_env);
+    assert_success(&plan, "plan with stored account");
+    let plan_stdout = String::from_utf8_lossy(&plan.stdout);
+    assert!(plan_stdout.contains("AuthPlayer"));
+    assert!(plan_stdout.contains("0123456789abcdef0123456789abcdef"));
+    assert!(plan_stdout.contains("<redacted>"));
+    assert!(plan_stdout.contains("1234567890123456"));
+    assert!(plan_stdout.contains(TEST_CLIENT_ID));
+    assert_no_secrets(&plan_stdout, "plan output");
+    assert_eq!(auth_server.refresh_calls(), 0);
+
+    let capture_fresh = temp.path.join("capture-fresh.txt");
+    let mut fresh_env = auth_env.to_vec();
+    fresh_env.push(("GLYPH_TEST_CAPTURE", capture_fresh.to_str().unwrap()));
+    fresh_env.push(("GLYPH_TEST_EXIT", "0"));
+    let launch_fresh = run_glyph(&data_dir, &jdk, &["launch", "fixture"], &fresh_env);
+    assert_success(&launch_fresh, "launch with fresh stored token");
+    let launch_fresh_all = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&launch_fresh.stdout),
+        String::from_utf8_lossy(&launch_fresh.stderr)
+    );
+    assert_no_secrets(&launch_fresh_all, "fresh launch output");
+    assert_eq!(auth_server.refresh_calls(), 0);
+    let captured_fresh = fs::read_to_string(&capture_fresh).unwrap();
+    assert!(captured_fresh
+        .lines()
+        .any(|line| line == "ARG=mc-access-secret"));
+    assert!(captured_fresh.lines().any(|line| line == "ARG=AuthPlayer"));
+    assert!(captured_fresh
+        .lines()
+        .any(|line| line == "ARG=1234567890123456"));
+    assert!(captured_fresh
+        .lines()
+        .any(|line| line == format!("ARG={TEST_CLIENT_ID}").as_str()));
+
+    let accounts_path = data_dir.join("accounts.json");
+    let mut store: Value =
+        serde_json::from_str(&fs::read_to_string(&accounts_path).unwrap()).unwrap();
+    store["accounts"][0]["minecraft_expires_at"] = json!(0);
+    fs::write(&accounts_path, serde_json::to_vec(&store).unwrap()).unwrap();
+
+    let capture_refresh = temp.path.join("capture-refresh.txt");
+    let mut refresh_env = auth_env.to_vec();
+    refresh_env.push(("GLYPH_TEST_CAPTURE", capture_refresh.to_str().unwrap()));
+    refresh_env.push(("GLYPH_TEST_EXIT", "0"));
+    let launch_refresh = run_glyph(&data_dir, &jdk, &["launch", "fixture"], &refresh_env);
+    assert_success(&launch_refresh, "launch with refreshed token");
+    let launch_refresh_all = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&launch_refresh.stdout),
+        String::from_utf8_lossy(&launch_refresh.stderr)
+    );
+    assert_no_secrets(&launch_refresh_all, "refresh launch output");
+    assert_eq!(auth_server.refresh_calls(), 1);
+    let captured_refresh = fs::read_to_string(&capture_refresh).unwrap();
+    assert!(captured_refresh
+        .lines()
+        .any(|line| line == "ARG=mc-access-refreshed-token"));
+    assert!(captured_refresh
+        .lines()
+        .any(|line| line == "ARG=AuthPlayer"));
+    assert!(captured_refresh
+        .lines()
+        .any(|line| line == "ARG=1234567890123456"));
+    assert!(captured_refresh
+        .lines()
+        .any(|line| line == format!("ARG={TEST_CLIENT_ID}").as_str()));
+    let store: Value = serde_json::from_str(&fs::read_to_string(&accounts_path).unwrap()).unwrap();
+    assert!(
+        store["accounts"][0]["minecraft_expires_at"]
+            .as_i64()
+            .unwrap()
+            > 0
+    );
+    assert_eq!(store["accounts"][0]["needs_reauth"], false);
+    assert_eq!(count_files(&keyring_dir), 1);
+    let keyring_text = fs::read_dir(&keyring_dir)
+        .unwrap()
+        .map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap())
+        .collect::<String>();
+    assert!(keyring_text.contains("ms-refresh-rotated"));
+    assert!(keyring_text.contains("mc-access-refreshed-token"));
+
+    let mut store: Value =
+        serde_json::from_str(&fs::read_to_string(&accounts_path).unwrap()).unwrap();
+    store["accounts"][0]["minecraft_expires_at"] = json!(0);
+    fs::write(&accounts_path, serde_json::to_vec(&store).unwrap()).unwrap();
+    auth_server.set_reject_refresh(true);
+    let capture_fail = temp.path.join("capture-fail.txt");
+    let mut fail_env = auth_env.to_vec();
+    fail_env.push(("GLYPH_TEST_CAPTURE", capture_fail.to_str().unwrap()));
+    let launch_fail = run_glyph(&data_dir, &jdk, &["launch", "fixture"], &fail_env);
+    assert_eq!(launch_fail.status.code(), Some(1));
+    let launch_fail_stderr = String::from_utf8_lossy(&launch_fail.stderr);
+    assert!(
+        launch_fail_stderr.contains("expired or revoked"),
+        "stderr: {launch_fail_stderr}"
+    );
+    assert_no_secrets(&launch_fail_stderr, "refresh failure output");
+    assert!(!capture_fail.exists());
+    let store: Value = serde_json::from_str(&fs::read_to_string(&accounts_path).unwrap()).unwrap();
+    assert_eq!(store["accounts"][0]["needs_reauth"], true);
+    assert_eq!(auth_server.refresh_calls(), 2);
+
+    let launch_reauth = run_glyph(&data_dir, &jdk, &["launch", "fixture"], &auth_env);
+    assert_eq!(launch_reauth.status.code(), Some(1));
+    let reauth_stderr = String::from_utf8_lossy(&launch_reauth.stderr);
+    assert!(reauth_stderr.contains("needs to sign in again"));
+    assert_eq!(auth_server.refresh_calls(), 2);
 }
 
 #[cfg(unix)]

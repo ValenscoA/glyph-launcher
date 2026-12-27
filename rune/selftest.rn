@@ -1,3 +1,5 @@
+use crate::accounts;
+use crate::auth;
 use crate::config;
 use crate::instance;
 use crate::java;
@@ -109,7 +111,13 @@ pub fn run(data_dir) {
     check(counter, util::url_join("https://example.invalid/base", "x") == "https://example.invalid/base/x", "url join no trailing slash")?;
     let defaults = config::defaults(root);
     check(counter, defaults["download_concurrency"] == 16, "default download concurrency")?;
+    check(counter, defaults["microsoft_client_id"] == "", "default Microsoft client ID is empty")?;
     check(counter, config::validate(defaults)? == true, "defaults validate")?;
+    let client_config = config::defaults(root);
+    client_config["microsoft_client_id"] = "00001111-aaaa-2222-bbbb-3333cccc4444";
+    check(counter, config::validate(client_config)? == true, "valid Microsoft client ID config validates")?;
+    client_config["microsoft_client_id"] = "not-a-guid";
+    check(counter, is_err(config::validate(client_config)), "invalid Microsoft client ID config rejected")?;
     let bad_config = config::defaults(root);
     bad_config["download_concurrency"] = 0;
     check(counter, is_err(config::validate(bad_config)), "invalid concurrency rejected")?;
@@ -329,6 +337,78 @@ pub fn run(data_dir) {
     let legacy_spec = launch::build_spec(legacy, spec_cfg, platform_info, paths, layout, legacy_base, "/usr/bin/java", legacy_auth, #{ "width": 0, "height": 0 })?;
     check(counter, has_string(legacy_spec["game_args"], "--username") && has_string(legacy_spec["game_args"], "Steve"), "legacy minecraftArguments parsed")?;
     check(counter, has_string(legacy_spec["game_args"], "token:token-value:0123456789abcdef0123456789abcdef"), "legacy auth_session substituted")?;
+
+    // M2 authentication protocol parsing and error mapping
+    check(counter, auth::form_body([("a", "b c")]) == "a=b%20c", "form body encoding")?;
+    check(counter, auth::validate_client_id("00001111-aaaa-2222-bbbb-3333cccc4444")? == "00001111-aaaa-2222-bbbb-3333cccc4444", "valid Microsoft client ID")?;
+    check(counter, is_err(auth::validate_client_id("not-a-guid")), "invalid Microsoft client ID rejected")?;
+    let device = auth::parse_device_response("{\"device_code\":\"dev\",\"user_code\":\"CODE-1234\",\"verification_uri\":\"https://example.invalid/device\",\"expires_in\":600,\"interval\":5}")?;
+    check(counter, device["device_code"] == "dev" && device["interval"] == 5, "device authorization response parsed")?;
+    check(counter, is_err(auth::parse_device_response("{\"error\":\"authorization_declined\"}")), "device authorization error rejected")?;
+    check(counter, is_err(auth::parse_device_response("{\"device_code\":\"dev\"}")), "incomplete device authorization rejected")?;
+    check(counter, is_err(auth::parse_device_response("{\"device_code\":\"dev\",\"user_code\":\"CODE\",\"verification_uri\":\"https://example.invalid/device\\n\",\"expires_in\":600}")), "device response control characters rejected")?;
+    let ms_token = auth::parse_ms_token_response("{\"access_token\":\"ms\",\"refresh_token\":\"refresh\",\"expires_in\":3600}", true)?;
+    check(counter, ms_token["access_token"] == "ms" && ms_token["refresh_token"] == "refresh", "Microsoft token response parsed")?;
+    check(counter, is_err(auth::parse_ms_token_response("{\"access_token\":\"ms\",\"expires_in\":3600}", true)), "missing refresh token rejected for login")?;
+    let refreshed = auth::parse_ms_token_response("{\"access_token\":\"ms2\",\"expires_in\":3600}", false)?;
+    check(counter, refreshed["refresh_token"] == "", "refresh token optional on refresh")?;
+    let claims = auth::parse_xbox_claims("{\"Token\":\"xsts\",\"DisplayClaims\":{\"xui\":[{\"uhs\":\"uhs-value\",\"xid\":\"1234567890123456\"}]}}", "test")?;
+    check(counter, claims["token"] == "xsts" && claims["uhs"] == "uhs-value" && claims["xuid"] == "1234567890123456", "XSTS claims parsed with XUID")?;
+    check(counter, is_err(auth::parse_xbox_claims("{\"Token\":\"x\",\"DisplayClaims\":{\"xui\":[{\"xid\":\"123\"}]}}", "test")), "missing uhs rejected")?;
+    check(counter, auth::map_xsts_error(2148916233).contains("Xbox"), "known XSTS error mapped")?;
+    check(counter, auth::map_xsts_error(999).contains("999"), "unknown XSTS error includes numeric code")?;
+    let mc_login = auth::parse_minecraft_login((200, "{\"access_token\":\"mc\",\"token_type\":\"Bearer\",\"expires_in\":86400}"))?;
+    check(counter, mc_login["access_token"] == "mc" && mc_login["expires_in"] == 86400, "Minecraft login response parsed")?;
+    check(counter, is_err(auth::parse_minecraft_login((403, "{\"details\":{\"reason\":\"ACCOUNT_SUSPENDED\"}}"))), "suspended Minecraft account mapped")?;
+    check(counter, is_err(auth::parse_minecraft_login((401, "{}"))), "rejected XSTS token mapped")?;
+    let owned = auth::parse_entitlements_response((200, "{\"items\":[{\"name\":\"game_minecraft\"},{\"name\":\"product_minecraft\"}]}"))?;
+    check(counter, owned["owned"] == true && owned["items"].len() == 2, "Minecraft ownership parsed")?;
+    let not_owned = auth::parse_entitlements_response((200, ""))?;
+    check(counter, not_owned["owned"] == false, "empty entitlements treated as not owned")?;
+    let profile = auth::parse_profile("{\"id\":\"0123456789ABCDEF0123456789ABCDEF\",\"name\":\"Steve\"}")?;
+    check(counter, profile["id"] == "0123456789abcdef0123456789abcdef" && profile["name"] == "Steve", "Minecraft profile normalized")?;
+    check(counter, is_err(auth::parse_profile("{\"id\":\"bad\",\"name\":\"Steve\"}")), "invalid profile id rejected")?;
+
+    // M2 account store selection and removal (no keyring access)
+    let store = accounts::load_store(root.clone())?;
+    let account_a = #{
+        "uuid": "11111111111111111111111111111111",
+        "name": "Alpha",
+        "xuid": "1001",
+        "user_type": "msa",
+        "client_id": "00001111-aaaa-2222-bbbb-3333cccc4444",
+        "minecraft_expires_at": 0,
+        "owned_minecraft": true,
+        "needs_reauth": false,
+        "added_at": 1,
+    };
+    let account_b = #{
+        "uuid": "22222222222222222222222222222222",
+        "name": "Beta",
+        "xuid": "1002",
+        "user_type": "msa",
+        "client_id": "00001111-aaaa-2222-bbbb-3333cccc4444",
+        "minecraft_expires_at": 0,
+        "owned_minecraft": false,
+        "needs_reauth": true,
+        "added_at": 2,
+    };
+    store["accounts"] = [account_a.clone(), account_b.clone()];
+    store["active"] = account_a["uuid"];
+    accounts::save_store(root.clone(), store.clone())?;
+    let loaded_store = accounts::load_store(root.clone())?;
+    let active_before = accounts::active_account(loaded_store.clone())?;
+    check(counter, match active_before { Some(value) => value["name"] == "Alpha", None => false }, "active account loaded")?;
+    let selected_beta = accounts::find_account(loaded_store.clone(), "beta")?;
+    check(counter, selected_beta["uuid"] == account_b["uuid"], "account selected by name case-insensitively")?;
+    let selected_by_uuid = accounts::find_account(loaded_store.clone(), account_b["uuid"])?;
+    check(counter, selected_by_uuid["name"] == "Beta", "account selected by UUID")?;
+    let selected_by_dashed_uuid = accounts::find_account(loaded_store.clone(), "22222222-2222-2222-2222-222222222222")?;
+    check(counter, selected_by_dashed_uuid["name"] == "Beta", "account selected by dashed UUID")?;
+    let switched = accounts::set_active(loaded_store, "Beta")?;
+    check(counter, switched["active"] == account_b["uuid"], "active account switched")?;
+    let removed = accounts::remove_account(switched, account_b["uuid"])?;
+    check(counter, removed["active"] == account_a["uuid"] && removed["accounts"].len() == 1, "removing active account selects remaining account")?;
 
     if fs::is_dir(root) {
         fs::remove_dir_all(root)?;

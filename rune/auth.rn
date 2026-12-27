@@ -1,0 +1,673 @@
+use crate::util;
+use glyph::net;
+use glyph::platform;
+
+pub fn oauth_scope() {
+    "XboxLive.signin XboxLive.offline_access"
+}
+
+fn trim_trailing_slashes(value) {
+    let text = value;
+    while text.ends_with("/") {
+        text = text[0..text.len() - 1];
+    }
+    text
+}
+
+fn debug_auth_base() {
+    if !platform::is_debug_build() {
+        return None;
+    }
+    match platform::env_var("GLYPH_AUTH_TEST_BASE_URL") {
+        Some(value) => {
+            if value.trim() != "" {
+                return Some(trim_trailing_slashes(value.trim()));
+            }
+            None
+        }
+        None => None,
+    }
+}
+
+// Endpoints are fixed for production. Debug builds may override them with
+// GLYPH_AUTH_TEST_BASE_URL so the entire flow can be integration-tested locally.
+pub fn endpoints() {
+    match debug_auth_base() {
+        Some(base) => #{
+            "is_test": true,
+            "device_code": base + "/devicecode",
+            "token": base + "/token",
+            "xbox_user": base + "/user/authenticate",
+            "xsts": base + "/xsts/authorize",
+            "minecraft_login": base + "/launcher/login",
+            "minecraft_login_fallback": base + "/authentication/login_with_xbox",
+            "entitlements": base + "/entitlements/license",
+            "entitlements_fallback": base + "/entitlements/mcstore",
+            "profile": base + "/minecraft/profile",
+        },
+        None => #{
+            "is_test": false,
+            "device_code": "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode",
+            "token": "https://login.microsoftonline.com/consumers/oauth2/v2.0/token",
+            "xbox_user": "https://user.auth.xboxlive.com/user/authenticate",
+            "xsts": "https://xsts.auth.xboxlive.com/xsts/authorize",
+            "minecraft_login": "https://api.minecraftservices.com/launcher/login",
+            "minecraft_login_fallback": "https://api.minecraftservices.com/authentication/login_with_xbox",
+            "entitlements": "https://api.minecraftservices.com/entitlements/license",
+            "entitlements_fallback": "https://api.minecraftservices.com/entitlements/mcstore",
+            "profile": "https://api.minecraftservices.com/minecraft/profile",
+        },
+    }
+}
+
+pub fn client_registration_help() {
+    "No Microsoft client ID is configured. Register a public-client Microsoft Entra application for personal Microsoft accounts (Allow public client flows = Yes, no client secret), request Minecraft Java Edition API approval at https://aka.ms/mce-reviewappid if the app was created after May 2023, then set microsoft_client_id in config.toml, GLYPH_MICROSOFT_CLIENT_ID, or pass --client-id."
+}
+
+pub fn validate_client_id(value) {
+    let valid = glyph::util::regex_is_match("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", value)?;
+    if !valid {
+        return Err("Microsoft client ID must be an Entra application (client) ID in GUID form");
+    }
+    Ok(value)
+}
+
+pub fn resolve_client_id(override_id, config) {
+    let selected = override_id.trim();
+    if selected == "" {
+        match platform::env_var("GLYPH_MICROSOFT_CLIENT_ID") {
+            Some(value) => {
+                if value.trim() != "" {
+                    selected = value.trim();
+                }
+            }
+            None => {}
+        }
+    }
+    if selected == "" {
+        selected = util::req_str(config, "microsoft_client_id")?.trim();
+    }
+    if selected == "" {
+        return Err(client_registration_help());
+    }
+    validate_client_id(selected)
+}
+
+fn encode_form(pairs) {
+    let out = "";
+    let first = true;
+    for pair in pairs {
+        if first {
+            first = false;
+        } else {
+            out += "&";
+        }
+        out += net::form_encode(pair.0);
+        out += "=";
+        out += net::form_encode(pair.1);
+    }
+    out
+}
+
+pub fn form_body(pairs) {
+    encode_form(pairs)
+}
+
+fn parse_json_object(text, label) {
+    let data = match json::from_string(text) {
+        Ok(value) => value,
+        Err(_) => return Err(`invalid JSON response from ${label}`),
+    };
+    if !(data is Object) {
+        return Err(`invalid JSON response from ${label}: expected an object`);
+    }
+    Ok(data)
+}
+
+fn response_error_code(text) {
+    let data = match json::from_string(text) {
+        Ok(value) => value,
+        Err(_) => return "",
+    };
+    if !(data is Object) {
+        return "";
+    }
+    match util::opt_str(data, "error") {
+        Some(value) => value,
+        None => "",
+    }
+}
+
+pub fn oauth_error_message(error) {
+    match error {
+        "authorization_pending" => "Microsoft authorization is still pending",
+        "slow_down" => "Microsoft requested slower polling",
+        "authorization_declined" => "Microsoft account authorization was declined",
+        "expired_token" => "Microsoft device code expired; run 'glyph login' again",
+        "bad_verification_code" => "Microsoft device code was rejected; run 'glyph login' again",
+        "invalid_grant" => "Microsoft refresh token is expired or revoked; run 'glyph login' again",
+        "interaction_required" => "Microsoft sign-in requires interaction; run 'glyph login' again",
+        "consent_required" => "Microsoft sign-in requires consent; run 'glyph login' again",
+        "invalid_client" => "Microsoft application client ID or public-client configuration is invalid",
+        "unauthorized_client" => "This Microsoft application is not authorized for the requested sign-in flow",
+        "invalid_scope" => "The Microsoft application is not configured for the required Xbox Live scopes",
+        "access_denied" => "Microsoft account authorization was denied",
+        "temporarily_unavailable" => "Microsoft sign-in is temporarily unavailable; try again later",
+        "server_error" => "Microsoft sign-in service returned an error; try again later",
+        _ => "Microsoft authentication failed",
+    }
+}
+
+pub fn parse_device_response(text) {
+    let data = parse_json_object(text, "Microsoft device authorization endpoint")?;
+    if let Some(error_value) = util::opt_str(data, "error") {
+        if error_value != "" {
+            return Err(oauth_error_message(error_value));
+        }
+    }
+    let device_code = util::req_str(data, "device_code")?;
+    let user_code = util::req_str(data, "user_code")?;
+    let verification_uri = match util::opt_str(data, "verification_uri") {
+        Some(value) => value,
+        None => match util::opt_str(data, "verification_url") {
+            Some(value) => value,
+            None => "",
+        },
+    };
+    if device_code == "" || user_code == "" || verification_uri == "" {
+        return Err("Microsoft device authorization response is missing required fields");
+    }
+    let uri_bytes = verification_uri.as_bytes();
+    let uri_index = 0;
+    while uri_index < uri_bytes.len() {
+        let byte = uri_bytes[uri_index];
+        if byte < 32 || byte == 127 {
+            return Err("Microsoft device authorization response contains unsafe control characters");
+        }
+        uri_index += 1;
+    }
+    let code_bytes = user_code.as_bytes();
+    let code_index = 0;
+    while code_index < code_bytes.len() {
+        let byte = code_bytes[code_index];
+        if byte < 32 || byte == 127 {
+            return Err("Microsoft device authorization response contains unsafe control characters");
+        }
+        code_index += 1;
+    }
+    let expires_in = util::req_i64(data, "expires_in")?;
+    if expires_in <= 0 {
+        return Err("Microsoft device authorization response has an invalid expiry");
+    }
+    let interval = 5;
+    if let Some(value) = util::opt_i64(data, "interval") {
+        if value > 0 {
+            interval = value;
+        }
+    }
+    if interval > 300 {
+        interval = 300;
+    }
+    Ok(#{
+        "device_code": device_code,
+        "user_code": user_code,
+        "verification_uri": verification_uri,
+        "expires_in": expires_in,
+        "interval": interval,
+    })
+}
+
+pub async fn request_device_code(endpoints, client_id) {
+    let body = encode_form([
+        ("client_id", client_id),
+        ("scope", oauth_scope()),
+    ]);
+    let headers = [
+        "Content-Type: application/x-www-form-urlencoded",
+        "Accept: application/json",
+    ];
+    let response = match net::request("POST", endpoints["device_code"].clone(), headers, body, 30).await {
+        Ok(value) => value,
+        Err(error) => return Err(`Microsoft device authorization request failed: ${error}`),
+    };
+    let status = response.0;
+    let text = response.1;
+    if status >= 200 && status < 300 {
+        return parse_device_response(text);
+    }
+    let code = response_error_code(text);
+    if code != "" {
+        return Err(oauth_error_message(code));
+    }
+    Err(`Microsoft device authorization failed (HTTP ${status})`)
+}
+
+pub fn parse_ms_token_response(text, require_refresh) {
+    let data = parse_json_object(text, "Microsoft token endpoint")?;
+    if let Some(error_value) = util::opt_str(data, "error") {
+        if error_value != "" {
+            return Err(oauth_error_message(error_value));
+        }
+    }
+    let access_token = util::req_str(data, "access_token")?;
+    if access_token == "" {
+        return Err("Microsoft token response did not include an access token");
+    }
+    let expires_in = util::req_i64(data, "expires_in")?;
+    if expires_in <= 0 {
+        return Err("Microsoft token response has an invalid expiry");
+    }
+    let refresh_token = match util::opt_str(data, "refresh_token") {
+        Some(value) => value,
+        None => "",
+    };
+    if require_refresh && refresh_token == "" {
+        return Err("Microsoft token response did not include a refresh token; ensure the XboxLive.offline_access scope is granted");
+    }
+    Ok(#{
+        "access_token": access_token,
+        "refresh_token": refresh_token,
+        "expires_in": expires_in,
+    })
+}
+
+pub async fn poll_device_code(endpoints, client_id, device) {
+    let interval = device["interval"];
+    let expires_at = platform::now_unix() + device["expires_in"];
+    let device_code = device["device_code"];
+    while true {
+        let now = platform::now_unix();
+        if now >= expires_at {
+            return Err("Microsoft device code expired; run 'glyph login' again");
+        }
+        let remaining = expires_at - now;
+        let sleep_secs = if interval < remaining { interval } else { remaining };
+        time::sleep(time::Duration::from_secs(sleep_secs)).await;
+        let body = encode_form([
+            ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+            ("client_id", client_id),
+            ("device_code", device_code),
+        ]);
+        let headers = [
+            "Content-Type: application/x-www-form-urlencoded",
+            "Accept: application/json",
+        ];
+        let response = match net::request("POST", endpoints["token"].clone(), headers, body, 30).await {
+            Ok(value) => value,
+            Err(error) => return Err(`Microsoft token polling failed: ${error}`),
+        };
+        let status = response.0;
+        let text = response.1;
+        if status >= 200 && status < 300 {
+            return parse_ms_token_response(text, true);
+        }
+        let code = response_error_code(text);
+        if code == "authorization_pending" {
+            // Keep polling at the server-provided interval.
+        } else if code == "slow_down" {
+            interval += 5;
+        } else if code != "" {
+            return Err(oauth_error_message(code));
+        } else {
+            return Err(`Microsoft token polling failed (HTTP ${status})`);
+        }
+    }
+    Err("Microsoft token polling failed")
+}
+
+pub async fn refresh_tokens(endpoints, client_id, refresh_token) {
+    let body = encode_form([
+        ("client_id", client_id),
+        ("grant_type", "refresh_token"),
+        ("refresh_token", refresh_token),
+        ("scope", oauth_scope()),
+    ]);
+    let headers = [
+        "Content-Type: application/x-www-form-urlencoded",
+        "Accept: application/json",
+    ];
+    let response = match net::request("POST", endpoints["token"].clone(), headers, body, 30).await {
+        Ok(value) => value,
+        Err(error) => return Err(`Microsoft token refresh failed: ${error}`),
+    };
+    let status = response.0;
+    let text = response.1;
+    if status >= 200 && status < 300 {
+        let parsed = parse_ms_token_response(text, false)?;
+        if parsed["refresh_token"] == "" {
+            parsed["refresh_token"] = refresh_token;
+        }
+        return Ok(parsed);
+    }
+    let code = response_error_code(text);
+    if code != "" {
+        return Err(oauth_error_message(code));
+    }
+    Err(`Microsoft token refresh failed (HTTP ${status})`)
+}
+
+async fn post_json(url, value, extra_headers) {
+    let body = match json::to_string(value.clone()) {
+        Ok(text) => text,
+        Err(_) => return Err("failed to encode an authentication request"),
+    };
+    let headers = [
+        "Content-Type: application/json",
+        "Accept: application/json",
+    ];
+    for header in extra_headers {
+        headers.push(header);
+    }
+    match net::request("POST", url.clone(), headers, body, 30).await {
+        Ok(value) => Ok(value),
+        Err(error) => Err(`request to ${url} failed: ${error}`),
+    }
+}
+
+pub fn parse_xbox_claims(text, label) {
+    let data = parse_json_object(text, label)?;
+    let token = util::req_str(data, "Token")?;
+    if token == "" {
+        return Err(`empty token in ${label} response`);
+    }
+    let claims = util::req_obj(data, "DisplayClaims")?;
+    let xui = util::req_vec(claims, "xui")?;
+    if xui.len() == 0 || !(xui[0] is Object) {
+        return Err(`missing user claims in ${label} response`);
+    }
+    let first = xui[0];
+    let uhs = util::req_str(first, "uhs")?;
+    if uhs == "" {
+        return Err(`missing user hash in ${label} response`);
+    }
+    let xuid = match util::opt_str(first, "xid") {
+        Some(value) => value,
+        None => "",
+    };
+    Ok(#{
+        "token": token,
+        "uhs": uhs,
+        "xuid": xuid,
+    })
+}
+
+pub async fn xbox_user_authenticate(endpoints, ms_access_token) {
+    let body = #{
+        "Properties": #{
+            "AuthMethod": "RPS",
+            "SiteName": "user.auth.xboxlive.com",
+            "RpsTicket": "d=" + ms_access_token,
+        },
+        "RelyingParty": "http://auth.xboxlive.com",
+        "TokenType": "JWT",
+    };
+    let response = post_json(
+        endpoints["xbox_user"].clone(),
+        body,
+        ["x-xbl-contract-version: 1"],
+    ).await?;
+    let status = response.0;
+    let text = response.1;
+    if status >= 200 && status < 300 {
+        return parse_xbox_claims(text, "Xbox Live user authentication");
+    }
+    Err(`Xbox Live user authentication failed (HTTP ${status})`)
+}
+
+fn parse_xsts_error_code(text) {
+    let data = match json::from_string(text) {
+        Ok(value) => value,
+        Err(_) => return -1,
+    };
+    if !(data is Object) {
+        return -1;
+    }
+    match util::opt_i64(data, "XErr") {
+        Some(value) => value,
+        None => match util::opt_str(data, "XErr") {
+            Some(text_value) => match text_value.parse::<i64>() {
+                Ok(value) => value,
+                Err(_) => -1,
+            },
+            None => -1,
+        },
+    }
+}
+
+pub fn map_xsts_error(code) {
+    match code {
+        2148916227 => "This Microsoft account is banned from Xbox Live",
+        2148916229 => "This Microsoft account is restricted by a guardian and cannot play online",
+        2148916233 => "This Microsoft account does not have an Xbox profile; create one or purchase Minecraft first",
+        2148916234 => "This Microsoft account has not accepted Xbox's Terms of Service",
+        2148916235 => "Xbox Live is not available in this account's country or region",
+        2148916236 => "This Microsoft account requires proof of age on login.live.com",
+        2148916237 => "This Microsoft account has reached its playtime limit and is blocked from signing in",
+        2148916238 => "This Microsoft account is a child account not linked to a Microsoft Family",
+        2148916262 => "XSTS rejected the request as invalid or expired; try logging in again",
+        _ => `XSTS authentication failed with error ${code}`,
+    }
+}
+
+pub async fn xsts_authorize(endpoints, xbl) {
+    let body = #{
+        "Properties": #{
+            "SandboxId": "RETAIL",
+            "UserTokens": [xbl["token"].clone()],
+        },
+        "RelyingParty": "rp://api.minecraftservices.com/",
+        "TokenType": "JWT",
+    };
+    let response = post_json(
+        endpoints["xsts"].clone(),
+        body,
+        ["x-xbl-contract-version: 1"],
+    ).await?;
+    let status = response.0;
+    let text = response.1;
+    if status >= 200 && status < 300 {
+        let xsts = parse_xbox_claims(text, "XSTS authorization")?;
+        if xsts["uhs"] != xbl["uhs"] {
+            return Err("XSTS user hash did not match the Xbox Live user hash");
+        }
+        return Ok(xsts);
+    }
+    if status == 401 {
+        let code = parse_xsts_error_code(text);
+        if code >= 0 {
+            return Err(map_xsts_error(code));
+        }
+        return Err("XSTS authorization was rejected (HTTP 401)");
+    }
+    Err(`XSTS authorization failed (HTTP ${status})`)
+}
+
+fn account_suspended(text) {
+    let data = match json::from_string(text) {
+        Ok(value) => value,
+        Err(_) => return false,
+    };
+    if !(data is Object) {
+        return false;
+    }
+    if let Some(details) = data.get("details") {
+        if details is Object {
+            if let Some(reason) = util::opt_str(details, "reason") {
+                if reason == "ACCOUNT_SUSPENDED" {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+pub fn parse_minecraft_login(response) {
+    let status = response.0;
+    let text = response.1;
+    if status >= 200 && status < 300 {
+        let data = parse_json_object(text, "Minecraft login")?;
+        let access_token = util::req_str(data, "access_token")?;
+        if access_token == "" {
+            return Err("Minecraft login response did not include an access token");
+        }
+        let expires_in = util::req_i64(data, "expires_in")?;
+        if expires_in <= 0 {
+            return Err("Minecraft login response has an invalid expiry");
+        }
+        return Ok(#{
+            "access_token": access_token,
+            "expires_in": expires_in,
+        });
+    }
+    if status == 401 {
+        return Err("Minecraft Services rejected the XSTS identity token; run 'glyph login' again");
+    }
+    if status == 403 {
+        if account_suspended(text) {
+            return Err("This Microsoft account is suspended from Minecraft Services; contact Minecraft support");
+        }
+        return Err("Minecraft login was rejected (HTTP 403). Ensure this Entra application is approved for the Minecraft Java Edition API and the account is in good standing");
+    }
+    Err(`Minecraft login failed (HTTP ${status})`)
+}
+
+pub async fn minecraft_login(endpoints, uhs, xsts_token) {
+    let identity = "XBL3.0 x=" + uhs + ";" + xsts_token;
+    let body = #{
+        "xtoken": identity.clone(),
+        "platform": "PC_LAUNCHER",
+    };
+    let response = post_json(endpoints["minecraft_login"].clone(), body, []).await?;
+    if response.0 == 404 || response.0 == 405 {
+        let fallback_body = #{"identityToken": identity};
+        let fallback = post_json(endpoints["minecraft_login_fallback"].clone(), fallback_body, []).await?;
+        return parse_minecraft_login(fallback);
+    }
+    parse_minecraft_login(response)
+}
+
+pub fn parse_entitlements_response(response) {
+    let status = response.0;
+    let text = response.1;
+    if status >= 200 && status < 300 {
+        if text.trim() == "" {
+            return Ok(#{ "owned": false, "items": [] });
+        }
+        let data = parse_json_object(text, "Minecraft entitlements")?;
+        let items = [];
+        match data.get("items") {
+            Some(entries) => {
+                if entries is Vec {
+                    for entry in entries {
+                        if entry is Object {
+                            if let Some(name) = util::opt_str(entry, "name") {
+                                items.push(name);
+                            }
+                        }
+                    }
+                }
+            }
+            None => {}
+        }
+        let owned = false;
+        let index = 0;
+        while index < items.len() {
+            let name = items[index];
+            if name == "game_minecraft" || name == "product_minecraft" {
+                owned = true;
+            }
+            index += 1;
+        }
+        return Ok(#{ "owned": owned, "items": items });
+    }
+    if status == 401 {
+        return Err("Minecraft access token was rejected while checking ownership; run 'glyph login' again");
+    }
+    if status == 403 {
+        return Err("Minecraft ownership check was forbidden (HTTP 403)");
+    }
+    Err(`Minecraft ownership check failed (HTTP ${status})`)
+}
+
+pub async fn fetch_ownership(endpoints, mc_access_token) {
+    let request_id = platform::random_uuid_v4()?;
+    let url = endpoints["entitlements"] + "?requestId=" + request_id;
+    let headers = ["Accept: application/json", "Authorization: Bearer " + mc_access_token];
+    let response = match net::request("GET", url.clone(), headers, "", 30).await {
+        Ok(value) => value,
+        Err(error) => return Err(`Minecraft ownership request failed: ${error}`),
+    };
+    if response.0 == 404 || response.0 == 405 {
+        let fallback_headers = ["Accept: application/json", "Authorization: Bearer " + mc_access_token];
+        let fallback = match net::request("GET", endpoints["entitlements_fallback"].clone(), fallback_headers, "", 30).await {
+            Ok(value) => value,
+            Err(error) => return Err(`Minecraft ownership request failed: ${error}`),
+        };
+        return parse_entitlements_response(fallback);
+    }
+    parse_entitlements_response(response)
+}
+
+pub fn parse_profile(text) {
+    let data = parse_json_object(text, "Minecraft profile")?;
+    let raw_id = util::req_str(data, "id")?;
+    let normalized = raw_id.replace("-", "").to_lowercase();
+    let valid_id = glyph::util::regex_is_match("^[0-9a-f]{32}$", normalized)?;
+    if !valid_id {
+        return Err("Minecraft profile response contains an invalid profile id");
+    }
+    let name = util::req_str(data, "name")?;
+    if name == "" || name.len() > 64 {
+        return Err("Minecraft profile response contains an invalid player name");
+    }
+    let bytes = name.as_bytes();
+    let index = 0;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if byte < 32 || byte == 127 {
+            return Err("Minecraft profile response contains an invalid player name");
+        }
+        index += 1;
+    }
+    Ok(#{ "id": normalized, "name": name })
+}
+
+pub async fn fetch_profile(endpoints, mc_access_token) {
+    let headers = ["Accept: application/json", "Authorization: Bearer " + mc_access_token];
+    let response = match net::request("GET", endpoints["profile"].clone(), headers, "", 30).await {
+        Ok(value) => value,
+        Err(error) => return Err(`Minecraft profile request failed: ${error}`),
+    };
+    let status = response.0;
+    let text = response.1;
+    if status == 404 {
+        return Err("This Microsoft account has no Minecraft profile; create a profile in Minecraft before logging in");
+    }
+    if status == 401 {
+        return Err("Minecraft access token was rejected while fetching the profile; run 'glyph login' again");
+    }
+    if status < 200 || status >= 300 {
+        return Err(`Minecraft profile request failed (HTTP ${status})`);
+    }
+    parse_profile(text)
+}
+
+pub async fn authenticate_with_ms_token(endpoints, client_id, ms_access_token, refresh_token) {
+    let xbl = xbox_user_authenticate(endpoints.clone(), ms_access_token.clone()).await?;
+    let xsts = xsts_authorize(endpoints.clone(), xbl.clone()).await?;
+    let mc = minecraft_login(endpoints.clone(), xsts["uhs"].clone(), xsts["token"].clone()).await?;
+    let ownership = fetch_ownership(endpoints.clone(), mc["access_token"].clone()).await?;
+    let profile = fetch_profile(endpoints.clone(), mc["access_token"].clone()).await?;
+    let expires_at = platform::now_unix() + mc["expires_in"];
+    Ok(#{
+        "profile": profile,
+        "xuid": xsts["xuid"],
+        "owned_minecraft": ownership["owned"],
+        "entitlements": ownership["items"],
+        "minecraft_access_token": mc["access_token"],
+        "minecraft_expires_at": expires_at,
+        "refresh_token": refresh_token,
+        "client_id": client_id,
+    })
+}
