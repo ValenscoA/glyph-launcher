@@ -220,7 +220,7 @@ sequenceDiagram
 - Metadata: Rune `http::get` with `select` + `time::sleep` for timeout and bounded retries; small JSON only.
 - Files: Rune schedules items; native `glyph::net::download` uses a shared `LazyLock<reqwest::Client>` split across the dependency graph to avoid a second HTTP stack. Downloads stream to a sibling temp file with a 64 KiB buffer, update SHA-1 incrementally, abort on size overflow, verify size and digest, then rename atomically.
 - Concurrency: Rune takes pending items, builds a Vec of at most `download_concurrency` futures, `future::join`s that batch, processes results/retries, and repeats. No native scheduler.
-- Caching: existing files with matching size and SHA-1 are skipped without network. Asset objects are deduplicated by hash destination path in Rune.
+- Caching: existing files with matching size and SHA-1 are skipped without network. Asset objects are deduplicated by hash destination path in Rune. Before parsing a cached asset index for verify/launch, `build_full_plans` checks its size and SHA-1 against the base download plan so a tampered index cannot influence the plan even when launch-time verification is disabled.
 - Retries: per-file exponential-ish linear backoff (250 ms × attempt) inside Rune; metadata retries in `remote.rn`.
 - Integrity: SHA-1 is Mojang-mandated; size is checked before and after download. Launch verification hashes installed files when `verify_on_launch=true`; `glyph verify <instance>` runs the same check on demand.
 
@@ -243,6 +243,22 @@ sequenceDiagram
 - Windows/macOS paths are implemented by inspection, not executed in M1.
 - `GLYPH_MINECRAFT_*` session loading is a temporary M1 interface and not secure long-term storage.
 
-## 4. Verification record
+## 4. Verification record (2026-12-27, Linux x86_64)
 
-Populated as implementation is verified; see the final section of `docs/RESEARCH.md` or the repository commit history for exact command output. The goal for M1 is: `cargo test` green, `glyph self-test` green, live latest-release install/verify/plan/process-test verified, and fail-closed launch behavior verified without credentials.
+All checks below were run after the final M1 code edits (debug build; `rustc/cargo 1.99.1`):
+
+- `cargo fmt --check`: pass.
+- `cargo clippy --all-targets -- -D warnings`: pass.
+- `cargo test`: 16 native unit tests pass; 3 offline CLI integration tests pass.
+  - Native unit tests: SHA-1 vector and file hashing; atomic overwrite/list ordering; ZIP relative-path validation, extraction/excludes, and traversal rejection; local HTTP download success, digest mismatch cleanup, content-length mismatch, and HTTP error; process capture and malformed env rejection; platform normalization and nested Java candidate walking; regex valid/invalid patterns.
+  - CLI integration tests (`tests/cli.rs`, local fixture server, no external network): `--help`, `version`, `self-test`, `config init/show`; fixture `install` with active library, OSX-only rule exclusion, legacy native classifier extraction, logging config, asset index, and duplicate asset hash dedup; `verify` 7/7; redacted `plan --width --height` with a dummy session token asserting the token is absent from stdout/stderr; fail-closed `launch` without a session; asset tamper detection and reinstall recovery; Unix stub-Java `launch` with a session, asserting game cwd, main class/session args delivered, `GLYPH_MINECRAFT_ACCESS_TOKEN` stripped from child env, token absent from Glyph output, and child exit code 7 propagated.
+- `glyph self-test`: 59 checks passed (rules, version ranges, Java parsing, substitution, auth redaction/UUID validation, config validation, metadata/library/classifier plan, asset dedup/URLs, launch spec, legacy `minecraftArguments` fallback).
+- Live Mojang install (`26.4.1`, `GLYPH_DATA_DIR=/tmp/glyph-e2e`): 70 base files (121 MiB) and 5,404 asset objects (462 MiB) downloaded and verified; OpenJDK `25.0.5.1` selected. `glyph verify latest` -> `Verified 5474 / 5474 managed file(s)`; replay `install` -> 0 downloaded, all verified.
+- Live `glyph plan latest`: exit 0; command contains `default-user-jvm` flags (`-XX:ErgoHeapSizeLimit=4G`, `-XX:MaxRAMPercentage=25`, `-XX:+UseCompactObjectHeaders`, `-XX:+AlwaysPreTouch`, `-XX:+UseStringDeduplication`, `-XX:+UseZGC`), log4j configuration path, natives subdirectories, classpath ending in the client jar, `net.minecraft.client.main.Main`, game args, and `<redacted>` token placeholders. Dry-run with a dummy session env printed the dummy UUID/username but never the dummy token.
+- Live `glyph launch latest` without a session: exit 1 with the fail-closed session error.
+- Live `glyph process-test`: ran `java -version` through Rune/native process and exited 0.
+
+Not verified and explicitly deferred:
+
+- Real Mojang-authenticated launch/in-game login. No valid session was available and Microsoft auth is M2; the stub-Java test verifies the launch process path only.
+- Windows/macOS execution; legacy versions requiring Java 8 (legacy argument/classifier code is unit-tested with fixtures only); `inheritsFrom` loaders; GUI; mod platforms; extension sandbox.

@@ -2,7 +2,7 @@
 
 Glyph is a Rune-first Minecraft launcher with a minimal Rust host, inspired by [PrismLauncher](https://github.com/PrismLauncher/PrismLauncher). Launcher workflows are written in the [Rune programming language](https://github.com/rune-rs/rune) (`0.14.2`); Rust exists only for VM hosting and native OS/security primitives.
 
-> Status: M1 CLI proof of concept. Microsoft authentication, GUI, mod loaders, modpacks, and extension permissions are not implemented yet. See [ROADMAP.md](ROADMAP.md).
+> Status: M1 CLI proof of concept implemented and verified on Linux (2026-12-27). Microsoft authentication, GUI, mod loaders, modpacks, and extension permissions are not implemented yet. See [ROADMAP.md](ROADMAP.md) and the verification status below.
 
 ## Documentation
 
@@ -33,6 +33,22 @@ cargo test
 ```
 
 The binary locates `rune/main.rn` from `GLYPH_RUNE_DIR`, `--rune-dir`, the current directory, executable-relative locations, or the compile-time repository path.
+
+## Verification status (2026-12-27, Linux x86_64)
+
+Run after the last code edit:
+
+- `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings`: pass.
+- `cargo test`: 16 native unit tests and 3 offline CLI integration tests pass. Coverage includes SHA-1, atomic writes, safe ZIP extraction/excludes/traversal, local HTTP download verification and mismatch cleanup, process capture, Java candidate walking, rule/version/substitution self-tests, config init/show, fixture install, verify, tamper recovery, redacted plan output, fail-closed launch without a session, stub-Java launch execution, auth environment stripping, and child exit-code propagation.
+- `glyph self-test`: 59 checks passed.
+- Live Mojang install (`GLYPH_DATA_DIR=/tmp/glyph-e2e ./target/debug/glyph install 26.4.1 --instance latest`): 70 base files (121 MiB) and 5,404 asset objects (462 MiB) downloaded; OpenJDK 25 selected; `glyph verify latest` reported `Verified 5474 / 5474 managed file(s)`; replay install downloaded 0 files and verified all cached files.
+- `glyph plan latest`: produced the Java 25 command with `default-user-jvm` flags, logging configuration, natives/library paths, classpath, main class, and redacted session placeholders. `glyph launch latest` without a session failed closed with exit code 1. `glyph process-test` ran `java -version` through Rune and exited 0. Dry-run with a dummy session printed `<redacted>` and did not contain the dummy token.
+
+Not yet verified:
+
+- Real Mojang-authenticated Minecraft launch/in-game login. Microsoft authentication is M2; there was no valid session to use. The launch process path is covered by the stub-Java integration test.
+- Windows/macOS execution (code paths exist; only Linux was executed).
+- Legacy Minecraft versions with Java 8, mod loaders, modpacks, GUI, and extensions.
 
 ## CLI (M1)
 

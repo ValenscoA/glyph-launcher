@@ -11,7 +11,9 @@ Glyph is a Rune-first Minecraft launcher. Each milestone must be independently t
 
 Acceptance: research documents cite inspected source revisions and live metadata samples; licensing compatibility is stated; architecture has explicit Rune/Rust boundaries.
 
-## M1 - CLI proof of concept (current)
+## M1 - CLI proof of concept (complete on Linux, 2026-12-27)
+
+Status: implemented and verified on Linux; see `docs/ARCHITECTURE.md` §4 and `README.md` for commands and results. Real Mojang-authenticated launch/in-game login was not executed because M2 authentication and a valid session were unavailable; the launch process path is verified with a stub-Java integration test, and launch fails closed without a session. Next milestone: M2.
 
 Deliver a functional CLI that proves Rune owns the launcher workflow.
 
