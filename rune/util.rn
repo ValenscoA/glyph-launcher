@@ -75,38 +75,12 @@ pub fn req_obj(obj, key) {
     }
 }
 
-pub fn opt_obj(obj, key) {
-    match obj.get(key) {
-        Some(value) => {
-            if value is Object {
-                Some(value)
-            } else {
-                None
-            }
-        }
-        None => None,
-    }
-}
-
 pub fn req_vec(obj, key) {
     let value = field(obj, key)?;
     if value is Vec {
         Ok(value)
     } else {
         Err(`expected field '${key}' to be an array`)
-    }
-}
-
-pub fn opt_vec(obj, key) {
-    match obj.get(key) {
-        Some(value) => {
-            if value is Vec {
-                Some(value)
-            } else {
-                None
-            }
-        }
-        None => None,
     }
 }
 
@@ -123,6 +97,17 @@ pub fn push_unique(items, value) {
     if !contains_string(items, value) {
         items.push(value);
     }
+}
+
+pub fn validate_id(value, label) {
+    if value == "" || value == "." || value == ".." {
+        return Err(`invalid ${label} '${value}'`);
+    }
+    let valid = glyph::util::regex_is_match("^[A-Za-z0-9._-]+$", value)?;
+    if !valid {
+        return Err(`invalid ${label} '${value}'`);
+    }
+    Ok(value)
 }
 
 pub fn safe_relative_path(relative) {
@@ -148,16 +133,16 @@ pub fn url_join(base, path) {
 pub fn format_bytes(bytes) {
     let mb = 1024 * 1024;
     let gb = 1024 * mb;
-    if bytes >= gb {
-        return `${bytes / gb} GiB`;
-    }
-    if bytes >= mb {
-        return `${bytes / mb} MiB`;
-    }
-    if bytes >= 1024 {
-        return `${bytes / 1024} KiB`;
-    }
-    `${bytes} B`
+    let rendered = if bytes >= gb {
+        `${bytes / gb} GiB`
+    } else if bytes >= mb {
+        `${bytes / mb} MiB`
+    } else if bytes >= 1024 {
+        `${bytes / 1024} KiB`
+    } else {
+        `${bytes} B`
+    };
+    rendered
 }
 
 pub fn join_with_separator(items, separator) {

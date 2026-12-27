@@ -1,7 +1,64 @@
+mod commands;
+mod config;
+mod download;
+mod instance;
+mod java;
+mod launch;
+mod manifest;
+mod metadata;
+mod remote;
+mod rules;
+mod selftest;
+mod util;
+
+use glyph::log;
+
+fn extract_data_dir(args, default_dir) {
+    let forwarded = [];
+    let data_dir = default_dir;
+    let index = 0;
+    while index < args.len() {
+        let arg = args[index];
+        if arg == "--data-dir" {
+            index += 1;
+            if index >= args.len() {
+                return Err("--data-dir requires a path");
+            }
+            data_dir = args[index];
+        } else if arg.starts_with("--data-dir=") {
+            data_dir = arg[11..];
+        } else {
+            forwarded.push(arg);
+        }
+        index += 1;
+    }
+    Ok((forwarded, data_dir))
+}
+
 pub async fn main(args, data_dir, launcher_version, launcher_name, mc_os, mc_arch, os_version) {
-    println!("Glyph Rune runtime initialized");
-    println!("data_dir={data_dir}");
-    println!("os={mc_os} arch={mc_arch} os_version={os_version}");
-    println!("args={args:?}");
-    0
+    let parsed = match extract_data_dir(args, data_dir) {
+        Ok(value) => value,
+        Err(error) => {
+            log::eprintln(`error: ${error}`);
+            return 2;
+        }
+    };
+    let forwarded = parsed.0;
+    let selected_data_dir = parsed.1;
+    let env = #{
+        "data_dir": selected_data_dir,
+        "launcher_version": launcher_version,
+        "launcher_name": launcher_name,
+        "os": mc_os,
+        "arch": mc_arch,
+        "os_version": os_version,
+    };
+
+    match commands::run(forwarded, env).await {
+        Ok(code) => code,
+        Err(error) => {
+            log::eprintln(`error: ${error}`);
+            1
+        }
+    }
 }

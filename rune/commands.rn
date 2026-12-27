@@ -1,0 +1,637 @@
+use crate::config;
+use crate::download;
+use crate::instance;
+use crate::java;
+use crate::launch;
+use crate::manifest;
+use crate::metadata;
+use crate::selftest;
+use crate::util;
+use glyph::fs;
+use glyph::log;
+
+pub fn print_help(env) {
+    println!("Glyph {} - Rune-first Minecraft launcher", env["launcher_version"]);
+    println!("");
+    println!("Usage: glyph <command> [options]");
+    println!("");
+    println!("Commands:");
+    println!("  help                                  Show this help");
+    println!("  version                               Show the Glyph version");
+    println!("  java [--java <path>]                  Detect and list Java runtimes");
+    println!("  process-test [--java <path>]          Launch `java -version` through Rune");
+    println!("  manifest [--refresh]                  Fetch and summarize the version manifest");
+    println!("  versions [--all] [--type T] [--limit N] [--refresh]");
+    println!("                                        List versions from the manifest");
+    println!("  install [version] [--instance N] [--java P] [--refresh]");
+    println!("                                        Install vanilla files and create an instance");
+    println!("  instances                             List installed instances");
+    println!("  verify <instance>                     Verify installed file sizes and SHA-1 hashes");
+    println!("  plan <instance>                       Print a redacted launch plan without launching");
+    println!("  launch <instance> [--dry-run] [--java P] [--width N --height N]");
+    println!("                                        Launch an instance (session required unless dry-run)");
+    println!("  config [init]                         Show effective config or write defaults");
+    println!("  self-test                             Run Rune-side self-tests");
+    println!("");
+    println!("Global options: --data-dir <path> (Rune), --rune-dir <path> (host)");
+    println!("Data directory: {}", env["data_dir"]);
+    println!("");
+    println!("Real launch session environment (M1 temporary interface):");
+    println!("  GLYPH_MINECRAFT_ACCESS_TOKEN, GLYPH_MINECRAFT_UUID, GLYPH_MINECRAFT_USERNAME");
+    println!("  optional: GLYPH_MINECRAFT_XUID, GLYPH_MINECRAFT_USER_TYPE, GLYPH_MINECRAFT_CLIENT_ID");
+    println!("  Microsoft authentication is not implemented yet. Use --dry-run or process-test.");
+    Ok(0)
+}
+
+fn prepare_data_dir(data_dir) {
+    fs::create_dir_all(data_dir)?;
+    match fs::canonicalize(data_dir) {
+        Ok(value) => Ok(value),
+        Err(_) => Ok(data_dir),
+    }
+}
+
+fn load_config_for(data_dir) {
+    let canonical = prepare_data_dir(data_dir)?;
+    let cfg = config::load(canonical)?;
+    Ok((canonical, cfg))
+}
+
+fn platform_context(env) {
+    #{
+        "os": env["os"],
+        "arch": env["arch"],
+        "os_version": env["os_version"],
+        "features": #{},
+    }
+}
+
+fn print_preview(label, items) {
+    if items.len() == 0 {
+        return;
+    }
+    let shown = if items.len() < 10 { items.len() } else { 10 };
+    let i = 0;
+    while i < shown {
+        println!("{}", `  ${label}: ${items[i]}`);
+        i += 1;
+    }
+    if items.len() > shown {
+        println!("{}", `  ... and ${items.len() - shown} more`);
+    }
+}
+
+fn download_summary(summary) {
+    `verified ${summary["verified"]}/${summary["total"]}, downloaded ${summary["downloaded"]} (${util::format_bytes(summary["bytes_downloaded"])})`
+}
+
+fn parse_dimension(text, label) {
+    let value = match text.parse::<i64>() {
+        Ok(number) => number,
+        Err(_) => return Err(`${label} must be an integer`),
+    };
+    if value < 0 || value > 10000 {
+        return Err(`${label} must be between 0 and 10000`);
+    }
+    Ok(value)
+}
+
+pub async fn run(argv, env) {
+    if argv.len() == 0 {
+        return print_help(env);
+    }
+    let command = argv[0];
+    let rest = [];
+    let i = 1;
+    while i < argv.len() {
+        rest.push(argv[i]);
+        i += 1;
+    }
+
+    match command {
+        "help" => print_help(env),
+        "--help" => print_help(env),
+        "-h" => print_help(env),
+        "version" => {
+            if rest.len() > 0 {
+                return Err("version takes no arguments");
+            }
+            println!("Glyph {}", env["launcher_version"]);
+            Ok(0)
+        }
+        "--version" => {
+            println!("Glyph {}", env["launcher_version"]);
+            Ok(0)
+        }
+        "-V" => {
+            println!("Glyph {}", env["launcher_version"]);
+            Ok(0)
+        }
+        "java" => cmd_java(rest, env, false).await,
+        "process-test" => cmd_java(rest, env, true).await,
+        "manifest" => cmd_manifest(rest, env).await,
+        "versions" => cmd_versions(rest, env).await,
+        "install" => cmd_install(rest, env).await,
+        "instances" => cmd_instances(rest, env),
+        "verify" => cmd_verify(rest, env).await,
+        "plan" => cmd_launch(rest, env, true).await,
+        "launch" => cmd_launch(rest, env, false).await,
+        "config" => cmd_config(rest, env),
+        "self-test" => cmd_selftest(rest, env),
+        _ => Err(`unknown command '${command}'; run 'glyph help'`),
+    }
+}
+
+async fn cmd_java(args, env, process_test) {
+    let java_flag = "";
+    let i = 0;
+    while i < args.len() {
+        let arg = args[i];
+        if arg == "--java" {
+            i += 1;
+            if i >= args.len() {
+                return Err("--java requires a path");
+            }
+            java_flag = args[i];
+        } else if arg.starts_with("--java=") {
+            java_flag = arg[7..];
+        } else {
+            return Err(`unexpected argument '${arg}' for ${if process_test { "process-test" } else { "java" }}`);
+        }
+        i += 1;
+    }
+
+    if process_test {
+        let cfg = config::load(env["data_dir"])?;
+        let info = java::resolve_for(0, java_flag, cfg).await?;
+        println!("Running process test with {}", java::describe(info));
+        let java_exe = info["path"];
+        let code = glyph::process::run_inherited(java_exe.clone(), ["-version"], None, []).await?;
+        println!("{}", `Java process exited with code ${code}`);
+        if code == 0 {
+            return Ok(0);
+        }
+        return Ok(1);
+    }
+
+    if java_flag != "" {
+        let info = java::probe(java_flag).await?;
+        println!("{}", java::describe(info));
+        return Ok(0);
+    }
+
+    let found = java::discover().await?;
+    if found.len() == 0 {
+        return Err("no Java runtime found; install a JDK or pass --java <path>");
+    }
+    for info in found {
+        println!("{}", java::describe(info));
+    }
+    Ok(0)
+}
+
+async fn cmd_manifest(args, env) {
+    let refresh = false;
+    let i = 0;
+    while i < args.len() {
+        let arg = args[i];
+        if arg == "--refresh" {
+            refresh = true;
+        } else if arg.starts_with("--") {
+            return Err(`unknown option '${arg}'`);
+        } else {
+            return Err(`unexpected argument '${arg}'`);
+        }
+        i += 1;
+    }
+
+    let loaded = load_config_for(env["data_dir"])?;
+    let data_dir = loaded.0;
+    let cfg = loaded.1;
+    let data = manifest::load_manifest(cfg, refresh).await?;
+    let versions = util::req_vec(data, "versions")?;
+    println!("Latest release:  {}", data["latest"]["release"]);
+    println!("Latest snapshot: {}", data["latest"]["snapshot"]);
+    println!("Versions:        {}", versions.len());
+    println!("Cache:           {}", manifest::cache_path(data_dir));
+    Ok(0)
+}
+
+async fn cmd_versions(args, env) {
+    let show_all = false;
+    let type_filter = "";
+    let limit = 20;
+    let refresh = false;
+    let i = 0;
+    while i < args.len() {
+        let arg = args[i];
+        if arg == "--all" {
+            show_all = true;
+        } else if arg == "--refresh" {
+            refresh = true;
+        } else if arg == "--type" {
+            i += 1;
+            if i >= args.len() {
+                return Err("--type requires a value");
+            }
+            type_filter = args[i];
+        } else if arg.starts_with("--type=") {
+            type_filter = arg[7..];
+        } else if arg == "--limit" {
+            i += 1;
+            if i >= args.len() {
+                return Err("--limit requires a number");
+            }
+            limit = parse_dimension(args[i], "--limit")?;
+            if limit == 0 {
+                return Err("--limit must be at least 1");
+            }
+        } else if arg.starts_with("--limit=") {
+            limit = parse_dimension(arg[8..], "--limit")?;
+            if limit == 0 {
+                return Err("--limit must be at least 1");
+            }
+        } else if arg.starts_with("--") {
+            return Err(`unknown option '${arg}'`);
+        } else {
+            return Err(`unexpected argument '${arg}'`);
+        }
+        i += 1;
+    }
+
+    let loaded = load_config_for(env["data_dir"])?;
+    let cfg = loaded.1;
+    let data = manifest::load_manifest(cfg, refresh).await?;
+    let versions = util::req_vec(data, "versions")?;
+    println!("Latest release: {}  Latest snapshot: {}", data["latest"]["release"], data["latest"]["snapshot"]);
+    let shown = 0;
+    for entry in versions {
+        if type_filter != "" && entry["type"] != type_filter {
+            continue;
+        }
+        if !show_all && shown >= limit {
+            break;
+        }
+        println!("{:10}  {:10}  {}  {}", entry["type"], entry["id"], entry["releaseTime"], entry["complianceLevel"]);
+        shown += 1;
+    }
+    if show_all {
+        println!("{}", `Showing ${shown} version(s).`);
+    } else {
+        println!("{}", `Showing ${shown} version(s); use --all to list every version.`);
+    }
+    Ok(0)
+}
+
+pub fn cmd_instances(args, env) {
+    if args.len() > 0 {
+        return Err("instances takes no arguments");
+    }
+    let data_dir = env["data_dir"];
+    if !fs::is_dir(data_dir) {
+        println!("No instances installed.");
+        return Ok(0);
+    }
+    let found = instance::list(data_dir)?;
+    if found.len() == 0 {
+        println!("No instances installed.");
+        return Ok(0);
+    }
+    for info in found {
+        let java_note = "<not selected>";
+        if let Some(path) = util::opt_str(info, "java_path") {
+            if path != "" {
+                java_note = path;
+            }
+        }
+        println!("{:20}  version={}  java>={}  java={}", info["name"], info["version_id"], info["java_required"], java_note);
+    }
+    Ok(0)
+}
+
+async fn cmd_install(args, env) {
+    let requested = "";
+    let instance_flag = "";
+    let java_flag = "";
+    let refresh = false;
+    let i = 0;
+    while i < args.len() {
+        let arg = args[i];
+        if arg == "--instance" {
+            i += 1;
+            if i >= args.len() {
+                return Err("--instance requires a name");
+            }
+            instance_flag = args[i];
+        } else if arg.starts_with("--instance=") {
+            instance_flag = arg[11..];
+        } else if arg == "--java" {
+            i += 1;
+            if i >= args.len() {
+                return Err("--java requires a path");
+            }
+            java_flag = args[i];
+        } else if arg.starts_with("--java=") {
+            java_flag = arg[7..];
+        } else if arg == "--refresh" {
+            refresh = true;
+        } else if arg.starts_with("--") {
+            return Err(`unknown option '${arg}'`);
+        } else if requested == "" {
+            requested = arg;
+        } else {
+            return Err(`unexpected argument '${arg}'`);
+        }
+        i += 1;
+    }
+
+    let loaded = load_config_for(env["data_dir"])?;
+    let data_dir = loaded.0;
+    let cfg = loaded.1;
+
+    let manifest_data = manifest::load_manifest(cfg, refresh).await?;
+    let entry = manifest::find_version_entry(manifest_data, requested)?;
+    let version_json = manifest::load_version_json(cfg, entry, refresh).await?;
+    let version_id = util::req_str(version_json, "id")?;
+    util::validate_id(version_id, "version id")?;
+
+    let instance_name = if instance_flag == "" { version_id } else { instance_flag };
+    instance::validate_name(instance_name)?;
+
+    let paths = metadata::data_paths(data_dir);
+    let base = metadata::build_base_plan(version_json, paths, platform_context(env))?;
+    let required_java = base["java_major"];
+
+    println!("{}", `Installing Minecraft ${version_id} into instance '${instance_name}'`);
+    println!("  Main class:    {}", base["main_class"]);
+    println!("  Libraries:     {} classpath jar(s), {} legacy native jar(s)", base["classpath_libraries"].len(), base["native_jars"].len());
+    println!("  Asset index:   {}", base["assets_index_id"]);
+    println!("{}", `  Required Java: ${required_java}+`);
+
+    let base_summary = download::download_all(base["downloads"], cfg).await?;
+    println!("Base files:  {}", download_summary(base_summary));
+
+    let asset_index = metadata::load_asset_index(base["asset_index_path"])?;
+    let asset_plan = metadata::build_asset_plan(asset_index, paths, cfg)?;
+    println!("Assets:      {} object(s), {}", asset_plan["objects"], util::format_bytes(asset_plan["total_bytes"]));
+    let asset_summary = download::download_all(asset_plan["downloads"], cfg).await?;
+    println!("Asset files: {}", download_summary(asset_summary));
+
+    let layout = instance::paths(data_dir, instance_name)?;
+    fs::create_dir_all(layout["instance_dir"])?;
+    fs::create_dir_all(layout["game_dir"])?;
+    fs::create_dir_all(layout["logs_dir"])?;
+    let extracted = download::prepare_natives(base["native_jars"], layout["instance_dir"])?;
+    if base["native_jars"].len() > 0 {
+        println!("{}", `Extracted ${extracted} legacy native file(s) into ${layout["natives_dir"]}`);
+    }
+
+    let java_path = "";
+    let java_major = 0;
+    let selected = java::resolve_for(required_java, java_flag, cfg).await;
+    match selected {
+        Ok(info) => {
+            java_path = info["path"];
+            java_major = info["major"];
+            println!("Java selected: {}", java::describe(info));
+        }
+        Err(error) => {
+            log::warn(`Java selection skipped after install: ${error}`);
+            println!("{}", `Warning: ${error}`);
+            println!("         Install a compatible JDK or pass --java <path> at launch.");
+        }
+    }
+
+    let created = glyph::platform::now_unix();
+    if fs::is_file(layout["metadata_path"]) {
+        match fs::read_to_string(layout["metadata_path"]) {
+            Ok(text) => match json::from_string(text) {
+                Ok(old) => {
+                    if old is Object {
+                        if let Some(previous) = util::opt_i64(old, "created_unix") {
+                            created = previous;
+                        }
+                    }
+                }
+                Err(_) => {}
+            },
+            Err(_) => {}
+        }
+    }
+
+    let instance_data = #{
+        "schema": 1,
+        "name": instance_name,
+        "version_id": version_id,
+        "version_type": base["version_type"],
+        "main_class": base["main_class"],
+        "assets_index_id": base["assets_index_id"],
+        "java_required": required_java,
+        "java_path": java_path,
+        "java_major": java_major,
+        "created_unix": created,
+    };
+    instance::save(data_dir, instance_name, instance_data)?;
+
+    println!("{}", `Installed '${instance_name}' (Minecraft ${version_id}).`);
+    println!("{}", `Next: glyph plan ${instance_name}`);
+    println!("{}", `      glyph launch ${instance_name} --dry-run`);
+    Ok(0)
+}
+
+async fn cmd_verify(args, env) {
+    if args.len() != 1 {
+        return Err("usage: glyph verify <instance>");
+    }
+    let instance_name = args[0];
+    let data_dir = prepare_data_dir(env["data_dir"])?;
+    let cfg = config::load(data_dir)?;
+    let info = instance::load(data_dir, instance_name)?;
+    let version_id = util::req_str(info, "version_id")?;
+    let version_json = manifest::load_version_for_instance(cfg, version_id).await?;
+    let paths = metadata::data_paths(data_dir);
+    let plans = metadata::build_full_plans(version_json, paths, platform_context(env), cfg)?;
+    let summary = download::verify_downloads(plans["downloads"])?;
+    println!("{}", `Verified ${summary["verified"]} / ${summary["total"]} managed file(s).`);
+    print_preview("missing", summary["missing"]);
+    print_preview("mismatched", summary["mismatched"]);
+    if summary["verified"] == summary["total"] {
+        return Ok(0);
+    }
+    Ok(1)
+}
+
+async fn cmd_launch(args, env, plan_only) {
+    let instance_name = "";
+    let dry_run = plan_only;
+    let java_flag = "";
+    let width = 0;
+    let height = 0;
+    let i = 0;
+    while i < args.len() {
+        let arg = args[i];
+        if arg == "--dry-run" {
+            dry_run = true;
+        } else if arg == "--java" {
+            i += 1;
+            if i >= args.len() {
+                return Err("--java requires a path");
+            }
+            java_flag = args[i];
+        } else if arg.starts_with("--java=") {
+            java_flag = arg[7..];
+        } else if arg == "--width" {
+            i += 1;
+            if i >= args.len() {
+                return Err("--width requires a number");
+            }
+            width = parse_dimension(args[i], "--width")?;
+        } else if arg.starts_with("--width=") {
+            width = parse_dimension(arg[8..], "--width")?;
+        } else if arg == "--height" {
+            i += 1;
+            if i >= args.len() {
+                return Err("--height requires a number");
+            }
+            height = parse_dimension(args[i], "--height")?;
+        } else if arg.starts_with("--height=") {
+            height = parse_dimension(arg[9..], "--height")?;
+        } else if arg.starts_with("--") {
+            return Err(`unknown option '${arg}'`);
+        } else if instance_name == "" {
+            instance_name = arg;
+        } else {
+            return Err(`unexpected argument '${arg}'`);
+        }
+        i += 1;
+    }
+
+    if instance_name == "" {
+        return Err("usage: glyph launch <instance> [--dry-run] [--java <path>] [--width N --height N]");
+    }
+    if (width == 0) != (height == 0) {
+        return Err("--width and --height must be provided together");
+    }
+
+    let data_dir = prepare_data_dir(env["data_dir"])?;
+    let cfg = config::load(data_dir)?;
+    let info = instance::load(data_dir, instance_name)?;
+    let version_id = util::req_str(info, "version_id")?;
+    let version_json = manifest::load_version_for_instance(cfg, version_id).await?;
+    let paths = metadata::data_paths(data_dir);
+    let plans = metadata::build_full_plans(version_json, paths, platform_context(env), cfg)?;
+    let base = plans["base"];
+    let required_java = base["java_major"];
+
+    let should_verify = match util::opt_bool(cfg, "verify_on_launch") {
+        Some(value) => value,
+        None => true,
+    };
+    if should_verify {
+        let summary = download::verify_downloads(plans["downloads"])?;
+        if summary["verified"] != summary["total"] {
+            print_preview("missing", summary["missing"]);
+            print_preview("mismatched", summary["mismatched"]);
+            return Err(`instance '${instance_name}' has missing or mismatched files (${summary["verified"]}/${summary["total"]} verified); run 'glyph install ${version_id} --instance ${instance_name}'`);
+        }
+        println!("{}", `Verified ${summary["verified"]} / ${summary["total"]} managed file(s).`);
+    }
+
+    let java_override = java_flag;
+    if java_override == "" {
+        java_override = cfg["java_path"];
+    }
+    if java_override == "" {
+        if let Some(stored) = util::opt_str(info, "java_path") {
+            if stored != "" && fs::is_file(stored) {
+                java_override = stored;
+            }
+        }
+    }
+    let java_info = java::resolve_for(required_java, java_override, cfg).await?;
+    println!("Java: {}", java::describe(java_info));
+
+    let maybe_session = glyph::auth::session_from_env();
+    let auth = if dry_run {
+        launch::redacted_auth(maybe_session)
+    } else {
+        match maybe_session {
+            Some(session) => launch::session_fields(session)?,
+            None => {
+                return Err("no Minecraft session available; Microsoft authentication is not implemented yet. Set GLYPH_MINECRAFT_ACCESS_TOKEN, GLYPH_MINECRAFT_UUID, and GLYPH_MINECRAFT_USERNAME for an existing session, or use --dry-run and 'glyph process-test'");
+            }
+        }
+    };
+
+    let platform_info = #{
+        "os": env["os"],
+        "arch": env["arch"],
+        "os_version": env["os_version"],
+        "launcher_name": env["launcher_name"],
+        "launcher_version": env["launcher_version"],
+    };
+    let layout = instance::paths(data_dir, instance_name)?;
+    let options = #{ "width": width, "height": height };
+    let spec = launch::build_spec(version_json, cfg, platform_info, paths, layout, base, java_info["path"], auth, options)?;
+
+    if dry_run {
+        println!("{}", `Instance:  ${instance_name}`);
+        println!("{}", `Version:   ${version_id}`);
+        println!("Main:      {}", spec["main_class"]);
+        println!("Directory: {}", spec["cwd"]);
+        println!("Java:      {}", spec["java"]);
+        println!("Command (access token redacted):");
+        let command_args = spec["command_args"];
+        let arg_index = 0;
+        while arg_index < command_args.len() {
+            println!("  {}", command_args[arg_index]);
+            arg_index += 1;
+        }
+        return Ok(0);
+    }
+
+    let java_major = java_info["major"];
+    println!("{}", `Launching '${instance_name}' (Minecraft ${version_id}) with Java ${java_major}`);
+    let java_exe = spec["java"];
+    let command_args = spec["command_args"];
+    let cwd = spec["cwd"];
+    let code = glyph::process::run_inherited(java_exe.clone(), command_args.clone(), Some(cwd.clone()), []).await?;
+    println!("{}", `Minecraft process exited with code ${code}`);
+    if code < 0 {
+        return Ok(1);
+    }
+    Ok(code)
+}
+
+pub fn cmd_config(args, env) {
+    let data_dir = env["data_dir"];
+    if args.len() == 0 {
+        let cfg = config::load(data_dir)?;
+        println!("Effective configuration (data_dir={}):", data_dir);
+        let rendered = match toml::to_string(cfg.clone()) {
+            Ok(value) => value,
+            Err(error) => return Err(`cannot render config: ${error}`),
+        };
+        println!("{}", rendered.trim());
+        return Ok(0);
+    }
+    if args.len() == 1 && args[0] == "init" {
+        let loaded = load_config_for(data_dir)?;
+        let canonical = loaded.0;
+        let cfg = loaded.1;
+        let path = config::save(canonical, cfg)?;
+        println!("{}", `Wrote default configuration to ${path}`);
+        return Ok(0);
+    }
+    Err("usage: glyph config [init]")
+}
+
+fn cmd_selftest(args, env) {
+    if args.len() > 0 {
+        return Err("self-test takes no arguments");
+    }
+    let data_dir = prepare_data_dir(env["data_dir"])?;
+    let summary = selftest::run(data_dir)?;
+    println!("{}", `Rune self-test: ${summary} checks passed.`);
+    Ok(0)
+}

@@ -52,4 +52,15 @@ mod tests {
             "2aae6c35c94fcfb415dbe95f408b9ce91ee846ed"
         );
     }
+
+    #[test]
+    fn hashes_file_contents() {
+        let path = std::env::temp_dir().join(format!("glyph-sha1-{}.txt", std::process::id()));
+        std::fs::write(&path, b"hello world").unwrap();
+        assert_eq!(
+            sha1_file(&path.to_string_lossy()).unwrap(),
+            "2aae6c35c94fcfb415dbe95f408b9ce91ee846ed"
+        );
+        std::fs::remove_file(&path).unwrap();
+    }
 }

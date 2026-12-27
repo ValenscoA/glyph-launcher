@@ -53,7 +53,10 @@ pub fn detect_os_version() -> String {
     }
 
     if cfg!(target_os = "windows") {
-        if let Ok(output) = std::process::Command::new("cmd").args(["/C", "ver"]).output() {
+        if let Ok(output) = std::process::Command::new("cmd")
+            .args(["/C", "ver"])
+            .output()
+        {
             let text = String::from_utf8_lossy(&output.stdout);
             let mut version = String::new();
             let mut started = false;
@@ -179,7 +182,10 @@ fn walk_for_java(dir: &Path, exe: &str, depth: usize, out: &mut Vec<String>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
-    let mut paths: Vec<PathBuf> = entries.filter_map(Result::ok).map(|entry| entry.path()).collect();
+    let mut paths: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .collect();
     paths.sort();
 
     for path in paths {
@@ -198,7 +204,10 @@ fn walk_for_java(dir: &Path, exe: &str, depth: usize, out: &mut Vec<String>) {
         let is_symlink = fs::symlink_metadata(&path)
             .map(|meta| meta.file_type().is_symlink())
             .unwrap_or(true);
-        let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("");
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("");
         let skip = matches!(
             name,
             "bin" | "lib" | "share" | "include" | "man" | "legal" | "jmods" | "modules" | "conf"
@@ -244,5 +253,26 @@ mod tests {
         assert_eq!(normalize_mc_arch("aarch64"), "arm64");
         assert_eq!(normalize_mc_arch("x86_64"), "x86_64");
         assert_eq!(normalize_mc_arch("x86"), "x86");
+    }
+
+    #[test]
+    fn walks_java_candidates_in_nested_roots() {
+        let root = std::env::temp_dir().join(format!("glyph-platform-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let exe = if cfg!(target_os = "windows") {
+            "java.exe"
+        } else {
+            "java"
+        };
+        let jdk = root.join("vendor/jdk-25");
+        fs::create_dir_all(jdk.join("bin")).unwrap();
+        fs::write(jdk.join("bin").join(exe), b"").unwrap();
+        fs::create_dir_all(root.join("not-a-jdk")).unwrap();
+
+        let mut found = Vec::new();
+        walk_for_java(&root, exe, 0, &mut found);
+        assert!(found.contains(&jdk.join("bin").join(exe).to_string_lossy().into_owned()));
+        assert_eq!(found.len(), 1);
+        fs::remove_dir_all(&root).unwrap();
     }
 }

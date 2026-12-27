@@ -5,14 +5,7 @@ use glyph::fs;
 use glyph::log;
 
 pub fn validate_version_id(id) {
-    if id == "" || id == "." || id == ".." {
-        return Err(`invalid version id '${id}'`);
-    }
-    let valid = glyph::util::regex_is_match("^[A-Za-z0-9._-]+$", id)?;
-    if !valid {
-        return Err(`invalid version id '${id}'`);
-    }
-    Ok(id)
+    util::validate_id(id, "version id")
 }
 
 pub fn cache_path(data_dir) {

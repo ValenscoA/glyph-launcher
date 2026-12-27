@@ -1,0 +1,381 @@
+use crate::rules;
+use crate::util;
+use glyph::crypto;
+use glyph::fs;
+
+pub fn data_paths(data_dir) {
+    let libraries = fs::join_path(data_dir, "libraries");
+    let assets = fs::join_path(data_dir, "assets");
+    let asset_indexes = fs::join_path(assets, "indexes");
+    let asset_objects = fs::join_path(assets, "objects");
+    let log_configs = fs::join_path(assets, "log_configs");
+    let meta = fs::join_path(data_dir, "meta");
+    let meta_versions = fs::join_path(meta, "versions");
+    let versions = fs::join_path(data_dir, "versions");
+    let instances = fs::join_path(data_dir, "instances");
+    #{
+        "data_dir": data_dir,
+        "libraries": libraries,
+        "assets": assets,
+        "asset_indexes": asset_indexes,
+        "asset_objects": asset_objects,
+        "log_configs": log_configs,
+        "meta": meta,
+        "meta_versions": meta_versions,
+        "versions": versions,
+        "instances": instances,
+    }
+}
+
+pub fn client_jar_path(paths, version_id) {
+    let version_dir = fs::join_path(paths["versions"], version_id);
+    fs::join_path(version_dir, "client.jar")
+}
+
+fn artifact_download(artifact, kind, local_path) {
+    let url = util::req_str(artifact, "url")?;
+    let sha1 = util::req_str(artifact, "sha1")?;
+    let size = util::req_i64(artifact, "size")?;
+    if size < 0 {
+        return Err(`negative artifact size for '${local_path}'`);
+    }
+    Ok(#{
+        "kind": kind,
+        "url": url,
+        "path": local_path,
+        "sha1": sha1,
+        "size": size,
+    })
+}
+
+fn selected_classifier(library, context) {
+    let natives = util::req_obj(library, "natives")?;
+    let arch = context["arch"];
+    let arch_bits = if arch == "x86" || arch == "arm32" { "32" } else { "64" };
+    let precise_key = context["os"] + "-" + arch_bits;
+    let precise = match natives.get(precise_key) {
+        Some(value) => {
+            if value is String { Some(value) } else { None }
+        }
+        None => None,
+    };
+    let template = match precise {
+        Some(value) => Some(value),
+        None => match natives.get(context["os"]) {
+            Some(value) => {
+                if value is String { Some(value) } else { None }
+            }
+            None => None,
+        },
+    };
+    match template {
+        Some(value) => Some(value.replace("${arch}", arch_bits)),
+        None => None,
+    }
+}
+
+fn extract_excludes(library) {
+    let excludes = [];
+    if let Some(extract) = library.get("extract") {
+        if extract is Object {
+            if let Some(items) = extract.get("exclude") {
+                if items is Vec {
+                    for item in items {
+                        if item is String {
+                            excludes.push(item);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    excludes
+}
+
+pub fn resolve_libraries(version_json, context, paths) {
+    let libraries = util::req_vec(version_json, "libraries")?;
+    let library_root = paths["libraries"];
+    let classpath = [];
+    let native_jars = [];
+    let downloads = [];
+
+    for library in libraries {
+        if !(library is Object) {
+            return Err("library entry must be an object");
+        }
+        if !rules::evaluate(library.get("rules"), context)? {
+            continue;
+        }
+        let downloads_obj = util::req_obj(library, "downloads")?;
+        let library_name = util::opt_str(library, "name");
+
+        if library.contains_key("natives") {
+            let classifier = match selected_classifier(library, context) {
+                Some(value) => value,
+                None => continue,
+            };
+            let classifiers = util::req_obj(downloads_obj, "classifiers")?;
+            let artifact = match classifiers.get(classifier) {
+                Some(value) => value,
+                None => continue,
+            };
+            if !(artifact is Object) {
+                return Err(`native classifier '${classifier}' must be an object`);
+            }
+            let relative = util::req_str(artifact, "path")?;
+            let safe_relative = util::safe_relative_path(relative)?;
+            let local_path = fs::join_path(library_root, safe_relative);
+            let download = artifact_download(artifact, "native", local_path.clone())?;
+            downloads.push(download);
+            let excludes = extract_excludes(library);
+            let display_name = match library_name {
+                Some(value) => value,
+                None => classifier,
+            };
+            native_jars.push(#{
+                "path": local_path,
+                "exclude": excludes,
+                "name": display_name,
+            });
+            continue;
+        }
+
+        let artifact = match downloads_obj.get("artifact") {
+            Some(value) => value,
+            None => continue,
+        };
+        if !(artifact is Object) {
+            return Err("library artifact must be an object");
+        }
+        let relative = util::req_str(artifact, "path")?;
+        let safe_relative = util::safe_relative_path(relative)?;
+        let local_path = fs::join_path(library_root, safe_relative);
+        let download = artifact_download(artifact, "library", local_path.clone())?;
+        downloads.push(download);
+        util::push_unique(classpath, local_path);
+    }
+
+    Ok(#{
+        "classpath_libraries": classpath,
+        "native_jars": native_jars,
+        "downloads": downloads,
+    })
+}
+
+pub fn required_java_major(version_json) {
+    if let Some(java_version) = version_json.get("javaVersion") {
+        if java_version is Object {
+            if let Some(value) = util::opt_i64(java_version, "majorVersion") {
+                if value > 0 {
+                    return value;
+                }
+            }
+        }
+    }
+    8
+}
+
+pub fn build_base_plan(version_json, paths, context) {
+    if version_json.contains_key("inheritsFrom") {
+        return Err("version inheritance (inheritsFrom) is not supported in this milestone");
+    }
+
+    let version_id = util::req_str(version_json, "id")?;
+    util::validate_id(version_id, "version id")?;
+    let main_class = util::req_str(version_json, "mainClass")?;
+    let version_type = match util::opt_str(version_json, "type") {
+        Some(value) => value,
+        None => "release",
+    };
+    let java_major = required_java_major(version_json);
+
+    if !version_json.contains_key("arguments") && !version_json.contains_key("minecraftArguments") {
+        return Err(`version '${version_id}' has neither 'arguments' nor 'minecraftArguments'`);
+    }
+
+    let resolved = resolve_libraries(version_json, context, paths)?;
+    let downloads = [];
+    for item in resolved["downloads"] {
+        downloads.push(item);
+    }
+
+    let version_downloads = util::req_obj(version_json, "downloads")?;
+    let client = util::req_obj(version_downloads, "client")?;
+    let client_path = client_jar_path(paths, version_id);
+    let client_download = artifact_download(client, "client", client_path.clone())?;
+    downloads.push(client_download);
+
+    let logging = None;
+    if let Some(logging_obj) = version_json.get("logging") {
+        if logging_obj is Object {
+            if let Some(client_log) = logging_obj.get("client") {
+                if client_log is Object {
+                    if let Some(file) = client_log.get("file") {
+                        if file is Object {
+                            let file_id = util::req_str(file, "id")?;
+                            util::validate_id(file_id, "logging file id")?;
+                            let log_path = fs::join_path(paths["log_configs"], file_id);
+                            let log_download = artifact_download(file, "logging", log_path.clone())?;
+                            downloads.push(log_download);
+                            let argument = match util::opt_str(client_log, "argument") {
+                                Some(value) => value,
+                                None => "",
+                            };
+                            logging = Some(#{"path": log_path, "argument": argument});
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let asset_index = util::req_obj(version_json, "assetIndex")?;
+    let asset_index_id = util::req_str(asset_index, "id")?;
+    util::validate_id(asset_index_id, "asset index id")?;
+    let asset_index_path = fs::join_path(paths["asset_indexes"], `${asset_index_id}.json`);
+    let asset_download = artifact_download(asset_index, "asset_index", asset_index_path.clone())?;
+    downloads.push(asset_download);
+    let assets_name = match util::opt_str(version_json, "assets") {
+        Some(value) => value,
+        None => asset_index_id,
+    };
+
+    Ok(#{
+        "version_id": version_id,
+        "version_type": version_type,
+        "main_class": main_class,
+        "java_major": java_major,
+        "assets_index_id": asset_index_id,
+        "assets_name": assets_name,
+        "asset_index_path": asset_index_path,
+        "client_jar": client_path,
+        "classpath_libraries": resolved["classpath_libraries"],
+        "native_jars": resolved["native_jars"],
+        "logging": logging,
+        "downloads": downloads,
+    })
+}
+
+pub fn load_asset_index(asset_index_path) {
+    let text = match fs::read_to_string(asset_index_path) {
+        Ok(value) => value,
+        Err(error) => {
+            return Err(`cannot read asset index '${asset_index_path}': ${error}; run 'glyph install' first`);
+        }
+    };
+    let index = match json::from_string(text) {
+        Ok(value) => value,
+        Err(error) => return Err(`invalid asset index '${asset_index_path}': ${error}`),
+    };
+    if !(index is Object) {
+        return Err(`invalid asset index '${asset_index_path}': root must be an object`);
+    }
+    let _objects = util::req_obj(index, "objects")?;
+    Ok(index)
+}
+
+pub fn build_asset_plan(asset_index, paths, config) {
+    if let Some(virtual_flag) = asset_index.get("virtual") {
+        if virtual_flag is bool && virtual_flag {
+            return Err("legacy 'virtual' asset indexes are not supported yet");
+        }
+    }
+    if let Some(map_flag) = asset_index.get("map_to_resources") {
+        if map_flag is bool && map_flag {
+            return Err("legacy 'map_to_resources' asset indexes are not supported yet");
+        }
+    }
+
+    let objects = util::req_obj(asset_index, "objects")?;
+    let resource_base = util::req_str(config, "resource_base_url")?;
+    let objects_root = paths["asset_objects"];
+    let downloads = [];
+    let seen = #{};
+    let total_bytes = 0;
+    let object_count = 0;
+
+    for entry in objects {
+        let name = entry.0;
+        let info = entry.1;
+        if !(info is Object) {
+            return Err(`asset object '${name}' must be an object`);
+        }
+        let raw_hash = util::req_str(info, "hash")?;
+        let hash = raw_hash.to_lowercase();
+        let valid_hash = glyph::util::regex_is_match("^[0-9a-f]{40}$", hash)?;
+        if !valid_hash {
+            return Err(`invalid asset hash for '${name}': ${raw_hash}`);
+        }
+        let size = util::req_i64(info, "size")?;
+        if size < 0 {
+            return Err(`negative size for asset '${name}'`);
+        }
+        let prefix = hash[0..2];
+        let directory = fs::join_path(objects_root, prefix);
+        let local_path = fs::join_path(directory, hash);
+        if seen.contains_key(local_path) {
+            continue;
+        }
+        seen[local_path] = true;
+        let relative_url = `${prefix}/${hash}`;
+        let url = util::url_join(resource_base, relative_url);
+        downloads.push(#{
+            "kind": "asset",
+            "url": url,
+            "path": local_path,
+            "sha1": hash,
+            "size": size,
+        });
+        total_bytes += size;
+        object_count += 1;
+    }
+
+    Ok(#{
+        "downloads": downloads,
+        "objects": object_count,
+        "total_bytes": total_bytes,
+    })
+}
+
+fn verify_asset_index_file(base) {
+    let index_path = base["asset_index_path"];
+    let downloads = base["downloads"];
+    for item in downloads {
+        if item["kind"] == "asset_index" {
+            if !fs::is_file(index_path) {
+                return Err(`asset index '${index_path}' is missing; run 'glyph install' first`);
+            }
+            let expected_size = util::req_i64(item, "size")?;
+            let expected_sha1 = util::req_str(item, "sha1")?;
+            let actual_size = fs::file_size(index_path)?;
+            if actual_size != expected_size {
+                return Err(`asset index '${index_path}' has the wrong size; run 'glyph install' to repair it`);
+            }
+            let actual_sha1 = crypto::sha1_file(index_path)?;
+            if actual_sha1 != expected_sha1.to_lowercase() {
+                return Err(`asset index '${index_path}' failed SHA-1 verification; run 'glyph install' to repair it`);
+            }
+            return Ok(true);
+        }
+    }
+    Err("base plan is missing the asset index download entry")
+}
+
+pub fn build_full_plans(version_json, paths, context, config) {
+    let base = build_base_plan(version_json, paths, context)?;
+    verify_asset_index_file(base)?;
+    let asset_index = load_asset_index(base["asset_index_path"])?;
+    let assets = build_asset_plan(asset_index, paths, config)?;
+    let downloads = [];
+    for item in base["downloads"] {
+        downloads.push(item);
+    }
+    for item in assets["downloads"] {
+        downloads.push(item);
+    }
+    Ok(#{
+        "base": base,
+        "assets": assets,
+        "downloads": downloads,
+    })
+}

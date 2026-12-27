@@ -1,0 +1,327 @@
+use crate::config;
+use crate::instance;
+use crate::java;
+use crate::launch;
+use crate::metadata;
+use crate::rules;
+use crate::util;
+use glyph::fs;
+
+fn check(counter, condition, message) {
+    if condition {
+        counter["n"] = counter["n"] + 1;
+        Ok(true)
+    } else {
+        Err(`self-test failed: ${message}`)
+    }
+}
+
+fn has_string(items, needle) {
+    for item in items {
+        if item == needle {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_err(result) {
+    match result {
+        Ok(_) => false,
+        Err(_) => true,
+    }
+}
+
+pub fn run(data_dir) {
+    let root = fs::join_path(data_dir, ".selftest");
+    if fs::is_dir(root) {
+        fs::remove_dir_all(root)?;
+    }
+
+    let counter = #{"n": 0};
+
+    // Java version parsing
+    check(counter, java::parse_major("1.8.0_402")? == 8, "Java 8 parsing")?;
+    check(counter, java::parse_major("17.0.2")? == 17, "Java 17 parsing")?;
+    check(counter, java::parse_major("25.0.5.1")? == 25, "Java 25 parsing")?;
+    check(counter, java::parse_major("25-ea")? == 25, "Java EA parsing")?;
+    check(counter, is_err(java::parse_major("not-a-version")), "invalid Java version rejected")?;
+
+    // Version comparison and ranges ([min, max))
+    check(counter, rules::compare_versions("10.0.17134", "10.0.17134") == 0, "equal OS versions")?;
+    check(counter, rules::compare_versions("10.0.17135", "10.0.17134") > 0, "greater OS versions")?;
+    check(counter, rules::compare_versions("10.0.17133", "10.0.17134") < 0, "lesser OS versions")?;
+    check(counter, rules::compare_versions("10.0.17134.0", "10.0.17134") == 0, "missing components are zero")?;
+
+    // Rule evaluation
+    let ctx = #{
+        "os": "linux",
+        "arch": "x86_64",
+        "os_version": "10.0.17134",
+        "features": #{},
+    };
+    check(counter, rules::evaluate(None, ctx)? == true, "absent rules allow")?;
+    check(counter, rules::evaluate([], ctx)? == true, "empty rules allow")?;
+    check(counter, rules::evaluate([#{"action": "allow", "os": #{"name": "linux"}}], ctx)? == true, "linux allow rule")?;
+    check(counter, rules::evaluate([#{"action": "allow", "os": #{"name": "osx"}}], ctx)? == false, "osx allow rule rejects linux")?;
+    check(counter, rules::evaluate([#{"action": "allow", "os": #{"name": "linux"}}, #{"action": "disallow", "os": #{"name": "linux"}}], ctx)? == false, "later disallow wins")?;
+    check(counter, rules::evaluate([#{"action": "disallow", "os": #{"name": "linux"}}, #{"action": "allow", "os": #{"name": "linux"}}], ctx)? == true, "later allow wins")?;
+    check(counter, rules::evaluate([#{"action": "allow", "os": #{"arch": "x86"}}], ctx)? == false, "arch mismatch rejects")?;
+    check(counter, rules::evaluate([#{"action": "allow", "os": #{"version": "^10\\.0"}}], ctx)? == true, "os.version regex matches")?;
+    check(counter, rules::evaluate([#{"action": "allow", "os": #{"versionRange": #{"min": "10.0.17134"}}}], ctx)? == true, "versionRange min inclusive")?;
+    check(counter, rules::evaluate([#{"action": "allow", "os": #{"versionRange": #{"max": "10.0.17134"}}}], ctx)? == false, "versionRange max exclusive")?;
+    check(counter, rules::evaluate([#{"action": "allow", "os": #{"versionRange": #{"min": "10.0.17133", "max": "10.0.17135"}}}], ctx)? == true, "versionRange inside interval")?;
+    check(counter, rules::evaluate([#{"action": "allow", "features": #{"has_custom_resolution": true}}], ctx)? == false, "missing feature rejects")?;
+    let custom_ctx = #{
+        "os": "linux",
+        "arch": "x86_64",
+        "os_version": "10.0.17134",
+        "features": #{"has_custom_resolution": true},
+    };
+    check(counter, rules::evaluate([#{"action": "allow", "features": #{"has_custom_resolution": true}}], custom_ctx)? == true, "enabled feature matches")?;
+    check(counter, is_err(rules::evaluate("not-an-array", ctx)), "non-array rules rejected")?;
+
+    // Argument entries
+    let arg_entries = [
+        "--username",
+        #{
+            "rules": [#{"action": "allow", "features": #{"has_custom_resolution": true}}],
+            "value": ["--width", "123"],
+        },
+        #{
+            "rules": [#{"action": "allow", "features": #{"is_demo_user": true}}],
+            "value": "--demo",
+        },
+    ];
+    let evaluated_args = rules::eval_arguments(arg_entries, custom_ctx)?;
+    check(counter, has_string(evaluated_args, "--username") && has_string(evaluated_args, "123"), "feature-gated arguments included")?;
+    check(counter, !has_string(evaluated_args, "--demo"), "disabled feature argument excluded")?;
+
+    // Ids / paths / config
+    check(counter, util::validate_id("26.4.1-pre1", "version id")? == "26.4.1-pre1", "valid id accepted")?;
+    check(counter, is_err(util::validate_id("../escape", "instance name")), "traversal id rejected")?;
+    check(counter, util::safe_relative_path("a/b/c.jar")? == "a/b/c.jar", "safe relative path accepted")?;
+    check(counter, is_err(util::safe_relative_path("../evil")), "parent relative path rejected")?;
+    check(counter, util::url_join("https://example.invalid/base/", "x") == "https://example.invalid/base/x", "url join trailing slash")?;
+    check(counter, util::url_join("https://example.invalid/base", "x") == "https://example.invalid/base/x", "url join no trailing slash")?;
+    let defaults = config::defaults(root);
+    check(counter, defaults["download_concurrency"] == 16, "default download concurrency")?;
+    check(counter, config::validate(defaults)? == true, "defaults validate")?;
+    let bad_config = config::defaults(root);
+    bad_config["download_concurrency"] = 0;
+    check(counter, is_err(config::validate(bad_config)), "invalid concurrency rejected")?;
+
+    // Placeholder substitution and auth helpers
+    let tokens = #{"auth_player_name": "Steve", "classpath": "a:b"};
+    check(counter, launch::substitute("--username ${auth_player_name}", tokens)? == "--username Steve", "placeholder substitution")?;
+    check(counter, is_err(launch::substitute("--token ${missing_token}", tokens)), "unresolved placeholder rejected")?;
+    check(counter, launch::redacted_auth(None)["access_token"] == "<redacted>", "dry-run auth redacts token")?;
+    let valid_session = ("token-value", "0123456789abcdef0123456789abcdef", "Steve", "", "", "");
+    let session_ok = launch::session_fields(valid_session)?;
+    check(counter, session_ok["user_type"] == "msa", "default session user type")?;
+    let bad_session = ("token-value", "not-a-uuid", "Steve", "", "", "");
+    check(counter, is_err(launch::session_fields(bad_session)), "invalid session UUID rejected")?;
+
+    // Metadata, library, classifier, and launch spec fixture
+    let paths = metadata::data_paths(root);
+    let platform_ctx = #{
+        "os": "linux",
+        "arch": "x86_64",
+        "os_version": "10.0.19045",
+        "features": #{},
+    };
+    let version_json = #{
+        "id": "selftest",
+        "type": "release",
+        "mainClass": "com.example.Main",
+        "javaVersion": #{"majorVersion": 17},
+        "assetIndex": #{
+            "id": "test-assets",
+            "url": "http://example.invalid/assets.json",
+            "sha1": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 10,
+        },
+        "downloads": #{
+            "client": #{
+                "url": "http://example.invalid/client.jar",
+                "sha1": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "size": 20,
+            },
+        },
+        "logging": #{
+            "client": #{
+                "argument": "-Dlog4j.configurationFile=${path}",
+                "file": #{
+                    "id": "client-test.xml",
+                    "url": "http://example.invalid/log.xml",
+                    "sha1": "cccccccccccccccccccccccccccccccccccccccc",
+                    "size": 5,
+                },
+            },
+        },
+        "arguments": #{
+            "default-user-jvm": ["-XX:DefaultFlag=1"],
+            "jvm": ["-Djava.library.path=${natives_directory}", "-cp", "${classpath}"],
+            "game": [
+                "--username", "${auth_player_name}",
+                "--version", "${version_name}",
+                "--gameDir", "${game_directory}",
+                "--assetsDir", "${assets_root}",
+                "--assetIndex", "${assets_index_name}",
+                "--uuid", "${auth_uuid}",
+                "--accessToken", "${auth_access_token}",
+                #{
+                    "rules": [#{"action": "allow", "features": #{"has_custom_resolution": true}}],
+                    "value": ["--width", "${resolution_width}", "--height", "${resolution_height}"],
+                },
+                #{
+                    "rules": [#{"action": "allow", "features": #{"is_demo_user": true}}],
+                    "value": "--demo",
+                },
+            ],
+        },
+        "libraries": [
+            #{
+                "name": "a:b:1",
+                "downloads": #{
+                    "artifact": #{
+                        "path": "a/b/1/b-1.jar",
+                        "url": "http://example.invalid/b.jar",
+                        "sha1": "dddddddddddddddddddddddddddddddddddddddd",
+                        "size": 10,
+                    },
+                },
+            },
+            #{
+                "name": "osx:only:1",
+                "rules": [#{"action": "allow", "os": #{"name": "osx"}}],
+                "downloads": #{
+                    "artifact": #{
+                        "path": "o/s/x.jar",
+                        "url": "http://example.invalid/o.jar",
+                        "sha1": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+                        "size": 10,
+                    },
+                },
+            },
+            #{
+                "name": "legacy:native:1",
+                "natives": #{"linux": "natives-linux"},
+                "extract": #{"exclude": ["META-INF/"]},
+                "downloads": #{
+                    "classifiers": #{
+                        "natives-linux": #{
+                            "path": "n/l/n.jar",
+                            "url": "http://example.invalid/n.jar",
+                            "sha1": "ffffffffffffffffffffffffffffffffffffffff",
+                            "size": 5,
+                        },
+                    },
+                },
+            },
+        ],
+    };
+
+    let base = metadata::build_base_plan(version_json, paths, platform_ctx)?;
+    check(counter, base["java_major"] == 17, "required Java major extracted")?;
+    check(counter, base["classpath_libraries"].len() == 1, "only active non-native library on classpath")?;
+    let expected_library = fs::join_path(paths["libraries"], "a/b/1/b-1.jar");
+    check(counter, base["classpath_libraries"][0] == expected_library, "library artifact path resolved")?;
+    let expected_client = fs::join_path(fs::join_path(paths["versions"], "selftest"), "client.jar");
+    check(counter, base["client_jar"] == expected_client, "client jar path resolved")?;
+    check(counter, base["native_jars"].len() == 1, "legacy native classifier selected")?;
+    check(counter, base["downloads"].len() == 5, "base plan contains library, native, client, logging, asset index")?;
+    match base["logging"] {
+        Some(logging) => {
+            let resolved_log = launch::substitute(logging["argument"], #{ "path": logging["path"] })?;
+            check(counter, resolved_log == `-Dlog4j.configurationFile=${logging["path"]}`, "logging argument resolves path")?;
+        }
+        None => return Err("self-test failed: logging config missing"),
+    }
+
+    // Asset plan dedup and URLs
+    let h1 = "0123456789abcdef0123456789abcdef01234567";
+    let h2 = "fedcba9876543210fedcba9876543210fedcba98";
+    let asset_index = #{
+        "objects": #{
+            "a": #{"hash": h1, "size": 3},
+            "b": #{"hash": h1, "size": 3},
+            "c": #{"hash": h2, "size": 7},
+        },
+    };
+    let asset_cfg = config::defaults(root);
+    asset_cfg["resource_base_url"] = "http://127.0.0.1:1234";
+    let asset_plan = metadata::build_asset_plan(asset_index, paths, asset_cfg)?;
+    check(counter, asset_plan["objects"] == 2, "asset hashes deduplicated")?;
+    check(counter, asset_plan["total_bytes"] == 10, "asset bytes counted once per hash")?;
+    check(counter, asset_plan["downloads"].len() == 2, "two unique asset downloads")?;
+    let expected_url = `http://127.0.0.1:1234/01/${h1}`;
+    let found_url = false;
+    for item in asset_plan["downloads"] {
+        if item["sha1"] == h1 {
+            found_url = item["url"] == expected_url && item["path"] == fs::join_path(fs::join_path(paths["asset_objects"], "01"), h1);
+        }
+    }
+    check(counter, found_url, "asset URL and object path constructed")?;
+
+    // Launch spec construction
+    let platform_info = #{
+        "os": "linux",
+        "arch": "x86_64",
+        "os_version": "10.0.19045",
+        "launcher_name": "Glyph",
+        "launcher_version": "0.1.0",
+    };
+    let layout = instance::paths(root, "selftest-instance")?;
+    let auth = #{
+        "player_name": "TestPlayer",
+        "uuid": "0123456789abcdef0123456789abcdef",
+        "access_token": "<redacted>",
+        "xuid": "",
+        "user_type": "msa",
+        "client_id": "",
+    };
+    let spec_cfg = config::defaults(root);
+    let options = #{"width": 854, "height": 480};
+    let spec = launch::build_spec(version_json, spec_cfg, platform_info, paths, layout, base, "/usr/bin/java", auth, options)?;
+    let jvm_args = spec["jvm_args"];
+    let game_args = spec["game_args"];
+    check(counter, has_string(jvm_args, "-XX:DefaultFlag=1"), "default-user-jvm applied")?;
+    check(counter, has_string(jvm_args, "-cp") && !has_string(jvm_args, "${classpath}"), "classpath placeholder substituted")?;
+    check(counter, has_string(game_args, "TestPlayer") && has_string(game_args, "854") && has_string(game_args, "480"), "game args substituted with resolution")?;
+    check(counter, !has_string(game_args, "--demo"), "demo flag not added by default")?;
+    let log_arg_found = false;
+    for arg in jvm_args {
+        if arg.starts_with("-Dlog4j.configurationFile=") {
+            log_arg_found = true;
+        }
+    }
+    check(counter, log_arg_found, "logging JVM argument present")?;
+
+    let custom_cfg = config::defaults(root);
+    custom_cfg["jvm_args"] = ["-Xmx2G"];
+    let custom_spec = launch::build_spec(version_json, custom_cfg, platform_info, paths, layout, base, "/usr/bin/java", auth, options)?;
+    let custom_jvm = custom_spec["jvm_args"];
+    check(counter, has_string(custom_jvm, "-Xmx2G"), "custom JVM args applied")?;
+    check(counter, !has_string(custom_jvm, "-XX:DefaultFlag=1"), "default-user-jvm replaced by custom JVM args")?;
+    check(counter, has_string(custom_spec["command_args"], "com.example.Main"), "main class included in command")?;
+
+    // Legacy minecraftArguments fallback
+    let legacy = #{
+        "id": "legacy-test",
+        "type": "release",
+        "mainClass": "com.example.LegacyMain",
+        "assetIndex": #{"id": "legacy-assets", "url": "http://example.invalid/a.json", "sha1": "1111111111111111111111111111111111111111", "size": 1},
+        "downloads": #{"client": #{"url": "http://example.invalid/c.jar", "sha1": "2222222222222222222222222222222222222222", "size": 1}},
+        "minecraftArguments": "--username ${auth_player_name} --gameDir ${game_directory}",
+        "libraries": [],
+    };
+    let legacy_base = metadata::build_base_plan(legacy, paths, platform_ctx)?;
+    let legacy_spec = launch::build_spec(legacy, spec_cfg, platform_info, paths, layout, legacy_base, "/usr/bin/java", auth, #{ "width": 0, "height": 0 })?;
+    check(counter, has_string(legacy_spec["game_args"], "--username") && has_string(legacy_spec["game_args"], "TestPlayer"), "legacy minecraftArguments parsed")?;
+
+    if fs::is_dir(root) {
+        fs::remove_dir_all(root)?;
+    }
+    Ok(counter["n"])
+}

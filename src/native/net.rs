@@ -162,7 +162,9 @@ async fn download_to(
         Err(rename_error) => {
             if tokio::fs::try_exists(destination).await.unwrap_or(false) {
                 tokio::fs::remove_file(destination).await?;
-                tokio::fs::rename(tmp, destination).await.map_err(|_| rename_error)?;
+                tokio::fs::rename(tmp, destination)
+                    .await
+                    .map_err(|_| rename_error)?;
             } else {
                 return Err(rename_error);
             }
@@ -179,4 +181,135 @@ fn temp_sibling(path: &Path) -> PathBuf {
         .unwrap_or("glyph");
     let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     path.with_file_name(format!(".{name}.tmp-{}-{counter}", std::process::id()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    async fn serve_once(response: Vec<u8>) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buffer = [0u8; 2048];
+            let _ = socket.read(&mut buffer).await;
+            socket.write_all(&response).await.unwrap();
+            socket.shutdown().await.unwrap();
+        });
+        format!("http://{addr}/file")
+    }
+
+    fn http_response(status: &str, body: &[u8]) -> Vec<u8> {
+        let mut response = format!(
+            "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        response.extend_from_slice(body);
+        response
+    }
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let root =
+            std::env::temp_dir().join(format!("glyph-net-{tag}-{}-{counter}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    #[tokio::test]
+    async fn downloads_and_verifies_a_file() {
+        let body = b"verified-download-body";
+        let url = serve_once(http_response("200 OK", body)).await;
+        let sha1 = hex_encode(&Sha1::digest(body));
+        let root = temp_dir("ok");
+        let destination = root.join("nested/file.bin");
+
+        let bytes = download(
+            url,
+            destination.to_string_lossy().into_owned(),
+            sha1,
+            body.len() as i64,
+            10,
+        )
+        .await
+        .unwrap();
+        assert_eq!(bytes, body.len() as i64);
+        assert_eq!(std::fs::read(&destination).unwrap(), body);
+        let entries: Vec<_> = std::fs::read_dir(destination.parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(entries, vec![std::ffi::OsString::from("file.bin")]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn rejects_digest_mismatch_and_removes_temp_file() {
+        let body = b"actual-body";
+        let url = serve_once(http_response("200 OK", body)).await;
+        let wrong_sha1 = "0".repeat(40);
+        let root = temp_dir("sha");
+        let destination = root.join("file.bin");
+
+        let error = download(
+            url,
+            destination.to_string_lossy().into_owned(),
+            wrong_sha1,
+            body.len() as i64,
+            10,
+        )
+        .await
+        .expect_err("digest mismatch must fail");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(!destination.exists());
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn rejects_content_length_mismatch_before_writing() {
+        let body = b"short";
+        let url = serve_once(http_response("200 OK", body)).await;
+        let sha1 = hex_encode(&Sha1::digest(body));
+        let root = temp_dir("size");
+        let destination = root.join("file.bin");
+
+        let error = download(
+            url,
+            destination.to_string_lossy().into_owned(),
+            sha1,
+            body.len() as i64 + 10,
+            10,
+        )
+        .await
+        .expect_err("size mismatch must fail");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(!destination.exists());
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn reports_http_errors() {
+        let url = serve_once(http_response("404 Not Found", b"missing")).await;
+        let root = temp_dir("http");
+        let destination = root.join("file.bin");
+        let error = download(
+            url,
+            destination.to_string_lossy().into_owned(),
+            "0".repeat(40),
+            7,
+            10,
+        )
+        .await
+        .expect_err("HTTP error must fail");
+        assert_eq!(error.kind(), io::ErrorKind::Other);
+        assert!(!destination.exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }

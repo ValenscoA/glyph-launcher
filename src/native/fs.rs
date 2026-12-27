@@ -21,6 +21,7 @@ pub fn module() -> Result<Module, ContextError> {
     m.function("list_dir", list_dir).build()?;
     m.function("remove_file", remove_file).build()?;
     m.function("remove_dir_all", remove_dir_all).build()?;
+    m.function("rename", rename).build()?;
     m.function("canonicalize", canonicalize).build()?;
     m.function("file_size", file_size).build()?;
     Ok(m)
@@ -127,6 +128,10 @@ fn remove_dir_all(path: &str) -> io::Result<()> {
     fs::remove_dir_all(path)
 }
 
+fn rename(from: &str, to: &str) -> io::Result<()> {
+    fs::rename(from, to)
+}
+
 fn canonicalize(path: &str) -> io::Result<String> {
     Ok(fs::canonicalize(path)?.to_string_lossy().into_owned())
 }
@@ -134,4 +139,53 @@ fn canonicalize(path: &str) -> io::Result<String> {
 fn file_size(path: &str) -> io::Result<i64> {
     let size = fs::metadata(path)?.len();
     i64::try_from(size).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "file is too large"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_root(tag: &str) -> PathBuf {
+        let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let root =
+            std::env::temp_dir().join(format!("glyph-fs-{tag}-{}-{counter}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    #[test]
+    fn writes_and_overwrites_atomically() {
+        let root = temp_root("write");
+        let target = root.join("nested/config.toml");
+        write_string(&target.to_string_lossy(), "first").unwrap();
+        assert_eq!(read_to_string(&target.to_string_lossy()).unwrap(), "first");
+        assert_eq!(file_size(&target.to_string_lossy()).unwrap(), 5);
+
+        write_string(&target.to_string_lossy(), "second").unwrap();
+        assert_eq!(read_to_string(&target.to_string_lossy()).unwrap(), "second");
+        let entries = list_dir(&root.join("nested").to_string_lossy()).unwrap();
+        assert_eq!(entries, vec![target.to_string_lossy().into_owned()]);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn lists_directories_in_sorted_order() {
+        let root = temp_root("list");
+        fs::create_dir_all(root.join("b")).unwrap();
+        fs::create_dir_all(root.join("a")).unwrap();
+        let entries = list_dir(&root.to_string_lossy()).unwrap();
+        assert_eq!(
+            entries,
+            vec![
+                root.join("a").to_string_lossy().into_owned(),
+                root.join("b").to_string_lossy().into_owned()
+            ]
+        );
+        assert!(is_dir(&root.to_string_lossy()));
+        assert!(exists(&root.to_string_lossy()));
+        assert!(!is_file(&root.to_string_lossy()));
+        remove_dir_all(&root.to_string_lossy()).unwrap();
+        assert!(!exists(&root.to_string_lossy()));
+    }
 }

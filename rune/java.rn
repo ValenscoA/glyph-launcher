@@ -161,7 +161,7 @@ fn summarize_majors(list) {
         }
     }
     if text == "" {
-        "none".to_string()
+        "none"
     } else {
         text
     }

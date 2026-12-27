@@ -45,10 +45,3 @@ pub async fn fetch_text(url, timeout_secs, retries) {
     Err(`fetching '${url}' failed`)
 }
 
-pub async fn fetch_json(url, timeout_secs, retries) {
-    let text = fetch_text(url, timeout_secs, retries).await?;
-    match json::from_string(text) {
-        Ok(data) => Ok((data, text)),
-        Err(error) => Err(`invalid JSON from '${url}': ${error}`),
-    }
-}

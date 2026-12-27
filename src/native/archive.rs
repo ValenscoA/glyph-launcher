@@ -1,5 +1,5 @@
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io;
 use std::path::{Component, Path, PathBuf};
 
 use rune::{ContextError, Module};
@@ -115,5 +115,88 @@ fn safe_relative_path(name: &str) -> Option<PathBuf> {
     Some(clean)
 }
 
-#[allow(dead_code)]
-fn _assert_read_is_object_safe(_: &mut dyn Read) {}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Cursor, Write};
+    use zip::write::SimpleFileOptions;
+
+    fn build_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let cursor = Cursor::new(Vec::new());
+        let mut writer = zip::ZipWriter::new(cursor);
+        let options =
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        for (name, bytes) in entries {
+            writer.start_file(*name, options).unwrap();
+            writer.write_all(bytes).unwrap();
+        }
+        writer.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn validates_relative_paths() {
+        assert!(safe_relative_path("a/b/c.dll").is_some());
+        assert!(safe_relative_path("../evil").is_none());
+        assert!(safe_relative_path("a/../../evil").is_none());
+        assert!(safe_relative_path("/etc/passwd").is_none());
+        assert!(safe_relative_path("C:\\Windows\\evil.dll").is_none());
+        assert_eq!(
+            safe_relative_path("a\\b"),
+            Some(PathBuf::from("a").join("b"))
+        );
+        assert!(safe_relative_path("").is_none());
+    }
+
+    #[test]
+    fn extracts_files_and_honors_excludes() {
+        let root = std::env::temp_dir().join(format!("glyph-archive-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let archive_path = root.join("natives.jar");
+        fs::write(
+            &archive_path,
+            build_zip(&[
+                ("linux/x64/libtest.so", b"native-bytes"),
+                ("META-INF/MANIFEST.MF", b"manifest"),
+                ("skip/ignored.txt", b"ignored"),
+            ]),
+        )
+        .unwrap();
+
+        let out = root.join("out");
+        let extracted = extract_zip(
+            &archive_path.to_string_lossy(),
+            &out.to_string_lossy(),
+            vec!["META-INF/".to_string(), "skip/".to_string()],
+        )
+        .unwrap();
+        assert_eq!(extracted, 1);
+        assert_eq!(
+            fs::read(out.join("linux/x64/libtest.so")).unwrap(),
+            b"native-bytes"
+        );
+        assert!(!out.join("META-INF/MANIFEST.MF").exists());
+        assert!(!out.join("skip/ignored.txt").exists());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn rejects_parent_traversal_entries() {
+        let root = std::env::temp_dir().join(format!("glyph-archive-evil-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let archive_path = root.join("evil.zip");
+        let bytes = build_zip(&[("../escape.txt", b"nope")]);
+        fs::write(&archive_path, bytes).unwrap();
+        let out = root.join("out");
+        let error = extract_zip(
+            &archive_path.to_string_lossy(),
+            &out.to_string_lossy(),
+            Vec::new(),
+        )
+        .expect_err("parent traversal must be rejected");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(!root.join("escape.txt").exists());
+        fs::remove_dir_all(&root).unwrap();
+    }
+}

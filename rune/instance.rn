@@ -1,0 +1,95 @@
+use crate::util;
+use glyph::fs;
+use glyph::log;
+
+pub fn validate_name(name) {
+    util::validate_id(name, "instance name")?;
+    if name.len() > 64 {
+        return Err("instance name must be at most 64 characters");
+    }
+    Ok(name)
+}
+
+pub fn paths(data_dir, name) {
+    validate_name(name)?;
+    let instances_root = fs::join_path(data_dir, "instances");
+    let instance_dir = fs::join_path(instances_root, name);
+    let game_dir = fs::join_path(instance_dir, "minecraft");
+    let natives_dir = fs::join_path(instance_dir, "natives");
+    let logs_dir = fs::join_path(instance_dir, "logs");
+    let metadata_path = fs::join_path(instance_dir, "instance.json");
+    Ok(#{
+        "instance_dir": instance_dir,
+        "game_dir": game_dir,
+        "natives_dir": natives_dir,
+        "logs_dir": logs_dir,
+        "metadata_path": metadata_path,
+    })
+}
+
+pub fn load(data_dir, name) {
+    let layout = paths(data_dir, name)?;
+    let path = layout["metadata_path"];
+    if !fs::is_file(path) {
+        return Err(`instance '${name}' does not exist; run 'glyph install --instance ${name}' first`);
+    }
+    let text = match fs::read_to_string(path) {
+        Ok(value) => value,
+        Err(error) => return Err(`cannot read '${path}': ${error}`),
+    };
+    let data = match json::from_string(text) {
+        Ok(value) => value,
+        Err(error) => return Err(`invalid instance metadata '${path}': ${error}`),
+    };
+    if !(data is Object) {
+        return Err(`invalid instance metadata '${path}': root must be an object`);
+    }
+    if util::req_str(data, "name")? != name {
+        return Err(`instance metadata name mismatch in '${path}'`);
+    }
+    let _version_id = util::req_str(data, "version_id")?;
+    Ok(data)
+}
+
+pub fn save(data_dir, name, data) {
+    let layout = paths(data_dir, name)?;
+    fs::create_dir_all(layout["instance_dir"])?;
+    fs::create_dir_all(layout["game_dir"])?;
+    fs::create_dir_all(layout["logs_dir"])?;
+    fs::create_dir_all(layout["natives_dir"])?;
+    let text = match json::to_string(data.clone()) {
+        Ok(value) => value,
+        Err(error) => return Err(`cannot serialize instance metadata for '${name}': ${error}`),
+    };
+    fs::write_string(layout["metadata_path"], text)?;
+    Ok(true)
+}
+
+pub fn list(data_dir) {
+    let root = fs::join_path(data_dir, "instances");
+    let instances = [];
+    if !fs::is_dir(root) {
+        return Ok(instances);
+    }
+    for entry in fs::list_dir(root)? {
+        if !fs::is_dir(entry) {
+            continue;
+        }
+        let metadata_path = fs::join_path(entry, "instance.json");
+        if !fs::is_file(metadata_path) {
+            continue;
+        }
+        match fs::read_to_string(metadata_path) {
+            Ok(text) => match json::from_string(text) {
+                Ok(data) => {
+                    if data is Object {
+                        instances.push(data);
+                    }
+                }
+                Err(error) => log::warn(`ignoring invalid instance at '${entry}': ${error}`),
+            },
+            Err(error) => log::warn(`ignoring unreadable instance at '${entry}': ${error}`),
+        }
+    }
+    Ok(instances)
+}

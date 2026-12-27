@@ -1,9 +1,13 @@
 use crate::util;
 
 pub fn evaluate(rules, context) {
-    let list = match rules {
-        Some(value) => value,
-        None => return Ok(true),
+    let list = if rules is Option {
+        match rules {
+            Some(value) => value,
+            None => return Ok(true),
+        }
+    } else {
+        rules
     };
     if !(list is Vec) {
         return Err("rules must be an array");

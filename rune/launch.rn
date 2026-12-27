@@ -1,0 +1,239 @@
+use crate::download;
+use crate::rules;
+use crate::util;
+use glyph::fs;
+use glyph::platform;
+
+pub fn substitute(text, tokens) {
+    let out = text;
+    for entry in tokens {
+        let key = entry.0;
+        let value = entry.1;
+        let needle = "${" + key + "}";
+        out = out.replace(needle, value);
+    }
+    if out.contains("${") {
+        return Err(`unresolved placeholder in launch argument '${text}'`);
+    }
+    Ok(out)
+}
+
+pub fn session_fields(session) {
+    let access_token = session.0;
+    let uuid = session.1;
+    let username = session.2;
+    let xuid = session.3;
+    let user_type = session.4;
+    let client_id = session.5;
+
+    if access_token == "" || uuid == "" || username == "" {
+        return Err("incomplete Minecraft session");
+    }
+    let uuid_valid = glyph::util::regex_is_match("^[0-9a-fA-F]{32}$|^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", uuid)?;
+    if !uuid_valid {
+        return Err("GLYPH_MINECRAFT_UUID must be a 32-hex or dashed UUID");
+    }
+    if user_type == "" {
+        user_type = "msa";
+    }
+    Ok(#{
+        "access_token": access_token,
+        "uuid": uuid,
+        "player_name": username,
+        "xuid": xuid,
+        "user_type": user_type,
+        "client_id": client_id,
+    })
+}
+
+pub fn redacted_auth(session) {
+    if let Some(fields) = session {
+        let valid = fields.0 != "" && fields.1 != "" && fields.2 != "";
+        if valid {
+            let user_type = fields.4;
+            if user_type == "" {
+                user_type = "msa";
+            }
+            return #{
+                "access_token": "<redacted>",
+                "uuid": fields.1,
+                "player_name": fields.2,
+                "xuid": fields.3,
+                "user_type": user_type,
+                "client_id": fields.5,
+            };
+        }
+    }
+    #{
+        "access_token": "<redacted>",
+        "uuid": "<uuid>",
+        "player_name": "<player>",
+        "xuid": "",
+        "user_type": "msa",
+        "client_id": "",
+    }
+}
+
+fn context_with_features(platform_info, features) {
+    #{
+        "os": platform_info["os"],
+        "arch": platform_info["arch"],
+        "os_version": platform_info["os_version"],
+        "features": features,
+    }
+}
+
+pub fn build_spec(version_json, config, platform_info, paths, instance_layout, base_plan, java_path, auth, options) {
+    let width = options["width"];
+    let height = options["height"];
+    let features = #{};
+    if width > 0 && height > 0 {
+        features["has_custom_resolution"] = true;
+    }
+
+    let lib_context = context_with_features(platform_info, #{});
+    let arg_context = context_with_features(platform_info, features);
+
+    let resolved = crate::metadata::resolve_libraries(version_json, lib_context, paths)?;
+    let classpath_items = [];
+    for item in resolved["classpath_libraries"] {
+        classpath_items.push(item);
+    }
+    classpath_items.push(base_plan["client_jar"]);
+    let separator = platform::path_separator();
+    let classpath = util::join_with_separator(classpath_items, separator);
+
+    fs::create_dir_all(instance_layout["game_dir"])?;
+    let _natives_dir = download::ensure_natives_dirs(instance_layout["instance_dir"])?;
+
+    let tokens = #{
+        "natives_directory": instance_layout["natives_dir"],
+        "launcher_name": platform_info["launcher_name"],
+        "launcher_version": platform_info["launcher_version"],
+        "classpath": classpath,
+        "classpath_separator": separator,
+        "library_directory": paths["libraries"],
+        "version_name": base_plan["version_id"],
+        "version_type": base_plan["version_type"],
+        "game_directory": instance_layout["game_dir"],
+        "assets_root": paths["assets"],
+        "assets_index_name": base_plan["assets_name"],
+        "game_assets": paths["assets"],
+        "auth_player_name": auth["player_name"],
+        "auth_uuid": auth["uuid"],
+        "auth_access_token": auth["access_token"],
+        "auth_xuid": auth["xuid"],
+        "auth_session": auth["access_token"],
+        "user_type": auth["user_type"],
+        "clientid": auth["client_id"],
+        "user_properties": "{}",
+        "resolution_width": `${width}`,
+        "resolution_height": `${height}`,
+        "quickPlayPath": "",
+        "quickPlaySingleplayer": "",
+        "quickPlayMultiplayer": "",
+        "quickPlayRealms": "",
+    };
+
+    let logging_arg = "";
+    match base_plan["logging"] {
+        Some(logging) => {
+            let argument = logging["argument"];
+            if argument != "" {
+                let log_tokens = #{ "path": logging["path"] };
+                logging_arg = substitute(argument, log_tokens)?;
+            }
+        }
+        None => {}
+    }
+
+    let jvm_args = [];
+    let game_args = [];
+    let modern = #{ "present": false, "object": #{} };
+    if let Some(arguments_obj) = version_json.get("arguments") {
+        if arguments_obj is Object {
+            modern["present"] = true;
+            modern["object"] = arguments_obj;
+        } else {
+            return Err("version 'arguments' must be an object");
+        }
+    }
+
+    if modern["present"] {
+        let arguments_obj = modern["object"];
+        let custom_jvm = util::req_vec(config, "jvm_args")?;
+        if custom_jvm.len() > 0 {
+            for raw_arg in custom_jvm {
+                if !(raw_arg is String) {
+                    return Err("config 'jvm_args' must contain only strings");
+                }
+                jvm_args.push(substitute(raw_arg, tokens)?);
+            }
+        } else if let Some(default_jvm) = arguments_obj.get("default-user-jvm") {
+            let evaluated = rules::eval_arguments(default_jvm, arg_context)?;
+            for raw_arg in evaluated {
+                jvm_args.push(substitute(raw_arg, tokens)?);
+            }
+        }
+        if logging_arg != "" {
+            jvm_args.push(logging_arg);
+        }
+        if let Some(jvm_entries) = arguments_obj.get("jvm") {
+            let evaluated = rules::eval_arguments(jvm_entries, arg_context)?;
+            for raw_arg in evaluated {
+                jvm_args.push(substitute(raw_arg, tokens)?);
+            }
+        } else {
+            jvm_args.push(substitute("-Djava.library.path=${natives_directory}", tokens)?);
+            jvm_args.push("-cp");
+            jvm_args.push(substitute("${classpath}", tokens)?);
+        }
+        let game_entries = util::req_vec(arguments_obj, "game")?;
+        let evaluated = rules::eval_arguments(game_entries, arg_context)?;
+        for raw_arg in evaluated {
+            game_args.push(substitute(raw_arg, tokens)?);
+        }
+    } else {
+        let custom_jvm = util::req_vec(config, "jvm_args")?;
+        for raw_arg in custom_jvm {
+            if !(raw_arg is String) {
+                return Err("config 'jvm_args' must contain only strings");
+            }
+            jvm_args.push(substitute(raw_arg, tokens)?);
+        }
+        if logging_arg != "" {
+            jvm_args.push(logging_arg);
+        }
+        jvm_args.push(substitute("-Djava.library.path=${natives_directory}", tokens)?);
+        jvm_args.push("-cp");
+        jvm_args.push(substitute("${classpath}", tokens)?);
+
+        let legacy_args = util::req_str(version_json, "minecraftArguments")?;
+        for raw_arg in legacy_args.split(" ") {
+            if raw_arg != "" {
+                game_args.push(substitute(raw_arg, tokens)?);
+            }
+        }
+    }
+
+    let main_class = base_plan["main_class"];
+    let command_args = [];
+    for arg in jvm_args {
+        command_args.push(arg);
+    }
+    command_args.push(main_class.clone());
+    for arg in game_args {
+        command_args.push(arg);
+    }
+
+    Ok(#{
+        "java": java_path,
+        "jvm_args": jvm_args,
+        "main_class": main_class,
+        "game_args": game_args,
+        "command_args": command_args,
+        "cwd": instance_layout["game_dir"],
+        "natives_dir": instance_layout["natives_dir"],
+        "classpath_libraries": resolved["classpath_libraries"],
+    })
+}

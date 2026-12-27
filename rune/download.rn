@@ -1,0 +1,210 @@
+use crate::util;
+use std::future;
+use glyph::archive;
+use glyph::crypto;
+use glyph::fs;
+use glyph::log;
+use glyph::net;
+
+pub fn check_item(item) {
+    let path = util::req_str(item, "path")?;
+    let expected_size = util::req_i64(item, "size")?;
+    let expected_sha1 = util::req_str(item, "sha1")?;
+
+    if !fs::exists(path) {
+        return Ok(#{ "status": "missing", "path": path, "bytes": 0 });
+    }
+    let actual_size = fs::file_size(path)?;
+    if actual_size != expected_size {
+        return Ok(#{ "status": "mismatched", "path": path, "bytes": 0 });
+    }
+    let actual_sha1 = crypto::sha1_file(path)?;
+    if actual_sha1 != expected_sha1.to_lowercase() {
+        return Ok(#{ "status": "mismatched", "path": path, "bytes": 0 });
+    }
+    Ok(#{ "status": "verified", "path": path, "bytes": expected_size })
+}
+
+pub fn verify_downloads(downloads) {
+    let total = downloads.len();
+    let verified = 0;
+    let missing = [];
+    let mismatched = [];
+    for item in downloads {
+        let check = check_item(item)?;
+        let status = check["status"];
+        if status == "verified" {
+            verified += 1;
+        } else if status == "missing" {
+            missing.push(check["path"]);
+        } else {
+            mismatched.push(check["path"]);
+        }
+    }
+    Ok(#{
+        "total": total,
+        "verified": verified,
+        "missing": missing,
+        "mismatched": mismatched,
+    })
+}
+
+pub async fn download_one(item, config) {
+    let check = check_item(item)?;
+    if check["status"] == "verified" {
+        return Ok(#{ "status": "verified", "bytes": 0, "path": check["path"], "attempts": 0 });
+    }
+
+    let timeout = util::req_i64(config, "download_timeout_secs")?;
+    let retries = util::req_i64(config, "download_retries")?;
+    let tries = retries + 1;
+    let attempt = 0;
+    while attempt < tries {
+        let url = util::req_str(item, "url")?;
+        let path = util::req_str(item, "path")?;
+        let sha1 = util::req_str(item, "sha1")?;
+        let size = util::req_i64(item, "size")?;
+        let outcome = net::download(url.clone(), path.clone(), sha1.clone(), size, timeout).await;
+        match outcome {
+            Ok(bytes) => {
+                return Ok(#{
+                    "status": "downloaded",
+                    "bytes": bytes,
+                    "path": path,
+                    "attempts": attempt + 1,
+                });
+            }
+            Err(error) => {
+                if attempt + 1 >= tries {
+                    return Err(`download failed for '${path}' after ${tries} attempt(s): ${error}`);
+                }
+                log::warn(`download attempt ${attempt + 1} for ${path} failed: ${error}; retrying`);
+                let delay_ms = 250 * (attempt + 1);
+                time::sleep(time::Duration::from_millis(delay_ms)).await;
+            }
+        }
+        attempt += 1;
+    }
+    Err("download attempts exhausted")
+}
+
+pub async fn download_all(downloads, config) {
+    let total = downloads.len();
+    let pending = [];
+    let verified = 0;
+    let index = 0;
+    while index < total {
+        let item = downloads[index];
+        let check = check_item(item)?;
+        if check["status"] == "verified" {
+            verified += 1;
+        } else {
+            pending.push(item);
+        }
+        index += 1;
+    }
+
+    log::info(`download plan: ${total} file(s), ${verified} already verified, ${pending.len()} to fetch`);
+    let concurrency = util::req_i64(config, "download_concurrency")?;
+    let downloaded = 0;
+    let bytes_downloaded = 0;
+    let failures = [];
+    let completed = verified;
+    let offset = 0;
+
+    while offset < pending.len() {
+        let batch = [];
+        let count = 0;
+        while count < concurrency && offset + count < pending.len() {
+            let item = pending[offset + count];
+            batch.push(download_one(item, config.clone()));
+            count += 1;
+        }
+        let results = future::join(batch).await;
+        for result in results {
+            match result {
+                Ok(info) => {
+                    if info["status"] == "downloaded" {
+                        downloaded += 1;
+                        bytes_downloaded += info["bytes"];
+                    } else {
+                        verified += 1;
+                    }
+                    completed += 1;
+                    if completed % 250 == 0 {
+                        log::info(`verified or downloaded ${completed}/${total} files`);
+                    }
+                }
+                Err(error) => {
+                    failures.push(error);
+                    completed += 1;
+                }
+            }
+        }
+        offset += count;
+    }
+
+    if failures.len() > 0 {
+        let preview = "";
+        let shown = if failures.len() < 5 { failures.len() } else { 5 };
+        let i = 0;
+        while i < shown {
+            if i > 0 {
+                preview += "\n  ";
+            }
+            preview += failures[i];
+            i += 1;
+        }
+        return Err(`${failures.len()} download(s) failed:\n  ${preview}`);
+    }
+
+    Ok(#{
+        "total": total,
+        "verified": verified,
+        "downloaded": downloaded,
+        "bytes_downloaded": bytes_downloaded,
+        "failed": 0,
+    })
+}
+
+pub fn ensure_natives_dirs(instance_dir) {
+    let natives_dir = fs::join_path(instance_dir, "natives");
+    fs::create_dir_all(natives_dir)?;
+    for name in ["java", "jna", "lwjgl", "netty"] {
+        fs::create_dir_all(fs::join_path(natives_dir, name))?;
+    }
+    Ok(natives_dir)
+}
+
+pub fn prepare_natives(native_jars, instance_dir) {
+    let natives_dir = fs::join_path(instance_dir, "natives");
+    let temp_dir = fs::join_path(instance_dir, "natives.tmp");
+    if fs::is_dir(temp_dir) {
+        fs::remove_dir_all(temp_dir)?;
+    }
+    fs::create_dir_all(temp_dir)?;
+
+    let extracted = 0;
+    for jar in native_jars {
+        let archive_path = util::req_str(jar, "path")?;
+        let excludes = ["META-INF/"];
+        if let Some(extra) = jar.get("exclude") {
+            if extra is Vec {
+                for item in extra {
+                    if item is String {
+                        excludes.push(item);
+                    }
+                }
+            }
+        }
+        let count = archive::extract_zip(archive_path, temp_dir, excludes)?;
+        extracted += count;
+    }
+
+    if fs::is_dir(natives_dir) {
+        fs::remove_dir_all(natives_dir)?;
+    }
+    fs::rename(temp_dir, natives_dir)?;
+    ensure_natives_dirs(instance_dir)?;
+    Ok(extracted)
+}
