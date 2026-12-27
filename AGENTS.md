@@ -62,8 +62,10 @@ The project is pre-1.0 and the initial CLI proof of concept is the current miles
 ## Security rules
 
 - Never expose authentication tokens in logs, panics, errors, or diagnostics.
-- Until the account system is implemented, real launches require a complete session supplied through `GLYPH_MINECRAFT_*` environment variables. Do not add an offline-mode shortcut and present it as authenticated launching. `process-test` exercises process launching separately.
-- Strip `GLYPH_MINECRAFT_*` variables from child processes (enforced in `src/native/process.rs`). Note that Java requires the access token as a command-line argument, so it is visible in the process table for real launches; document this limitation.
+- Real launches use the active Microsoft account managed by `rune/auth.rn` and `rune/accounts.rn`; do not add an offline-mode shortcut and present it as authenticated launching. The complete `GLYPH_MINECRAFT_*` environment session remains a temporary automation/test override. `process-test` exercises process launching separately.
+- Store refresh tokens and Minecraft access tokens only in the OS keyring through `glyph::keyring`; never write tokens to config, `accounts.json`, logs, panics, errors, or diagnostics. `accounts.json` is non-secret metadata and must remain owner-only (0600 on Unix). Never bundle or reuse another launcher's Microsoft client ID; require a user-registered Entra public client ID and document Minecraft API approval requirements.
+- Debug-only test hooks (`GLYPH_KEYRING_TEST_DIR`, `GLYPH_AUTH_TEST_BASE_URL`) must remain gated by `cfg!(debug_assertions)` or `is_debug_build()` and must be ignored in release builds.
+- Strip `GLYPH_MINECRAFT_*` variables from child processes (enforced in `src/native/process.rs`). Note that Java requires the Minecraft access token as a command-line argument, so it is visible in the process table for real launches; document this limitation.
 - Treat downloaded files and third-party Rune scripts as untrusted:
   - Verify expected size and SHA-1 before atomic rename; write to a sibling temporary file first.
   - Reject absolute paths, `..`, drive prefixes, and backslash traversal in archives; enforce entry and uncompressed-size limits.
@@ -82,7 +84,7 @@ The project is pre-1.0 and the initial CLI proof of concept is the current miles
 
 - Pin Rune and Rune modules to the verified `0.14.2` release (`=0.14.2`) and commit `Cargo.lock`.
 - Prefer existing dependencies already required by Rune (`reqwest 0.12`, `tokio`, `serde_json`) over adding parallel stacks. Avoid duplicate major versions where practical.
-- Use audited, maintained crates for cryptography and archive handling (`sha1` from RustCrypto, `zip`). Keep crypto constrained to integrity verification until an auth design is reviewed.
+- Use audited, maintained crates for cryptography, archive handling, and secret storage (`sha1` from RustCrypto for integrity only, `zip`, `keyring 4.2.0` MIT/Apache-2.0 for OS keyring). OAuth/XBL/XSTS/Minecraft protocol logic stays in Rune; native keyring code only persists/loads/deletes secrets.
 - Document compatibility requirements (`rust-version = "1.89"` in `Cargo.toml`; Rune `0.14.2` requires Rust 1.88).
 
 ## Verification expectations

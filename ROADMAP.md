@@ -40,14 +40,15 @@ Acceptance:
 
 Out of scope for M1: Microsoft OAuth flow, secure token storage, GUI, mod loaders, mod platforms, version inheritance, Java auto-download, legacy virtual asset reconstruction, extension sandbox.
 
-## M2 - Accounts and authentication
+## M2 - Accounts and authentication (implementation complete; real-account validation pending)
 
-- Implement Microsoft device-code/OAuth flow and Xbox Live/Minecraft services token exchange in Rune, calling native HTTP/crypto/secure-storage primitives.
-- Store refresh tokens in an OS keyring (Secret Service, macOS Keychain, Windows Credential Manager) via a minimal native binding; never write tokens to config/logs.
-- Multiple accounts, profile refresh, expiry handling, server-side token validation, and redacted diagnostics.
-- Session file input for tests and automation with strict permissions.
+- Microsoft OAuth 2.0 device authorization flow (`consumers` tenant, `XboxLive.signin XboxLive.offline_access`) implemented in Rune with polling (`authorization_pending`/`slow_down`), decline/expiry cancellation, and no bundled third-party client ID.
+- Xbox Live user authentication, XSTS authorization with XUID (`xid`) capture and known `XErr` mappings, Minecraft Services login (`/launcher/login`, fallback `/authentication/login_with_xbox`), entitlement verification (`/entitlements/license`, fallback `/entitlements/mcstore`), and Minecraft profile verification implemented in Rune.
+- OS keyring integration (Linux Secret Service, macOS Keychain, Windows Credential Manager) via minimal native `glyph::keyring`; only refresh token and Minecraft access token stored in the keyring, non-secret metadata in owner-only `accounts.json`.
+- Multiple accounts with active selection, `login`, `logout`, `accounts`/`account list|select`; access-token expiry/refresh with rotation validation, refresh-failure `needs_reauth` state, and redacted dry-run/plan; temporary env-session override retained for automation.
+- Local fixture integration tests cover the complete flow, fallback endpoints, refresh, failures, account selection/logout, and no-token-leak assertions; Rune self-tests cover response parsing/error mapping/account store. A real OS keyring roundtrip passed on the development machine.
 
-Acceptance: unit/integration tests cover token exchange parsing, error paths, refresh rotation, logout, and secure storage abstraction; no token ever appears in logs; a valid account launches Minecraft end-to-end.
+Acceptance status: all local tests pass; the final acceptance item (interactive sign-in with a real registered/approved Entra application followed by a real authenticated Minecraft launch) requires a human-provided client ID/account and has **not** been performed yet. Do not claim authenticated Minecraft launch works until that validation is done.
 
 ## M3 - GUI and instance management
 

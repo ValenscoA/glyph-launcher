@@ -71,6 +71,7 @@ Non-goals for native M1: launcher policy, rule evaluation, metadata parsing, Jav
 - `glyph::process::run_captured` takes a fifth `timeout_secs` argument and enforces a 1–300 s timeout and 64 KiB per-stream output cap. `rune/java.rn` passes 10 s and rejects nonzero `java -version` exits.
 - Version metadata cache is verified against the manifest SHA-1/id before use; `${auth_session}` is `token:<access_token>:<uuid>` (redacted in dry-run); legacy native extraction preserves modern `natives/`, swaps atomically via backup/restore, recovers interrupted swaps, and is re-run before real legacy launches.
 - `download_all` reports all successful files as verified; regression tests cover these changes (25 Rust unit, 8 CLI integration, 66 Rune checks at the M1 audit boundary).
+- M2 native additions: `glyph::keyring::{set_secret,get_secret,delete_secret,available}` (OS keyring via `keyring 4.2.0`; debug-only env-gated test backend), `glyph::platform::{random_uuid_v4,env_var,is_debug_build}`, `glyph::fs::set_private_permissions`, and `glyph::net::form_encode`. Authentication protocol/account logic remains in `rune/auth.rn` and `rune/accounts.rn`.
 
 ### ADR-006: Data directory and on-disk layout
 
@@ -86,6 +87,7 @@ Layout (paths are derived in Rune from `data_dir` and canonicalized when writes 
 ```text
 <data_dir>/
   config.toml
+  accounts.json           # non-secret account metadata (0600 on Unix); tokens in OS keyring
   meta/
     version_manifest_v2.json
     versions/<version_id>.json
@@ -102,9 +104,9 @@ Layout (paths are derived in Rune from `data_dir` and canonicalized when writes 
     logs/                 # reserved for future log capture
 ```
 
-- Configuration keys (TOML): `manifest_url`, `resource_base_url`, `download_concurrency` (1–64, default 16), `download_retries` (0–10, default 3), `http_timeout_secs` (1–300, default 30), `download_timeout_secs` (1–3600, default 300), `java_path` (default empty), `jvm_args` (array of strings; if non-empty, replaces `default-user-jvm`), `verify_on_launch` (default true).
+- Configuration keys (TOML): `manifest_url`, `resource_base_url`, `download_concurrency` (1–64, default 16), `download_retries` (0–10, default 3), `http_timeout_secs` (1–300, default 30), `download_timeout_secs` (1–3600, default 300), `java_path` (default empty), `microsoft_client_id` (default empty; Entra app ID in GUID form), `jvm_args` (array of strings; if non-empty, replaces `default-user-jvm`), `verify_on_launch` (default true).
 - Instance names, version ids, asset index ids, logging ids are validated against `^[A-Za-z0-9._-]+$` and rejected if `.`/`..` or empty.
-- Artifact relative paths are validated for no leading `/`, no `\`, no empty/`.`/`..` components before joining under `libraries/`.
+- Artifact relative paths are validated for no leading `/`, no `\`, no `:`, no control bytes, and no empty/`.`/`..` components before joining under `libraries/`.
 - `instance.json` fields: `schema` (1), `name`, `version_id`, `version_type`, `main_class`, `assets_index_id`, `java_required`, `java_path`, `java_major`, `created_unix`. `created_unix` is preserved on reinstall.
 
 ### ADR-007: Rune module map and data flow
@@ -153,6 +155,8 @@ Module responsibilities:
 - `instance.rn`: name validation, path derivation, load/save/list.
 - `launch.rn`: token construction (redacted placeholders for dry-run), placeholder substitution with unresolved-placeholder error, `default-user-jvm`/custom `jvm_args`/logging arg/`arguments.jvm`/`arguments.game` or legacy `minecraftArguments` assembly, classpath join, natives subdir creation, spec object for redacted display and process launch, session validation, verification-before-launch policy.
 - `commands.rn`: command parsing and handlers; `selftest.rn`: pure Rune assertions.
+
+M2 additions: `rune/auth.rn` implements the Microsoft device-code/refresh/XBL/XSTS/Minecraft/ownership/profile protocol; `rune/accounts.rn` implements `accounts.json` metadata, selection/removal, keyring session storage, and launch-time refresh; `rune/commands.rn` adds `login`, `logout`, `accounts`/`account`, and resolves real launches through the active account or the temporary environment-session override. All application decisions remain in Rune; native modules only add keyring, environment/debug/UUID helpers, private file permissions, and form encoding (plus the generic bounded HTTP request).
 
 #### Install flow
 
@@ -208,14 +212,17 @@ sequenceDiagram
     end
 ```
 
-### ADR-008: Authentication and secrets (M1 temporary)
+### ADR-008: Authentication and secrets (M2 implemented; interactive validation pending)
 
-- Real launch requires `GLYPH_MINECRAFT_ACCESS_TOKEN`, `GLYPH_MINECRAFT_UUID`, and `GLYPH_MINECRAFT_USERNAME`; optional `GLYPH_MINECRAFT_XUID`, `GLYPH_MINECRAFT_USER_TYPE` (default `msa`), `GLYPH_MINECRAFT_CLIENT_ID` (default empty). Missing session fails closed with instructions; there is no offline mode masquerading as authenticated launch.
-- `glyph::auth::session_from_env` reads values into Rune; nothing logs them.
-- `glyph::process` strips all `GLYPH_MINECRAFT_*` names from child environments.
-- Dry-run/plan output uses redacted token placeholders; when a session exists, non-secret fields may be shown, but the access token is always `<redacted>`.
-- Limitation: Minecraft Java Edition requires the access token in its `--accessToken` argument, so it is visible in the OS process table. This is inherent to the game protocol; secure storage and token lifetime management arrive in M2. Do not log args at debug level either.
-- Future (M2): Microsoft device-code/OAuth + Xbox Live/Minecraft token exchange in Rune; refresh tokens in OS keyring via minimal native binding; no token persistence in config/logs.
+- `rune/auth.rn` owns the Microsoft OAuth 2.0 device authorization flow (`https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode` and `/token`, scopes `XboxLive.signin XboxLive.offline_access`), polling and error mapping, Microsoft token refresh, Xbox Live `user/authenticate`, XSTS `xsts/authorize` (`rp://api.minecraftservices.com/`, XUID from `DisplayClaims.xui[0].xid`), Minecraft login (`/launcher/login` with fallback `/authentication/login_with_xbox`), ownership (`/entitlements/license?requestId=<v4 UUID>` with `/entitlements/mcstore` fallback), and profile (`/minecraft/profile`) verification.
+- The tenant is always `consumers` (personal Microsoft accounts; required by the Minecraft auth chain). No Microsoft client ID is bundled; users must register their own Entra public client with public client flows enabled, supply the app client ID via `microsoft_client_id`/`GLYPH_MICROSOFT_CLIENT_ID`/`--client-id`, and obtain Mojang Java Edition API approval for apps created after May 2023 (`https://aka.ms/mce-reviewappid`). Do not reuse another launcher's client ID.
+- `rune/accounts.rn` owns account metadata and selection. `<data_dir>/accounts.json` contains only uuid/name/xuid/user_type/client_id/expiry/ownership/reauth/added_at (mode 0600 on Unix); secrets are in the OS keyring under service `glyph-launcher`, account `account:<uuid>`, payload containing refresh token + Minecraft access token. Tokens are never logged or written to config/accounts metadata.
+- `glyph::keyring::set_secret/get_secret/delete_secret/available` is the sole native keyring binding (`keyring 4.2.0`, v1 API: Secret Service on Linux via zbus, Keychain on macOS, Credential Manager on Windows). A file-backed keyring test backend exists only in debug builds and only when `GLYPH_KEYRING_TEST_DIR` is set; release builds always use the OS keyring. Debug builds may also override auth endpoints with `GLYPH_AUTH_TEST_BASE_URL` for local integration tests; release builds ignore it.
+- `glyph::platform` additionally exposes `random_uuid_v4` (getrandom), `env_var`, and `is_debug_build`. `glyph::net::form_encode` encodes OAuth form bodies. Rune owns all auth protocol decisions; native code only performs bounded HTTPS transport, form encoding, random UUID, env access, and keyring storage.
+- Account commands: `glyph login [--client-id ID]` performs device flow; `glyph accounts` / `glyph account list` list accounts; `accounts select <uuid|player name>` sets active; `glyph logout [account]` / `--all` delete keyring credentials and metadata. Login stores credentials only after the full XBL/XSTS/Minecraft/ownership/profile chain succeeds; Ctrl+C/decline/expiry leave no account behind.
+- Launch session resolution: complete `GLYPH_MINECRAFT_*` environment session (temporary automation override) takes precedence; otherwise the active account is used. Dry-run/plan use redacted account metadata without reading/refreshing keyring tokens. Real launch reads the keyring session, refreshes within a 300 s expiry window using the refresh token, updates keyring/metadata, and marks `needs_reauth` on `invalid_grant`/revoked refresh errors. Missing profile is a hard login failure; empty entitlements are recorded and warned (Xbox Game Pass may still have a profile).
+- `glyph::process` strips all `GLYPH_MINECRAFT_*` names from child environments. Minecraft itself requires the access token in its `--accessToken` argument, so it is visible in the OS process table; Glyph never logs it and dry-run prints `<redacted>`. Legacy `auth_session` placeholder uses `token:<token>:<uuid>` (redacted in dry-run).
+- Known limitations: real interactive device-code sign-in with a registered/approved client and a real authenticated Minecraft launch remain unverified; OS keyring must be available (headless Linux needs Secret Service); keyring tokens are not encrypted by Glyph itself beyond OS keyring protection; keyring operations are synchronous in Rune calls (acceptable for CLI; move to blocking worker for GUI); no server-side token validation beyond API responses; access token expires/refresh handled locally.
 
 ### ADR-009: Logging and error handling
 
@@ -246,31 +253,29 @@ sequenceDiagram
 
 > Post-M1 audit status: C-1 and H-1..H-7 in `docs/AUDIT-M1.md` are fixed with regression tests. Java 8/17/21/25 live metadata/plan/process compatibility was verified; actual authenticated game launch remains unverified. See `docs/AUDIT-M1.md` for medium/low residual findings and licensing evidence.
 
-- Microsoft/Minecraft authentication is not implemented; only env-provided sessions are accepted for real launch.
+- Microsoft/Minecraft authentication, OS keyring storage, multiple accounts, selection, refresh, ownership/profile verification, and `login`/`logout`/`accounts` commands are implemented in M2 and fixture-tested; interactive sign-in and real authenticated launch remain unverified. The temporary `GLYPH_MINECRAFT_*` env-session override remains for automation.
 - No GUI; Slint integration is M3.
 - No mod loader install, version inheritance (`inheritsFrom` is rejected), mod platforms, modpacks, PrismLauncher import, or extension sandbox in M1.
-- Legacy `virtual`/`map_to_resources` asset indexes are rejected; legacy argument/classifier parsing exists but is not verified with Java 8 or live old versions.
+- M2 authentication, keyring storage, and account management are implemented in `rune/auth.rn`, `rune/accounts.rn`, and `src/native/keyring.rs`; see ADR-008 and `docs/AUDIT-M1.md`. Interactive sign-in and real authenticated Minecraft launch still require a registered/approved client and human credentials.
+- Legacy `virtual`/`map_to_resources` asset indexes are rejected; legacy argument/classifier parsing and native extraction are verified live with Minecraft `1.12.2` on Temurin 8.
 - No embedded Rune script bundle; runtime lookup requires `rune/` on disk.
 - Java auto-download is deferred to M4; Java detection only discovers local runtimes.
-- Windows/macOS paths are implemented by inspection, not executed in M1.
+- Windows/macOS paths are implemented by inspection, not executed in M1/M2; Linux authentication requires a running Secret Service provider for OS keyring access.
 - `GLYPH_MINECRAFT_*` session loading is a temporary M1 interface and not secure long-term storage.
 
 ## 4. Verification record (2026-12-27, Linux x86_64)
 
-All checks below were run after the final M1 code edits (debug build; `rustc/cargo 1.99.1`):
+Checks run after the final M2 code edits (debug build unless noted; `rustc/cargo 1.99.1`, Linux x86_64):
 
-- `cargo fmt --check`: pass.
-- `cargo clippy --all-targets -- -D warnings`: pass.
-- `cargo test`: 16 native unit tests pass; 3 offline CLI integration tests pass.
-  - Native unit tests: SHA-1 vector and file hashing; atomic overwrite/list ordering; ZIP relative-path validation, extraction/excludes, and traversal rejection; local HTTP download success, digest mismatch cleanup, content-length mismatch, and HTTP error; process capture and malformed env rejection; platform normalization and nested Java candidate walking; regex valid/invalid patterns.
-  - CLI integration tests (`tests/cli.rs`, local fixture server, no external network): `--help`, `version`, `self-test`, `config init/show`; fixture `install` with active library, OSX-only rule exclusion, legacy native classifier extraction, logging config, asset index, and duplicate asset hash dedup; `verify` 7/7; redacted `plan --width --height` with a dummy session token asserting the token is absent from stdout/stderr; fail-closed `launch` without a session; asset tamper detection and reinstall recovery; Unix stub-Java `launch` with a session, asserting game cwd, main class/session args delivered, `GLYPH_MINECRAFT_ACCESS_TOKEN` stripped from child env, token absent from Glyph output, and child exit code 7 propagated.
-- `glyph self-test`: 59 checks passed (rules, version ranges, Java parsing, substitution, auth redaction/UUID validation, config validation, metadata/library/classifier plan, asset dedup/URLs, launch spec, legacy `minecraftArguments` fallback).
-- Live Mojang install (`26.4.1`, `GLYPH_DATA_DIR=/tmp/glyph-e2e`): 70 base files (121 MiB) and 5,404 asset objects (462 MiB) downloaded and verified; OpenJDK `25.0.5.1` selected. `glyph verify latest` -> `Verified 5474 / 5474 managed file(s)`; replay `install` -> 0 downloaded, all verified.
-- Live `glyph plan latest`: exit 0; command contains `default-user-jvm` flags (`-XX:ErgoHeapSizeLimit=4G`, `-XX:MaxRAMPercentage=25`, `-XX:+UseCompactObjectHeaders`, `-XX:+AlwaysPreTouch`, `-XX:+UseStringDeduplication`, `-XX:+UseZGC`), log4j configuration path, natives subdirectories, classpath ending in the client jar, `net.minecraft.client.main.Main`, game args, and `<redacted>` token placeholders. Dry-run with a dummy session env printed the dummy UUID/username but never the dummy token.
-- Live `glyph launch latest` without a session: exit 1 with the fail-closed session error.
-- Live `glyph process-test`: ran `java -version` through Rune/native process and exited 0.
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo check --release`: pass.
+- `cargo test`: 30 native unit tests and 10 offline CLI integration tests pass.
+  - Native unit tests cover M1 audit primitives plus `glyph::keyring` validation, debug test backend, and a real OS keyring roundtrip on this machine (skipped gracefully only when no OS backend is present), `getrandom` v4 UUID format, and private file permissions.
+  - CLI integration tests cover M1 install/verify/plan/tamper/launch scenarios, audit regression tests, and M2 mocked device-code login (`authorization_pending` polling, declined authorization, missing profile failure, fallback `/authentication/login_with_xbox`), XBL/XSTS/Minecraft exchanges, entitlement/profile checks, multiple accounts/select/logout, no-token-leak assertions, redacted stored-account plan, refresh-on-launch with token rotation, and `invalid_grant` marking `needs_reauth`.
+- `glyph self-test`: 96 checks passed (M1 rules/metadata/launch/config plus M2 device/token/Xbox/Minecraft parsing, XSTS error mapping, XUID capture, form encoding, profile validation, and account store operations).
+- Live Mojang metadata/install/verify/plan matrix (2026-12-27): `1.12.2` on Temurin 8 (`1327/1327`), `1.20.4` on Temurin 17 (`3845/3845`), `1.21.1` on OpenJDK 21 (`3949/3949`), `26.4.1` on OpenJDK 25 (`5474/5474`); `process-test` exited 0 for all four; `glyph manifest --refresh` and replay install used the bounded native transport successfully. Current `26.4.1` plan includes `default-user-jvm` flags, logging, natives paths, classpath, main class, and redacted session placeholders.
+- M2 authentication endpoints were verified against current Microsoft Learn device-code documentation, Microsoft/Azure docs, current Minecraft Wiki documentation (2026-12-27), the Minecraft Java Edition API approval article, and PrismLauncher current source; unauthenticated live probes confirmed `/launcher/login` expects `xtoken`, `/authentication/login_with_xbox` expects `identityToken`, and both `/authentication/login_with_xbox`, `/entitlements/license`, `/entitlements/mcstore`, and `/minecraft/profile` respond on `api.minecraftservices.com`.
 
 Not verified and explicitly deferred:
 
-- Real Mojang-authenticated launch/in-game login. No valid session was available and Microsoft auth is M2; the stub-Java test verifies the launch process path only.
-- Windows/macOS execution; legacy versions requiring Java 8 (legacy argument/classifier code is unit-tested with fixtures only); `inheritsFrom` loaders; GUI; mod platforms; extension sandbox.
+- Interactive device-code sign-in with a real registered/approved Entra application and a real authenticated Minecraft launch/in-game login. No client ID or Minecraft account credentials were provided; the flow is verified against a local fixture server and the real OS keyring path was exercised separately. Do not claim authenticated Minecraft launch works until a human completes this step.
+- Windows/macOS execution; `inheritsFrom` loaders/Forge/Fabric/NeoForge/Quilt; GUI; mod platforms/modpacks; extension sandbox; legacy `virtual`/`map_to_resources` asset indexes; legacy M1 env-session override remains temporary.
