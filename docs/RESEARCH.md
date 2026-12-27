@@ -52,6 +52,8 @@ Feature flags from `crates/rune-modules/Cargo.toml`:
 
 `rune_modules::default_context()` calls `rune::Context::with_config(true)` and installs enabled modules via the `entry!` macro (`crates/rune-modules/src/lib.rs`).
 
+> **Post-M1 audit correction (2026-12-27):** `rune-modules` `http` has no per-request timeout or bounded response reader. The M1 audit therefore replaced metadata transport with the generic native `glyph::net::request` (16 MiB cap, 1–3600 s timeout, GET/POST only, strict header validation) and added `glyph::net::form_encode` for OAuth forms; manifest/version/cache/retry/protocol logic remains in Rune. The Rune `0.14.2` `Function` trait supports at most five native arguments, which constrains the native API shape. `rune-modules` features were narrowed to `core/io/fmt/time/json/toml`. See `docs/AUDIT-M1.md` for all findings and the verified Java 8/17/21/25 compatibility matrix.
+
 ### 2.4 Embedding, compilation, and async VM execution
 
 Verified in `crates/rune/src/` and compiled in the probe host:
@@ -232,4 +234,4 @@ Decision: Slint is the planned native GUI for M3. The CLI remains the only UI in
 - PrismLauncher at commit `40dc36e340238f6966c5f343d2ecd05712079fbc`: `COPYING.md`, `LICENSE`, `CMakeLists.txt`, `launcher/LaunchController.cpp`, `launcher/minecraft/MinecraftInstance.cpp`, `launcher/minecraft/LaunchProfile.cpp`, `launcher/minecraft/Library.cpp`, `launcher/minecraft/Library.h`, `launcher/minecraft/Rule.cpp`, `launcher/minecraft/MojangVersionFormat.cpp`, `launcher/minecraft/launch/ExtractNatives.cpp`, `launcher/minecraft/update/AssetUpdateTask.cpp`, `launcher/java/JavaUtils.cpp`, `launcher/java/JavaInstallList.cpp`, `launcher/java/JavaChecker.cpp`, `launcher/modplatform/`.
 - Minecraft metadata fetched live 2026-12-27: `version_manifest_v2.json`, `26.4.1.json`, asset index `36.json`, historical `1.21.11`, `1.21.1`, `1.20.6`, `1.20.1`, `1.12.2`.
 - Minecraft Wiki `Client.json` (raw wikitext, 2026-12-27): `default-user-jvm` description/history, `versionRange` `[min,max)` semantics, 1.19-pre1 native format change, quick-play feature flags.
-- GUI metadata: crates.io/docs.rs for `slint 1.19.1` and `iced 0.14.0`; Slint `v1.19.0` `LICENSE.md` (GPL-3.0-only / royalty-free / commercial); Iced `MIT` license.
+- GUI metadata: crates.io/docs.rs and upstream tags for `slint 1.19.1` and `iced 0.14.0`; Slint `v1.19.1` `Cargo.toml` license expression `GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0` and `LICENSE.md` (GPLv3/GPL-3.0-only, royalty-free 2.0 with embedded exclusion, commercial; Rust MSRV 1.95); Iced `0.14.0` `LICENSE` is MIT.

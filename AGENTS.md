@@ -15,11 +15,12 @@ The project is pre-1.0 and the initial CLI proof of concept is the current miles
 - Keep `rune/` as the source of truth for launcher behavior. `src/` must remain a thin host plus native primitives.
 - Do not introduce Qt, Electron, C++, or a second scripting language.
 - Do not replace Rune modules that already work. Current deliberate choices:
-  - Use Rune `http`, `json`, `toml`, `time`, and `future` modules for metadata, config, concurrency, and parsing.
+  - Use Rune `json`, `toml`, `time`, and `future` modules for parsing, scheduling/backoff, and async concurrency.
   - Use `glyph::fs` because `rune_modules::fs` only exposes `read_to_string`.
-  - Use `glyph::net::download` because Rune's `http` client has no request timeout configuration and no streaming-to-file verification path.
-  - Use `glyph::process` because Rune's `process` module lacks `current_dir` and per-command environment control.
-  - Use `glyph::crypto`, `glyph::archive`, and `glyph::util::regex_is_match` because Rune has no first-party equivalents.
+  - Use `glyph::net::download` and `glyph::net::request` because Rune's `http` client has no per-request timeout configuration, no bounded response reader, and no streaming-to-file verification path. Rune still owns manifest/auth protocol, retry policy, caching, and parsing.
+  - Use `glyph::net::form_encode` for OAuth application/x-www-form-urlencoded bodies (Rune lacks a form encoder).
+  - Use `glyph::process` because Rune's `process` module lacks `current_dir`, per-command environment control, timeout/output bounds, and auth-env stripping.
+  - Use `glyph::crypto`, `glyph::archive`, and `glyph::util::regex_is_match` because Rune has no first-party equivalents. Archive extraction must reject traversal, symlinks, unsafe Windows names, duplicates, and overwrites.
   - Use `glyph::platform::java_candidates` only to enumerate OS-specific candidate executable paths; Rune probes and selects Java versions.
 - Keep the native API surface small and generic. New launcher-specific native functions need explicit justification and tests.
 
@@ -31,6 +32,7 @@ The project is pre-1.0 and the initial CLI proof of concept is the current miles
 - `src/native/`: minimal native modules installed under `glyph::*`.
 - `docs/RESEARCH.md`: verified upstream findings and constraints.
 - `docs/ARCHITECTURE.md`: architectural decisions, boundaries, data flow, and known limitations.
+- `docs/AUDIT-M1.md`: post-M1 engineering audit, remediation status, Java matrix, and residual debt.
 - `ROADMAP.md`: incremental milestones and acceptance criteria.
 - `tests/`: Rust integration tests for the CLI and Rune behavior.
 

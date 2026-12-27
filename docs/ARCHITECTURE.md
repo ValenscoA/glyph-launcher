@@ -62,6 +62,16 @@ All native modules install under `glyph::*` using `Module::with_crate_item`. Syn
 
 Non-goals for native M1: launcher policy, rule evaluation, metadata parsing, Java selection, download scheduling, config, instance management, launch args, GUI.
 
+**Post-M1 audit amendments (2026-12-27, see `docs/AUDIT-M1.md`):**
+
+- `src/host.rs` no longer searches the current working directory for `rune/main.rn`; it uses `GLYPH_RUNE_DIR`/`--rune-dir`, executable-relative locations (`rune`, `../share/glyph/rune`, `../rune`, `../../rune`), and the manifest path only in debug builds.
+- Rune `http` was replaced for metadata transport by `glyph::net::request`, a 5-argument native generic GET/POST primitive with a 16 MiB response cap, 1–3600 s timeout clamp, strict header validation, and no body/header logging; Rune still owns manifest logic, retry policy, caching, and parsing. `glyph::net::form_encode` encodes OAuth form bodies. `rune-modules` features were narrowed to `core/io/fmt/time/json/toml`.
+- `glyph::fs::write_string` uses exclusive (`create_new`) temporary files, fsync before rename, and backup/restore on rename failure. `glyph::net::download` uses exclusive temp files and retains its streaming size/SHA-1 verification.
+- `glyph::archive::extract_zip` rejects absolute/traversal paths, colons and control bytes anywhere, Windows reserved/trailing names, symlink entries, duplicate/existing output files; it verifies copied bytes against declared size.
+- `glyph::process::run_captured` takes a fifth `timeout_secs` argument and enforces a 1–300 s timeout and 64 KiB per-stream output cap. `rune/java.rn` passes 10 s and rejects nonzero `java -version` exits.
+- Version metadata cache is verified against the manifest SHA-1/id before use; `${auth_session}` is `token:<access_token>:<uuid>` (redacted in dry-run); legacy native extraction preserves modern `natives/`, swaps atomically via backup/restore, recovers interrupted swaps, and is re-run before real legacy launches.
+- `download_all` reports all successful files as verified; regression tests cover these changes (25 Rust unit, 8 CLI integration, 66 Rune checks at the M1 audit boundary).
+
 ### ADR-006: Data directory and on-disk layout
 
 Default data directory:
@@ -119,7 +129,7 @@ flowchart TD
     Launch --> Instance
     Launch --> Java
     Manifest --> Remote["remote.rn"]
-    Remote --> RuneHttp["rune-modules::http + time::select"]
+    Remote --> NativeRequest["glyph::net::request (bounded 16 MiB)"]
     Download --> NativeNet["glyph::net::download"]
     Download --> NativeArchive["glyph::archive::extract_zip"]
     Commands --> NativeFs["glyph::fs"]
@@ -233,6 +243,8 @@ sequenceDiagram
 - Cross-platform CI is future work (M6); development verification is Linux x86_64.
 
 ## 3. Known limitations and deferred work
+
+> Post-M1 audit status: C-1 and H-1..H-7 in `docs/AUDIT-M1.md` are fixed with regression tests. Java 8/17/21/25 live metadata/plan/process compatibility was verified; actual authenticated game launch remains unverified. See `docs/AUDIT-M1.md` for medium/low residual findings and licensing evidence.
 
 - Microsoft/Minecraft authentication is not implemented; only env-provided sessions are accepted for real launch.
 - No GUI; Slint integration is M3.
