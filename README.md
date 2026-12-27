@@ -2,7 +2,7 @@
 
 Glyph is a Rune-first Minecraft launcher with a minimal Rust host, inspired by [PrismLauncher](https://github.com/PrismLauncher/PrismLauncher). Launcher workflows are written in the [Rune programming language](https://github.com/rune-rs/rune) (`0.14.2`); Rust exists only for VM hosting and native OS/security primitives.
 
-> Status: M1 CLI proof of concept audited; M2 Microsoft authentication, OS keyring storage, and account management implemented and verified with local fixtures plus the real OS keyring on Linux; M3 Slint GUI, instance management/settings, quick play, and redacted launch log viewer implemented and verified on Linux (2026-12-27). Interactive sign-in with a registered Microsoft application and a real authenticated Minecraft launch have not been performed yet; mod loaders, modpacks, and extension permissions remain future milestones. See [docs/AUDIT-M1.md](docs/AUDIT-M1.md), [ROADMAP.md](ROADMAP.md), and the authentication section below.
+> Status: M1 CLI proof of concept audited; M2 Microsoft authentication, OS keyring storage, and account management implemented and verified with local fixtures plus the real OS keyring on Linux; M3/M3.1 Slint launcher redesign, instance management/settings, quick play, redacted launch log viewer, instance export/shortcuts, and playtime/verification metadata implemented and verified on Linux (2026-12-27). Interactive sign-in with a registered Microsoft application and a real authenticated Minecraft launch have not been performed yet; mod loaders, modpacks, and extension permissions remain future milestones. See [docs/AUDIT-M1.md](docs/AUDIT-M1.md), [ROADMAP.md](ROADMAP.md), and the authentication section below.
 
 ## Documentation
 
@@ -16,8 +16,8 @@ Glyph is a Rune-first Minecraft launcher with a minimal Rust host, inspired by [
 
 ```text
 rune/          Launcher logic written in Rune (CLI, GUI protocol, rules, metadata, downloads, instances, installer/launch flows, launch args)
-ui/main.slint  Slint declarative interface (presentation and view-model properties only)
-src/gui.rs     Slint host bridge: worker Rune VM, JSON requests/responses, redacted event/log projection
+ui/            Slint declarative interface: main window, theme/types, components, views, windows/dialogs, original SVG assets
+src/gui.rs     Slint host bridge: worker Rune VM, JSON requests/responses, redacted event/log projection, presentation-only log layout
 src/host.rs    Rust host: Rune context, source loading, VM execution, host info, tracing, GUI dispatch
 src/native/    Minimal native modules installed as glyph::* into Rune
 tests/         CLI integration tests and headless GUI smoke coverage
@@ -43,9 +43,9 @@ The binary locates `rune/main.rn` explicitly via `GLYPH_RUNE_DIR` or `--rune-dir
 Run after the last code edit:
 
 - `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings`: pass.
-- `cargo test`: 37 Rust unit tests (native primitives, audit fixes, OS keyring, GUI headless smoke test) and 12 offline CLI integration tests pass. Coverage includes audit fixes, OS keyring backend/test backend, device-code authentication against a local fixture, account selection/logout/refresh, instance CRUD/settings, quick-play args, Java set/auto, GUI protocol actions, redacted launch logs, and a headless Slint button-driven smoke test exercising instance copy, version filtering, instance/global settings, log loading, delete, and cancellation state.
-- `glyph self-test`: 109 checks passed, including rules/metadata/launch/config, M2 parsing/account tests, and M3 quick-play, legacy server fallback, instance copy/import/delete/settings, and config update checks.
-- GUI verification on Linux (Hyprland/Wayland, software renderer): `glyph gui --data-dir <path>` opened a real 1200x800 Slint window with no stderr; captured window screenshots verified the rendered window, theme palette, Instances tab, sidebar/list state, and import form. Headless GUI tests use `i-slint-backend-testing` and exercise the tab/callback paths; `cargo check --release` passes.
+- `cargo test`: 40 Rust unit tests (native primitives, audit fixes, OS keyring, GUI headless smoke test) and 12 offline CLI integration tests pass. Coverage includes audit fixes, OS keyring backend/test backend, device-code authentication against a local fixture (including non-HTTP verification-URI rejection), account selection/logout/refresh, instance CRUD/settings/export/shortcut, playtime metadata, quick-play args, Java set/auto, GUI protocol actions (including UI view/grouping preference persistence and invalid `open_url` rejection), redacted plan/launch logs, and a headless Slint smoke test. The smoke test drives real accessible buttons and Slint keyboard events (Ctrl+N/Ctrl+E/Ctrl+,, Escape), instance copy/import/export/shortcut/delete, version filtering, log preview/search/copy/color/wrap/bottom/clear, log redaction path, instance/global settings, view/grouping persistence, account menu selection/logout, login-dialog URL validation, and cancellation state.
+- `glyph self-test`: 125 checks passed, including rules/metadata/launch/config, M2 parsing/account tests, M3 quick-play, legacy server fallback, instance copy/import/export/delete/settings/shortcut, playtime/verification metadata, UI preference validation, and device-response validation.
+- GUI verification on Linux (Wayland): final `glyph gui --data-dir /tmp/glyph-m31-demo` ran in an isolated headless Sway Wayland compositor (1120x760, software renderer) with no stderr and a frameless custom-titlebar window; `grim` captured the window matching the headless software renders. Headless Slint `i-slint-backend-testing` snapshots of 15 states (main, selected panel, list view, editor log/version/settings, all main settings categories, create/launch-options/login dialogs, account/context menus) were visually inspected against the supplied references; layout defects (full-width view roots, action button sizing, scroll areas, dialog spacing) were fixed. The headless Sway seat exposes no keyboard/pointer devices, so synthetic `wtype`/IPC input was not delivered; keyboard shortcuts and button callbacks are exercised in the headless Slint test instead. `cargo check --release` passes.
 - Live Mojang install (`GLYPH_DATA_DIR=/tmp/glyph-e2e ./target/debug/glyph install 26.4.1 --instance latest`): 70 base files (121 MiB) and 5,404 asset objects (462 MiB) downloaded; OpenJDK 25 selected; `glyph verify latest` reported `Verified 5474 / 5474 managed file(s)`; replay install downloaded 0 files and verified all cached files.
 - `glyph plan latest`: produced the Java 25 command with `default-user-jvm` flags, logging configuration, natives/library paths, classpath, main class, and redacted session placeholders. `glyph launch latest` without a session failed closed with exit code 1. `glyph process-test` ran `java -version` through Rune and exited 0. Dry-run with a dummy session printed `<redacted>` and did not contain the dummy token.
 - Representative version matrix (live, installed): `1.12.2` (Temurin 8) verified `1327/1327`, `1.20.4` (Temurin 17) `3845/3845`, `1.21.1` (OpenJDK 21) `3949/3949`, and `26.4.1` (OpenJDK 25) `5474/5474`; `plan` and `process-test` exited 0 for all four with no unresolved placeholders or token leaks. See `docs/AUDIT-M1.md` §8.
@@ -53,9 +53,9 @@ Run after the last code edit:
 Not yet verified:
 
 - Interactive Microsoft device-code sign-in with a real registered/approved application and a real authenticated Minecraft launch/in-game login. The full flow is verified against a local HTTP fixture and the OS keyring path is verified with a roundtrip on this machine, but no real Minecraft account/client ID was used; the launch process path is also verified with a stub-Java test. See the M2 authentication section for registration and approval instructions.
-- Windows/macOS execution (code paths exist; only Linux was executed). Linux requires a running Secret Service provider for OS keyring access.
+- Windows/macOS execution/GUI and frameless-window behavior on those platforms (code paths exist; only Linux was executed). On Linux, frameless behavior was verified under Hyprland/Wayland earlier and under an isolated headless Sway compositor for the final build; if a compositor ignores `no-frame`, native decorations appear above the custom toolbar and the window remains usable. Linux requires a running Secret Service provider for OS keyring access.
 - Real authenticated Minecraft launch from the GUI remains dependent on the pending M2 interactive verification. Automated Java download is deferred to M4; M3's Java manager lists/probes local runtimes and selects global/per-instance Java.
-- Mod loaders, modpacks, and extensions. Java 8 legacy argument/native compatibility is verified live with `1.12.2`; legacy `virtual` asset indexes remain unsupported.
+- Mod loaders, modpacks, and extensions. Java 8 legacy argument/native compatibility is verified live with `1.12.2`; legacy `virtual` asset indexes remain unsupported. Launcher sections for Modrinth, Mods, Resource Packs, Shader Packs, Notes, Worlds, Servers, Screenshots, and Other Logs are visibly planned/disabled placeholders, not implemented features.
 
 ## CLI (M1 + M2 + M3)
 
@@ -72,6 +72,8 @@ glyph instance list
 glyph instance create <name> --version <version> [--java <path>] [--refresh]
 glyph instance import <name> --from <instance-directory>
 glyph instance copy <source> <target>
+glyph instance export <name> <destination>
+glyph instance shortcut <name> <destination>
 glyph instance delete <name> --yes
 glyph instance settings <name> [--java <path> | --auto-java] [--jvm-arg V ... | --clear-jvm-args] [--width N --height N | --clear-size]
 glyph instance logs <name> [--bytes N]
@@ -91,17 +93,19 @@ glyph self-test
 
 Global host/Rune options: `--rune-dir <path>` (host), `--data-dir <path>` (Rune). Data defaults to the platform user data directory for `Glyph`/`glyph` and can be overridden with `GLYPH_DATA_DIR`.
 
-### Graphical interface and instance management (M3)
+### Graphical interface and instance management (M3 / M3.1)
 
-Run `glyph gui` (optionally with `--data-dir <path>`) on Linux/X11 or Wayland. The Slint window provides:
+Run `glyph gui` (optionally with `--data-dir <path>`) on Linux/X11 or Wayland. The M3.1 Slint redesign uses a dark charcoal, lime-accented, macOS-inspired custom shell; all artwork in `ui/assets/` is original GPL-3.0-only SVG, and no upstream theme assets were copied.
 
-- **Instances:** sidebar list with create, copy, import (Glyph instance directory; PrismLauncher/modpack import is M5), delete with confirmation, selected-instance details, copy/import forms, and quick-play server or world fields.
-- **Create:** instance name, optional Java path, cached/refreshable version picker with search and release-only filtering, and download/install progress through the shared Rune installer.
-- **Java Manager:** discovered runtimes, custom path probing, set global Java, and set per-instance Java (compatible with the instance's required major); automatic JDK downloads are M4.
-- **Settings:** per-instance Java/JVM args/window size and global manifest/resource URLs, client ID, global Java/JVM args, concurrency/retries/timeouts, and verify-on-launch.
-- **Logs and tasks:** live task progress, cancellation, redacted preview/plan output, streaming launch output (tokens replaced by `<redacted>` before display or log persistence), and latest-log tail viewing.
+- **Window shell:** frameless custom titlebar with close/minimize/maximize controls, `WindowMoveArea` dragging, a 6px resize border, and a 1120x760-ish responsive layout with a 70/30 library/selected panel split. If a compositor ignores `no-frame`, its native decoration appears above the custom toolbar and the window remains usable. Compositor blur/vibrancy is not assumed; surfaces are opaque charcoal.
+- **Instance library:** grouped by version type (Release, Snapshots, Other) or flat list, with grid/list views, selected-instance highlighting, bottom-left account selector, and toolbar actions for help/about, open folders, settings, import/download menu, and create. The selected panel shows the instance icon, version/loader, hexagonal launch button, launch options, edit, folder, export, duplicate, create-shortcut, and delete actions; context-menu and keyboard equivalents are available (Ctrl+, settings; Ctrl+N create; Ctrl+I import; Ctrl+E edit; Ctrl+L log; arrows and Enter navigate/launch; Escape closes menus/dialogs).
+- **Create/import/copy/export/delete/shortcut dialogs:** cached/refreshable version picker with search and release-only filtering, optional Java path, Glyph instance-directory import/export, duplicate, delete confirmation, and native user shortcut creation (`.desktop` on Linux, `.command` on macOS, `.bat` on Windows). PrismLauncher/modpack import remains M5. Sort/version-type controls are shown as disabled/planned where not implemented.
+- **Instance editor:** sidebar with `Minecraft Log` and `Version`, plus `Settings`; Modrinth, Mods, Resource Packs, Shader Packs, Notes, Worlds, Servers, Screenshots, and Other Logs are visibly marked `planned` and disabled. Version details show version id/type, loader (currently Vanilla), main class, required Java, asset index, verification status, last-played time, and total playtime. Instance settings edit Java runtime, JVM args, and window dimensions through Rune.
+- **Log viewer:** monospaced redacted console lines with severity colors, keep-updating toggle, wrap toggle, search/find-next, copy, clear, bottom, and launch/stop; redaction runs before display and before `<instance>/logs/latest.log`. Instance settings remain editable beside the log; Save Settings and Preview Launch stay pinned to the editor footer.
+- **Settings:** General (manifest/resource URLs, client ID, verify-on-launch), Appearance (`ui_instance_view`, `ui_group_instances`), Java (discovered runtimes, probe, global override, apply to instance, refresh, open data folder), Minecraft, Accounts (account list, activate, Add Account device-code dialog, logout), Downloads (concurrency/retries/timeouts), Advanced (paths/version metadata). Automatic JDK downloads are M4.
+- **Accounts and playtime:** the bottom-left selector shows the active account or `Not signed in`; Add Account runs the existing Rune Microsoft device-code flow in a modal with a copyable code, Open Browser (opens the validated HTTP(S) verification URL through the OS boundary without blocking the login worker), and cancellation. Interactive sign-in with a real approved Entra app and a real authenticated launch remain pending M2 validation. Playtime and `last_played_unix` are persisted only from real launch duration; missing metadata renders `Never played`/`No playtime recorded` rather than fabricated values.
 
-All actions send JSON requests to the shared Rune dispatcher (`rune/gui.rn`); Rust only hosts Slint, forwards events/commands, and projects state. Real launch requires a stored active account from `glyph login` or the temporary environment-session override; GUI does not add an authentication bypass. Per-instance non-empty JVM args override global args; CLI `--java` overrides per-instance Java, which overrides global config Java. Quick play `--server` and `--world` are mutually exclusive; versions with metadata quick-play rules use `--quickPlayPath quickplay.log`, while legacy versions fall back to `--server`/`--port` for server joins and reject world quick play.
+All actions send JSON requests to the shared Rune dispatcher (`rune/gui.rn`); Rust only hosts Slint, forwards events/commands, projects state, and formats redacted log lines for presentation. Real launch requires a stored active account from `glyph login` or the temporary environment-session override; GUI does not add an authentication bypass. Per-instance non-empty JVM args override global args; CLI `--java` overrides per-instance Java, which overrides global config Java. Quick play `--server` and `--world` are mutually exclusive; versions with metadata quick-play rules use `--quickPlayPath quickplay.log`, while legacy versions fall back to `--server`/`--port` for server joins and reject world quick play.
 
 ### Microsoft authentication and accounts (M2)
 

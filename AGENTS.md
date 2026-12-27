@@ -22,6 +22,9 @@ The project is pre-1.0 and the initial CLI proof of concept is the current miles
   - Use `glyph::process` because Rune's `process` module lacks `current_dir`, per-command environment control, timeout/output bounds, and auth-env stripping.
   - Use `glyph::crypto`, `glyph::archive`, and `glyph::util::regex_is_match` because Rune has no first-party equivalents. Archive extraction must reject traversal, symlinks, unsafe Windows names, duplicates, and overwrites.
   - Use `glyph::platform::java_candidates` only to enumerate OS-specific candidate executable paths; Rune probes and selects Java versions.
+  - Use `glyph::platform::{executable_path,open_path}` only for OS executable discovery and opening an already-validated path/URL via `xdg-open`/`open`/`explorer`; Rune validates URL schemes, folder scopes, and paths. The login modal's validated device-code verification URL may call the narrow native HTTP(S) opener while the Rune login worker is busy polling.
+  - Use `glyph::fs::set_executable` only to mark generated Unix shortcuts executable; Rune owns shortcut content and validation.
+  - `glyph::ui::device_code` only delivers the validated device-code URI/code to the GUI; Rune still owns the Microsoft device-code/auth flow.
 - Use `glyph::ui` only for GUI event/progress/status/cancel bridging; use `glyph::process::run_streaming` only as generic streaming with redaction values and optional log output supplied by Rune. GUI launch logs must be redacted before they reach the event sink or log file; prepared real auth tokens/arguments must never enter Slint properties or JSON responses.
 - Use `glyph::fs::{copy_tree,read_tail,is_symlink}` only as generic filesystem primitives; instance CRUD/settings/quick-play/auth policy stays in Rune.
 - Keep the native API surface small and generic. New launcher-specific native functions need explicit justification and tests.
@@ -29,7 +32,9 @@ The project is pre-1.0 and the initial CLI proof of concept is the current miles
 ## Repository layout
 
 - `rune/main.rn`: CLI entrypoint and top-level dispatch.
-- `rune/*.rn`: Rune launcher logic (rules, metadata, downloads, Java discovery, instances, launch, configuration, self-tests).
+- `rune/*.rn`: Rune launcher logic (rules, metadata, downloads, Java discovery, instances, launch, configuration, self-tests, GUI state/actions, accounts).
+- `ui/main.slint`, `ui/theme.slint`, `ui/types.slint`: Slint shell, theme/type contracts, views/components/windows/dialogs, and original GPL-3.0-only SVG assets under `ui/assets/`.
+- `src/gui.rs`: Slint host bridge (worker Rune VM, JSON action forwarding, redacted event/log projection, presentation-only log wrapping/search).
 - `src/host.rs`: Rune context construction, source loading, VM execution, host configuration, logging initialization.
 - `src/native/`: minimal native modules installed under `glyph::*`.
 - `docs/RESEARCH.md`: verified upstream findings and constraints.
@@ -78,8 +83,8 @@ The project is pre-1.0 and the initial CLI proof of concept is the current miles
 
 ## Licensing and attribution
 
-- Glyph is licensed `GPL-3.0-only` for compatibility with PrismLauncher (`GPL-3.0-only`) and the planned Slint GUI (`GPL-3.0-only` option). Rune is `MIT OR Apache-2.0`; Iced is `MIT`.
-- PrismLauncher source was inspected for architecture and format behavior only. Glyph is an independent implementation and must not copy PrismLauncher source code. If code is ever adapted, record the exact origin, authors, and license in `docs/RESEARCH.md` and the file header.
+- Glyph is licensed `GPL-3.0-only` for compatibility with PrismLauncher (`GPL-3.0-only`) and the Slint GUI (`GPL-3.0-only` option). Rune is `MIT OR Apache-2.0`; Iced is `MIT`.
+- PrismLauncher source was inspected for architecture and format behavior only. Glyph is an independent implementation and must not copy PrismLauncher source code or branding/theme assets. All `ui/assets/` artwork is original GPL-3.0-only SVG path data. If code is ever adapted, record the exact origin, authors, and license in `docs/RESEARCH.md` and the file header.
 - Respect upstream copyright and license notices. Do not remove license files or notices from dependencies.
 
 ## Dependency policy
@@ -92,6 +97,7 @@ The project is pre-1.0 and the initial CLI proof of concept is the current miles
 ## Verification expectations
 
 - Rust unit tests cover native primitives: filesystem atomic writes, SHA-1, safe ZIP extraction, download verification, process capture, platform normalization, and Java candidate walking.
-- Rune self-tests (`glyph self-test`) cover rule evaluation, version range comparison, Java version parsing, placeholder substitution, config defaults/validation, and metadata/library plan construction.
+- Rune self-tests (`glyph self-test`) cover rule evaluation, version range comparison, Java version parsing, placeholder substitution, config defaults/validation, metadata/library plan construction, M2 protocol/account parsing, and M3/M3.1 instance/playtime/export/shortcut/UI preference checks.
 - CLI integration tests run the compiled binary against local fixtures where possible; live Mojang verification is documented separately and must not be required for ordinary `cargo test`.
-- Report only checks actually run. State unverified behavior explicitly.
+- GUI verification includes the headless Slint smoke test (`i-slint-backend-testing` accessible buttons plus `WindowEvent` keyboard shortcuts) and, where possible without taking focus from the user's desktop, a real Wayland capture (for example an isolated headless Sway compositor). Do not drive or switch the user's live Hyprland workspaces/windows without explicit permission.
+- Report only checks actually run. State unverified behavior explicitly. Interactive Microsoft sign-in and real authenticated Minecraft launch remain pending M2 approval/credentials.
