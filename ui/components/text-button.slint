@@ -1,0 +1,118 @@
+// Reusable text button with optional leading icon. GPL-3.0-only.
+import { Theme } from "../theme.slint";
+import { GlyphIcon } from "icon.slint";
+
+export component TextButton inherits Rectangle {
+    in property <string> label;
+    in property <string> icon: "";
+    in property <string> tooltip: "";
+    in property <bool> primary: false;
+    in property <bool> danger: false;
+    in property <bool> ghost: false;
+    in property <bool> enabled: true;
+    in property <length> button-height: 34px;
+    in property <length> min-button-width: 0px;
+    in property <length> icon-size: 15px;
+    in property <length> button-radius: 9px;
+
+    callback clicked();
+
+    width: max(root.min-button-width, layout.preferred-width);
+    height: root.button-height;
+    border-radius: root.button-radius;
+    border-width: 1px;
+    border-color: root.primary ? transparent
+        : root.danger ? Theme.danger.with-alpha(touch.has-hover ? 0.65 : 0.35)
+        : touch.has-hover ? Theme.border-strong
+        : Theme.border;
+    background: !root.enabled ? Theme.bg-elevated.with-alpha(0.45)
+        : root.primary ? (touch.pressed ? Theme.accent-pressed : touch.has-hover ? Theme.accent-hover : Theme.accent)
+        : root.danger ? (touch.pressed ? Theme.danger.with-alpha(0.28) : touch.has-hover ? Theme.danger.with-alpha(0.17) : Theme.danger.with-alpha(0.08))
+        : root.ghost ? (touch.pressed ? Theme.bg-pressed : touch.has-hover ? Theme.bg-elevated-hover : transparent)
+        : touch.pressed ? Theme.bg-pressed
+        : touch.has-hover ? Theme.bg-elevated-hover
+        : Theme.bg-elevated;
+
+    animate background { duration: 110ms; easing: ease-out; }
+    animate border-color { duration: 110ms; easing: ease-out; }
+
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { touch.clicked(); } }
+    forward-focus: focus-scope;
+
+    focus-scope := FocusScope {
+        x: 0;
+        y: 0;
+        width: 0;
+        height: 0;
+        key-pressed(event) => {
+            if (event.text == Key.Space || event.text == Key.Return) {
+                if (root.enabled) {
+                    touch.clicked();
+                }
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    if focus-scope.has-focus && root.enabled : Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: root.button-radius;
+        border-width: 1px;
+        border-color: Theme.accent.with-alpha(0.8);
+        background: transparent;
+    }
+
+    layout := HorizontalLayout {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        padding-left: 13px;
+        padding-right: 13px;
+        spacing: 7px;
+        alignment: center;
+        cross-axis-alignment: center;
+
+        if root.icon != "" : GlyphIcon {
+            size: root.icon-size;
+            name: root.icon;
+            tint: !root.enabled ? Theme.text-faint
+                : root.primary ? Theme.text-on-accent
+                : root.danger ? Theme.danger
+                : Theme.text-muted;
+        }
+
+        Text {
+            accessible-role: none;
+            text: root.label;
+            color: !root.enabled ? Theme.text-faint
+                : root.primary ? Theme.text-on-accent
+                : root.danger ? Theme.danger
+                : Theme.text;
+            font-size: 12px;
+            font-weight: root.primary ? 700 : 500;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        width: 100%;
+        height: 100%;
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            focus-scope.focus();
+            root.clicked();
+        }
+    }
+
+    if root.tooltip != "" : Tooltip {
+        text: @markdown("\{root.tooltip}");
+    }
+}

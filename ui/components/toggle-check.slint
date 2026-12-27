@@ -1,0 +1,109 @@
+// Checkbox toggle matching Glyph's compact launcher UI. GPL-3.0-only.
+import { Theme } from "../theme.slint";
+import { GlyphIcon } from "icon.slint";
+
+export component ToggleCheck inherits Rectangle {
+    in property <string> label;
+    in-out property <bool> checked: false;
+    in property <bool> enabled: true;
+    in property <bool> accent: true;
+    callback toggled(bool);
+
+    height: 24px;
+    width: root.box-size + 7px + label-text.preferred-width;
+    background: transparent;
+
+    accessible-role: checkbox;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-checkable: root.enabled;
+    accessible-checked: root.checked;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+    forward-focus: focus-scope;
+
+    focus-scope := FocusScope {
+        x: 0;
+        y: 0;
+        width: 0;
+        height: 0;
+        key-pressed(event) => {
+            if (event.text == Key.Space || event.text == Key.Return) {
+                if (root.enabled) {
+                    root.checked = !root.checked;
+                    root.toggled(root.checked);
+                }
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    property <length> box-size: 15px;
+
+    Rectangle {
+        x: 0;
+        y: (parent.height - self.height) / 2;
+        width: root.box-size;
+        height: root.box-size;
+        border-radius: 4px;
+        border-width: 1px;
+        border-color: !root.enabled ? Theme.border
+            : root.checked ? Theme.accent
+            : focus-scope.has-focus ? Theme.accent.with-alpha(0.75)
+            : Theme.border-strong;
+        background: root.checked ? (root.enabled ? Theme.accent : Theme.text-faint) : Theme.bg-input;
+
+        animate background { duration: 100ms; easing: ease-out; }
+        animate border-color { duration: 100ms; easing: ease-out; }
+
+        if root.checked : GlyphIcon {
+            x: 1px;
+            y: 1px;
+            width: parent.width - 2px;
+            height: parent.height - 2px;
+            name: "check";
+            size: root.box-size - 4px;
+            tint: Theme.text-on-accent;
+        }
+    }
+
+    label-text := Text {
+        accessible-role: none;
+        x: root.box-size + 7px;
+        y: 0;
+        height: parent.height;
+        text: root.label;
+        color: root.enabled ? Theme.text : Theme.text-faint;
+        font-size: 12px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    touch := TouchArea {
+        width: 100%;
+        height: 100%;
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            focus-scope.focus();
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+
+    if focus-scope.has-focus && root.enabled : Rectangle {
+        x: -4px;
+        y: -2px;
+        width: parent.width + 8px;
+        height: parent.height + 4px;
+        border-radius: 6px;
+        border-width: 1px;
+        border-color: Theme.accent.with-alpha(0.45);
+        background: transparent;
+    }
+}

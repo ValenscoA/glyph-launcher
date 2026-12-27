@@ -1,4 +1,5 @@
 use crate::accounts;
+use crate::auth;
 use crate::config;
 use crate::instance;
 use crate::installer;
@@ -6,6 +7,7 @@ use crate::java;
 use crate::launch_flow;
 use crate::manifest;
 use crate::util;
+use glyph::fs;
 use glyph::log;
 use glyph::platform;
 use glyph::ui;
@@ -99,14 +101,40 @@ fn instance_summary(info) {
         Some(value) => value,
         None => 0,
     };
-    let created = match util::opt_i64(info, "created_unix") {
+    let created = match util::opt_i64(info.clone(), "created_unix") {
         Some(value) => value,
         None => 0,
+    };
+    let last_played = match util::opt_i64(info.clone(), "last_played_unix") {
+        Some(value) => value,
+        None => 0,
+    };
+    let playtime = match util::opt_i64(info.clone(), "playtime_secs") {
+        Some(value) => value,
+        None => 0,
+    };
+    let last_verified = match util::opt_i64(info, "last_verified_unix") {
+        Some(value) => value,
+        None => 0,
+    };
+    let assets_index = match util::opt_str(info.clone(), "assets_index_id") {
+        Some(value) => value,
+        None => "",
+    };
+    let group = if version_type == "release" {
+        "Release"
+    } else if version_type == "snapshot" {
+        "Snapshots"
+    } else {
+        "Other"
     };
     Ok(#{
         "name": util::req_str(info.clone(), "name")?,
         "version_id": util::req_str(info, "version_id")?,
         "version_type": version_type,
+        "group": group,
+        "loader": "Vanilla",
+        "assets_index_id": assets_index,
         "main_class": main_class,
         "java_required": java_required,
         "java_path": settings["java_path"],
@@ -115,6 +143,9 @@ fn instance_summary(info) {
         "window_width": settings["window_width"],
         "window_height": settings["window_height"],
         "created_unix": created,
+        "last_played_unix": last_played,
+        "playtime_secs": playtime,
+        "last_verified_unix": last_verified,
     })
 }
 
@@ -131,6 +162,8 @@ fn config_state(cfg) {
         "microsoft_client_id": cfg["microsoft_client_id"],
         "jvm_args": cfg["jvm_args"],
         "verify_on_launch": cfg["verify_on_launch"],
+        "ui_instance_view": cfg["ui_instance_view"],
+        "ui_group_instances": cfg["ui_group_instances"],
     })
 }
 
@@ -188,6 +221,11 @@ async fn build_state(env) {
         "java": java_list,
         "account": account,
         "config": cfg_view,
+        "launcher_version": env["launcher_version"],
+        "launcher_name": env["launcher_name"],
+        "platform": env["os"],
+        "arch": env["arch"],
+        "os_version": env["os_version"],
     })
 }
 
@@ -368,6 +406,147 @@ async fn action_config_update(env, request) {
     Ok(#{ "state": state, "message": "Global settings saved" })
 }
 
+async fn action_instance_export(env, request) {
+    let name = util::req_str(request.clone(), "name")?;
+    let destination = util::req_str(request, "destination")?;
+    let data_dir = config::prepare_data_dir(env["data_dir"])?;
+    let target = instance::export(data_dir, name.clone(), destination)?;
+    let state = build_state(env).await?;
+    Ok(#{
+        "state": state,
+        "message": `Exported '${name}' to ${target}`,
+    })
+}
+
+fn action_instance_shortcut(env, request) {
+    let name = util::req_str(request.clone(), "name")?;
+    let destination = match util::opt_str(request, "destination") {
+        Some(value) => value,
+        None => "",
+    };
+    let data_dir = config::prepare_data_dir(env["data_dir"])?;
+    let executable = platform::executable_path()?;
+    let target = instance::create_shortcut(data_dir, name.clone(), destination, executable, env["os"])?;
+    Ok(#{
+        "message": `Created shortcut '${target}'`,
+        "path": target,
+    })
+}
+
+fn action_instance_open_folder(env, request) {
+    let name = util::req_str(request, "name")?;
+    let data_dir = config::prepare_data_dir(env["data_dir"])?;
+    let _info = instance::load(data_dir.clone(), name.clone())?;
+    let layout = instance::paths(data_dir, name)?;
+    let target = layout["instance_dir"];
+    if !fs::is_dir(target.clone()) {
+        return Err(`instance directory does not exist: '${target}'`);
+    }
+    platform::open_path(target.clone())?;
+    Ok(#{ "message": `Opened '${target}'` })
+}
+
+fn action_open_url(env, request) {
+    let url = util::req_str(request, "url")?;
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err("only HTTP(S) URLs can be opened");
+    }
+    if url.contains("\n") || url.contains("\r") || url.contains("\0") {
+        return Err("URL must not contain control characters");
+    }
+    platform::open_path(url.clone())?;
+    Ok(#{ "message": `Opened ${url}` })
+}
+
+fn action_open_folder(env, request) {
+    let scope = match util::opt_str(request, "scope") {
+        Some(value) => value,
+        None => "data",
+    };
+    let data_dir = config::prepare_data_dir(env["data_dir"])?;
+    let target = if scope == "instances" {
+        let instances = fs::join_path(data_dir, "instances");
+        fs::create_dir_all(instances.clone())?;
+        instances
+    } else if scope == "data" {
+        data_dir
+    } else {
+        return Err(`unknown folder scope '${scope}'`);
+    };
+    platform::open_path(target.clone())?;
+    Ok(#{ "message": `Opened '${target}'` })
+}
+
+async fn action_account_select(env, request) {
+    let selector = util::req_str(request, "selector")?;
+    let data_dir = config::prepare_data_dir(env["data_dir"])?;
+    let store = accounts::load_store(data_dir.clone())?;
+    let updated = accounts::set_active(store, selector)?;
+    let _saved = accounts::save_store(data_dir, updated)?;
+    let fresh_store = accounts::load_store(config::prepare_data_dir(env["data_dir"])?)?;
+    let name = match accounts::active_account(fresh_store)? {
+        Some(account) => util::req_str(account, "name")?,
+        None => "",
+    };
+    let state = build_state(env).await?;
+    Ok(#{ "state": state, "message": `Active account: ${name}` })
+}
+
+async fn action_account_logout(env, request) {
+    let selector = util::req_str(request, "selector")?;
+    let data_dir = config::prepare_data_dir(env["data_dir"])?;
+    let store = accounts::load_store(data_dir.clone())?;
+    let account = accounts::find_account(store.clone(), selector)?;
+    let uuid = util::req_str(account.clone(), "uuid")?;
+    let name = util::req_str(account, "name")?;
+    let _deleted = accounts::delete_session(uuid.clone())?;
+    let updated = accounts::remove_account(store, uuid)?;
+    let _saved = accounts::save_store(data_dir, updated)?;
+    let state = build_state(env).await?;
+    Ok(#{ "state": state, "message": `Logged out ${name}` })
+}
+
+async fn action_account_login(env) {
+    let data_dir = config::prepare_data_dir(env["data_dir"])?;
+    let cfg = config::load(data_dir.clone())?;
+    let client_id = auth::resolve_client_id("", cfg)?;
+    match glyph::keyring::available() {
+        Ok(_) => {}
+        Err(error) => return Err(`secure OS keyring is not available: ${error}`),
+    }
+    let endpoints = auth::endpoints();
+    util::check_cancelled()?;
+    let device = auth::request_device_code(endpoints.clone(), client_id.clone()).await?;
+    let uri = util::req_str(device.clone(), "verification_uri")?;
+    let code = util::req_str(device.clone(), "user_code")?;
+    ui::log("app", `Microsoft sign-in: open ${uri} and enter code ${code}`);
+    ui::device_code(uri, code);
+    ui::status("Waiting for Microsoft sign-in...");
+    let ms_token = auth::poll_device_code(endpoints.clone(), client_id.clone(), device.clone()).await?;
+    util::check_cancelled()?;
+    ui::status("Authenticating Xbox Live and Minecraft...");
+    let chain = auth::authenticate_with_ms_token(
+        endpoints,
+        client_id.clone(),
+        ms_token["access_token"].clone(),
+        ms_token["refresh_token"].clone(),
+    ).await?;
+    util::check_cancelled()?;
+    let profile = chain["profile"];
+    let profile_name = util::req_str(profile.clone(), "name")?;
+    let profile_id = util::req_str(profile, "id")?;
+    let owned = chain["owned_minecraft"];
+    let store = accounts::load_store(data_dir.clone())?;
+    let _saved = accounts::save_authenticated(data_dir, store, client_id, chain)?;
+    let state = build_state(env).await?;
+    let message = if owned == true {
+        `Signed in as ${profile_name} (${profile_id})`
+    } else {
+        `Signed in as ${profile_name} (${profile_id}); no Minecraft Java entitlement detected`
+    };
+    Ok(#{ "state": state, "message": message })
+}
+
 async fn action_verify(env, request) {
     let name = util::req_str(request, "name")?;
     let data_dir = config::prepare_data_dir(env["data_dir"])?;
@@ -501,6 +680,14 @@ pub async fn dispatch(data_dir_arg, launcher_version, launcher_name, mc_os, mc_a
         "instance_delete" => action_instance_delete(env.clone(), request.clone()).await,
         "instance_settings" => action_instance_settings(env.clone(), request.clone()).await,
         "instance_java" => action_instance_java(env.clone(), request.clone()).await,
+        "instance_export" => action_instance_export(env.clone(), request.clone()).await,
+        "instance_shortcut" => action_instance_shortcut(env.clone(), request.clone()),
+        "instance_open_folder" => action_instance_open_folder(env.clone(), request.clone()),
+        "open_folder" => action_open_folder(env.clone(), request.clone()),
+        "open_url" => action_open_url(env.clone(), request.clone()),
+        "account_select" => action_account_select(env.clone(), request.clone()).await,
+        "account_logout" => action_account_logout(env.clone(), request.clone()).await,
+        "account_login" => action_account_login(env.clone()).await,
         "config_update" => action_config_update(env.clone(), request.clone()).await,
         "verify" => action_verify(env.clone(), request.clone()).await,
         "logs" => action_logs(env.clone(), request.clone()),

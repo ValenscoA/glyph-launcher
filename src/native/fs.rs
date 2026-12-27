@@ -29,6 +29,7 @@ pub fn module() -> Result<Module, ContextError> {
     m.function("file_size", file_size).build()?;
     m.function("set_private_permissions", set_private_permissions)
         .build()?;
+    m.function("set_executable", set_executable).build()?;
     m.function("is_symlink", is_symlink).build()?;
     m.function("read_tail", read_tail).build()?;
     m.function("copy_tree", copy_tree).build()?;
@@ -156,6 +157,22 @@ fn replace_file(tmp: &Path, path: &Path) -> io::Result<()> {
             }
         }
     }
+}
+
+fn set_executable(path: &str) -> io::Result<()> {
+    let metadata = fs::metadata(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut permissions = metadata.permissions();
+        permissions.set_mode(0o755);
+        fs::set_permissions(path, permissions)?;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = metadata;
+    }
+    Ok(())
 }
 
 fn exists(path: &str) -> bool {
@@ -435,6 +452,24 @@ mod tests {
             assert!(!symlink_dest.exists());
         }
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn sets_executable_permissions_on_unix() {
+        let path = std::env::temp_dir().join(format!(
+            "glyph-fs-exec-{}-{}.sh",
+            std::process::id(),
+            TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::write(&path, "#!/bin/sh\n").unwrap();
+        set_executable(&path.to_string_lossy()).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o111, 0o111);
+        }
+        let _ = fs::remove_file(&path);
     }
 
     #[test]

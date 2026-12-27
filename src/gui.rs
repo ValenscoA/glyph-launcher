@@ -19,19 +19,28 @@ use crate::native::ui::{self as native_ui, UiEvent};
 slint::include_modules!();
 
 const MAX_LOG_CHARS: usize = 200_000;
+const LOG_CHAR_WIDTH: f32 = 7.0;
+const LOG_VIEW_PADDING: f32 = 34.0;
 
 #[derive(Clone, Debug)]
 struct InstanceRecord {
     name: String,
     version_id: String,
     version_type: String,
+    group: String,
+    loader: String,
     main_class: String,
+    assets_index_id: String,
     java_required: i32,
     java_path: String,
     java_major: i32,
     jvm_args: Vec<String>,
     window_width: i32,
     window_height: i32,
+    icon_variant: i32,
+    last_played_unix: i64,
+    playtime_secs: i64,
+    last_verified_unix: i64,
 }
 
 #[derive(Clone, Debug)]
@@ -50,12 +59,35 @@ struct JavaRecord {
     arch: String,
 }
 
+#[derive(Clone, Debug)]
+struct AccountRecord {
+    uuid: String,
+    name: String,
+    active: bool,
+    status: String,
+    owned_minecraft: bool,
+}
+
+#[derive(Clone, Debug)]
+struct VisualLine {
+    text: String,
+    severity: i32,
+    raw_line: usize,
+}
+
 struct AppState {
     instances: Vec<InstanceRecord>,
     versions: Vec<VersionRecord>,
     java: Vec<JavaRecord>,
+    accounts: Vec<AccountRecord>,
     selected_instance: Option<String>,
     log_buffer: String,
+    log_visual_lines: Vec<VisualLine>,
+    log_view_width: f32,
+    log_wrap_cols: usize,
+    search_query: String,
+    search_matches: Vec<usize>,
+    search_next: usize,
 }
 
 impl AppState {
@@ -64,12 +96,19 @@ impl AppState {
             instances: Vec::new(),
             versions: Vec::new(),
             java: Vec::new(),
+            accounts: Vec::new(),
             selected_instance: None,
             log_buffer: String::new(),
+            log_visual_lines: Vec::new(),
+            log_view_width: 640.0,
+            log_wrap_cols: 86,
+            search_query: String::new(),
+            search_matches: Vec::new(),
+            search_next: 0,
         }
     }
 
-    fn append_log(&mut self, text: &str) {
+    fn append_log(&mut self, text: &str) -> bool {
         self.log_buffer.push_str(text);
         if self.log_buffer.len() > MAX_LOG_CHARS {
             let mut cut = self.log_buffer.len() - MAX_LOG_CHARS;
@@ -77,7 +116,16 @@ impl AppState {
                 cut += 1;
             }
             self.log_buffer.drain(..cut);
+            true
+        } else {
+            false
         }
+    }
+
+    fn reset_search(&mut self) {
+        self.search_query.clear();
+        self.search_matches.clear();
+        self.search_next = 0;
     }
 }
 
@@ -155,6 +203,16 @@ impl GuiApp {
             result_rx: Rc::new(result_rx),
         };
         app.ui.set_data_dir_text(host.data_dir.clone().into());
+        app.ui.set_app_version(host.launcher_version.clone().into());
+        app.ui.set_platform_text(
+            format!(
+                "{} {} · {}",
+                display_platform(&host.mc_os),
+                host.mc_arch,
+                host.os_version
+            )
+            .into(),
+        );
         app.ui.set_status_text("Loading launcher state...".into());
         send_action(&app.ui, &app.shared, json!({"action": "state"}), "state");
         Ok(app)
@@ -180,11 +238,6 @@ impl GuiApp {
     #[cfg(test)]
     fn is_busy(&self) -> bool {
         self.shared.busy.load(Ordering::SeqCst)
-    }
-
-    #[cfg(test)]
-    fn select_instance_for_test(&self, index: usize) {
-        select_instance_by_index(&self.ui, &self.state, index);
     }
 }
 
@@ -298,6 +351,9 @@ fn send_action(ui: &MainWindow, shared: &Arc<Shared>, request: Value, action: &s
     ui.set_busy(true);
     ui.set_progress_visible(false);
     ui.set_progress(0.0);
+    if action == "launch" {
+        ui.set_launching(true);
+    }
     ui.set_status_text(format!("Working: {action}...").into());
     if let Err(error) = shared.worker_tx.send(WorkerCommand {
         id,
@@ -306,6 +362,7 @@ fn send_action(ui: &MainWindow, shared: &Arc<Shared>, request: Value, action: &s
         shared.busy.store(false, Ordering::SeqCst);
         shared.pending_id.store(0, Ordering::SeqCst);
         ui.set_busy(false);
+        ui.set_launching(false);
         ui.set_status_text(format!("failed to send GUI request: {error}").into());
         return false;
     }
@@ -320,11 +377,16 @@ fn poll_impl(
     result_rx: &Receiver<WorkerResponse>,
 ) {
     let mut log_changed = false;
+    let mut reset_search = false;
     loop {
         match ui_rx.try_recv() {
             Ok(UiEvent::Log { stream, line }) => {
                 let prefix = if stream == "stderr" { "[stderr] " } else { "" };
-                state.borrow_mut().append_log(&format!("{prefix}{line}\n"));
+                let mut st = state.borrow_mut();
+                if st.append_log(&format!("{prefix}{line}\n")) {
+                    st.reset_search();
+                    reset_search = true;
+                }
                 log_changed = true;
             }
             Ok(UiEvent::Progress {
@@ -347,12 +409,25 @@ fn poll_impl(
                 }
             }
             Ok(UiEvent::Status { message }) => ui.set_status_text(message.into()),
+            Ok(UiEvent::DeviceCode {
+                verification_uri,
+                user_code,
+            }) => {
+                ui.set_login_uri(verification_uri.into());
+                ui.set_login_code(user_code.into());
+                ui.set_login_dialog_open(true);
+            }
             Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => break,
         }
     }
     if log_changed {
-        let text = state.borrow().log_buffer.clone();
-        ui.set_log_text(text.into());
+        let mut st = state.borrow_mut();
+        if reset_search {
+            ui.set_log_highlight_line(-1);
+            ui.set_log_search_status("".into());
+            ui.set_log_search_query("".into());
+        }
+        rebuild_log_display(ui, &mut st);
     }
     while let Ok(response) = result_rx.try_recv() {
         if shared.pending_id.load(Ordering::SeqCst) == response.id {
@@ -372,13 +447,12 @@ fn handle_response(
     let action = std::mem::take(&mut *shared.pending_action.lock().unwrap());
     ui.set_busy(false);
     ui.set_progress_visible(false);
+    if action == "launch" {
+        ui.set_launching(false);
+    }
     match response.result {
         Err(error) => {
-            let message = format!("{action} failed: {error}");
-            ui.set_status_text(message.clone().into());
-            state.borrow_mut().append_log(&format!("error: {error}\n"));
-            let text = state.borrow().log_buffer.clone();
-            ui.set_log_text(text.into());
+            finish_error(ui, state, &action, &error);
         }
         Ok(text) => match serde_json::from_str::<Value>(&text) {
             Err(error) => {
@@ -386,48 +460,201 @@ fn handle_response(
                 ui.set_status_text(message.into());
             }
             Ok(value) => {
-                if value.get("ok").and_then(Value::as_bool) == Some(true) {
+                let ok = value.get("ok").and_then(Value::as_bool) == Some(true);
+                if ok {
+                    let message = value
+                        .get("message")
+                        .and_then(Value::as_str)
+                        .map(ToString::to_string);
                     if let Some(state_value) = value.get("state") {
                         apply_state(ui, state, state_value);
                     }
-                    if action == "java_probe" {
-                        if let Some(result) = value.get("result") {
-                            if let Some(path) = result.get("path").and_then(Value::as_str) {
-                                ui.set_custom_java_path(path.into());
-                            }
-                            let major = result.get("major").and_then(Value::as_i64).unwrap_or(0);
-                            let version =
-                                result.get("version").and_then(Value::as_str).unwrap_or("");
-                            let arch = result.get("arch").and_then(Value::as_str).unwrap_or("");
-                            let vendor = result.get("vendor").and_then(Value::as_str).unwrap_or("");
-                            ui.set_probed_java(
-                                format!("Java {major} · {version} · {arch} · {vendor}").into(),
-                            );
-                        }
-                    }
-                    if action == "logs" {
-                        if let Some(logs) = value.get("logs").and_then(Value::as_str) {
-                            state.borrow_mut().log_buffer = logs.to_string();
-                            ui.set_log_text(logs.into());
-                        }
-                    }
-                    if let Some(message) = value.get("message").and_then(Value::as_str) {
-                        ui.set_status_text(message.into());
-                    } else if action == "state" {
-                        ui.set_status_text("Ready".into());
-                    }
+                    handle_action_success(ui, state, &action, &value, message);
                 } else {
                     let error = value
                         .get("error")
                         .and_then(Value::as_str)
-                        .unwrap_or("unknown error");
-                    ui.set_status_text(format!("{action} failed: {error}").into());
-                    state.borrow_mut().append_log(&format!("error: {error}\n"));
-                    let text = state.borrow().log_buffer.clone();
-                    ui.set_log_text(text.into());
+                        .unwrap_or("unknown error")
+                        .to_string();
+                    finish_error(ui, state, &action, &error);
                 }
             }
         },
+    }
+}
+
+fn finish_error(ui: &MainWindow, state: &Rc<RefCell<AppState>>, action: &str, error: &str) {
+    ui.set_status_text(format!("{action} failed: {error}").into());
+    if action == "account_login" {
+        ui.set_login_dialog_open(false);
+        ui.set_login_uri("".into());
+        ui.set_login_code("".into());
+    }
+    append_console_error(ui, state, error);
+}
+
+fn append_console_error(ui: &MainWindow, state: &Rc<RefCell<AppState>>, error: &str) {
+    let mut st = state.borrow_mut();
+    st.append_log(&format!("error: {error}\n"));
+    st.reset_search();
+    rebuild_log_display(ui, &mut st);
+    ui.set_log_highlight_line(-1);
+    ui.set_log_search_status("".into());
+}
+
+fn handle_action_success(
+    ui: &MainWindow,
+    state: &Rc<RefCell<AppState>>,
+    action: &str,
+    value: &Value,
+    message: Option<String>,
+) {
+    match action {
+        "java_probe" => {
+            if let Some(result) = value.get("result") {
+                if let Some(path) = result.get("path").and_then(Value::as_str) {
+                    ui.set_config_java_path(path.into());
+                }
+                let major = result.get("major").and_then(Value::as_i64).unwrap_or(0);
+                let version = result.get("version").and_then(Value::as_str).unwrap_or("");
+                let arch = result.get("arch").and_then(Value::as_str).unwrap_or("");
+                let vendor = result.get("vendor").and_then(Value::as_str).unwrap_or("");
+                ui.set_probed_java(format!("Java {major} · {version} · {arch} · {vendor}").into());
+            }
+            if let Some(message) = message {
+                ui.set_status_text(message.into());
+            }
+        }
+        "logs" => {
+            if let Some(logs) = value.get("logs").and_then(Value::as_str) {
+                let mut st = state.borrow_mut();
+                st.log_buffer = logs.to_string();
+                st.reset_search();
+                rebuild_log_display(ui, &mut st);
+                ui.set_log_highlight_line(-1);
+                ui.set_log_search_status("".into());
+                ui.set_log_search_query("".into());
+            }
+            ui.set_status_text("Ready".into());
+        }
+        "instance_create" => {
+            let created = value
+                .get("result")
+                .and_then(|result| result.get("instance_name"))
+                .and_then(Value::as_str)
+                .map(ToString::to_string);
+            ui.set_create_dialog_open(false);
+            ui.set_new_instance_name("".into());
+            if let Some(name) = created {
+                select_instance_by_name(ui, state, &name, false);
+            }
+            ui.set_status_text(message.unwrap_or_else(|| "Instance created".into()).into());
+        }
+        "instance_import" => {
+            let imported = ui.get_import_name().trim().to_string();
+            ui.set_import_dialog_open(false);
+            ui.set_import_name("".into());
+            ui.set_import_path("".into());
+            if !imported.is_empty() {
+                select_instance_by_name(ui, state, &imported, false);
+            }
+            ui.set_status_text(message.unwrap_or_else(|| "Instance imported".into()).into());
+        }
+        "instance_copy" => {
+            let target = ui.get_copy_target().trim().to_string();
+            ui.set_duplicate_dialog_open(false);
+            ui.set_copy_target("".into());
+            if !target.is_empty() {
+                select_instance_by_name(ui, state, &target, false);
+            }
+            ui.set_status_text(
+                message
+                    .unwrap_or_else(|| "Instance duplicated".into())
+                    .into(),
+            );
+        }
+        "instance_delete" => {
+            ui.set_delete_dialog_open(false);
+            ui.set_status_text(message.unwrap_or_else(|| "Instance deleted".into()).into());
+        }
+        "instance_export" => {
+            ui.set_export_dialog_open(false);
+            ui.set_export_destination("".into());
+            ui.set_status_text(message.unwrap_or_else(|| "Instance exported".into()).into());
+        }
+        "instance_shortcut" => {
+            ui.set_shortcut_dialog_open(false);
+            ui.set_shortcut_destination("".into());
+            ui.set_status_text(message.unwrap_or_else(|| "Shortcut created".into()).into());
+        }
+        "instance_settings" => {
+            ui.set_status_text(
+                message
+                    .unwrap_or_else(|| "Instance settings saved".into())
+                    .into(),
+            );
+        }
+        "config_update" => {
+            ui.set_status_text(
+                message
+                    .unwrap_or_else(|| "Global settings saved".into())
+                    .into(),
+            );
+        }
+        "ui_prefs" => {
+            ui.set_status_text("Ready".into());
+        }
+        "verify" => {
+            if let Some(summary) = value.get("result").and_then(|result| result.get("summary")) {
+                let verified = summary.get("verified").and_then(Value::as_i64).unwrap_or(0);
+                let total = summary.get("total").and_then(Value::as_i64).unwrap_or(0);
+                let missing = summary
+                    .get("missing")
+                    .and_then(Value::as_array)
+                    .map(|items| items.len())
+                    .unwrap_or(0);
+                let mismatched = summary
+                    .get("mismatched")
+                    .and_then(Value::as_array)
+                    .map(|items| items.len())
+                    .unwrap_or(0);
+                let mut text = format!("Verified {verified} / {total} managed file(s)");
+                if missing > 0 || mismatched > 0 {
+                    text.push_str(&format!(" · {missing} missing, {mismatched} mismatched"));
+                }
+                ui.set_status_text(text.into());
+            } else if let Some(message) = message {
+                ui.set_status_text(message.into());
+            }
+        }
+        "plan" => {
+            ui.set_status_text(message.unwrap_or_else(|| "Launch plan ready".into()).into());
+        }
+        "launch" => {
+            ui.set_status_text(message.unwrap_or_else(|| "Minecraft exited".into()).into());
+        }
+        "account_login" => {
+            ui.set_login_dialog_open(false);
+            ui.set_login_uri("".into());
+            ui.set_login_code("".into());
+            ui.set_status_text(message.unwrap_or_else(|| "Signed in".into()).into());
+        }
+        "open_url" => {
+            // Keep the login dialog's current status visible while the browser opens.
+        }
+        "open_folder" | "instance_open_folder" => {
+            if let Some(message) = message {
+                ui.set_status_text(message.into());
+            }
+        }
+        "state" => {
+            ui.set_status_text("Ready".into());
+        }
+        _ => {
+            if let Some(message) = message {
+                ui.set_status_text(message.into());
+            }
+        }
     }
 }
 
@@ -447,123 +674,516 @@ fn value_i32(value: &Value, key: &str) -> i32 {
         .clamp(i32::MIN as i64, i32::MAX as i64) as i32
 }
 
-fn apply_state(ui: &MainWindow, state: &Rc<RefCell<AppState>>, value: &Value) {
-    let mut st = state.borrow_mut();
-    let previous_selection = st.selected_instance.clone();
-    st.instances.clear();
-    if let Some(items) = value.get("instances").and_then(Value::as_array) {
-        for item in items {
-            let jvm_args = item
-                .get("jvm_args")
-                .and_then(Value::as_array)
-                .map(|args| {
-                    args.iter()
-                        .filter_map(Value::as_str)
-                        .map(ToString::to_string)
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default();
-            st.instances.push(InstanceRecord {
-                name: value_string(item, "name"),
-                version_id: value_string(item, "version_id"),
-                version_type: value_string(item, "version_type"),
-                main_class: value_string(item, "main_class"),
-                java_required: value_i32(item, "java_required"),
-                java_path: value_string(item, "java_path"),
-                java_major: value_i32(item, "java_major"),
-                jvm_args,
-                window_width: value_i32(item, "window_width"),
-                window_height: value_i32(item, "window_height"),
-            });
-        }
-    }
-    let instance_items: Vec<InstanceItem> = st
-        .instances
-        .iter()
-        .map(|record| InstanceItem {
-            name: record.name.clone().into(),
-            version_id: record.version_id.clone().into(),
-            version_type: record.version_type.clone().into(),
-            main_class: record.main_class.clone().into(),
-            java_required: record.java_required,
-            java_path: record.java_path.clone().into(),
-            java_major: record.java_major,
-            jvm_args: record.jvm_args.join("\n").into(),
-            window_width: record.window_width,
-            window_height: record.window_height,
-        })
-        .collect();
-    ui.set_instances(ModelRc::new(VecModel::from(instance_items)));
+fn value_i64(value: &Value, key: &str) -> i64 {
+    value.get(key).and_then(Value::as_i64).unwrap_or(0)
+}
 
-    st.versions.clear();
-    if let Some(versions) = value
-        .get("versions")
-        .and_then(|v| v.get("versions"))
-        .and_then(Value::as_array)
+fn display_version_type(kind: &str) -> &str {
+    match kind {
+        "release" => "Release",
+        "snapshot" => "Snapshot",
+        "old_beta" => "Old Beta",
+        "old_alpha" => "Old Alpha",
+        other => other,
+    }
+}
+
+fn display_platform(platform: &str) -> &str {
+    match platform {
+        "linux" => "Linux",
+        "macos" => "macOS",
+        "windows" => "Windows",
+        other => other,
+    }
+}
+
+fn icon_variant(name: &str, version_type: &str) -> i32 {
+    let base = if version_type == "snapshot" {
+        1i32
+    } else if version_type == "release" {
+        0
+    } else {
+        2
+    };
+    let hash = name.bytes().fold(2_166_136_261u32, |acc, byte| {
+        (acc ^ byte as u32).wrapping_mul(16_777_619)
+    });
+    (base + (hash % 5) as i32).rem_euclid(5)
+}
+
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let year = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if month <= 2 { year + 1 } else { year }, month, day)
+}
+
+fn format_timestamp(unix: i64) -> String {
+    let days = unix.div_euclid(86_400);
+    let secs = unix.rem_euclid(86_400);
+    let (year, month, day) = civil_from_days(days);
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02} UTC",
+        year,
+        month,
+        day,
+        secs / 3_600,
+        (secs % 3_600) / 60
+    )
+}
+
+fn status_text_for(record: &InstanceRecord) -> String {
+    if record.last_verified_unix > 0 {
+        format!("Verified · {}", format_timestamp(record.last_verified_unix))
+    } else {
+        "Installed · not verified yet".to_string()
+    }
+}
+
+fn last_played_text_for(record: &InstanceRecord) -> String {
+    if record.last_played_unix > 0 {
+        format!("Last played: {}", format_timestamp(record.last_played_unix))
+    } else {
+        "Never played".to_string()
+    }
+}
+
+fn playtime_text_for(record: &InstanceRecord) -> String {
+    if record.playtime_secs <= 0 {
+        return "No playtime recorded".to_string();
+    }
+    let hours = record.playtime_secs / 3_600;
+    let minutes = (record.playtime_secs % 3_600) / 60;
+    let seconds = record.playtime_secs % 60;
+    if hours > 0 {
+        format!("Total playtime: {hours}h {minutes}m")
+    } else if minutes > 0 {
+        format!("Total playtime: {minutes}m")
+    } else {
+        format!("Total playtime: {seconds}s")
+    }
+}
+
+fn severity_for_line(line: &str) -> i32 {
+    let lower = line.to_lowercase();
+    if lower.contains("error")
+        || lower.contains("exception")
+        || lower.contains("failed")
+        || lower.contains("fatal")
+        || lower.contains("cancelled")
+        || lower.starts_with("panic")
     {
-        for item in versions {
-            st.versions.push(VersionRecord {
-                id: value_string(item, "id"),
-                kind: value_string(item, "type"),
-                release_time: value_string(item, "release_time"),
-            });
-        }
+        2
+    } else if lower.contains("warn") {
+        1
+    } else if lower.starts_with("installed")
+        || lower.starts_with("verified")
+        || lower.starts_with("signed in")
+        || lower.starts_with("ready")
+        || lower.contains("exited with code 0")
+    {
+        3
+    } else {
+        0
     }
-    apply_versions(ui, &st);
+}
 
-    st.java.clear();
-    if let Some(items) = value.get("java").and_then(Value::as_array) {
-        for item in items {
-            st.java.push(JavaRecord {
-                path: value_string(item, "path"),
-                major: value_i32(item, "major"),
-                version: value_string(item, "version"),
-                vendor: value_string(item, "vendor"),
-                arch: value_string(item, "arch"),
+fn columns_for_width(width: f32) -> usize {
+    if !width.is_finite() || width <= 4.0 {
+        return 86;
+    }
+    (((width - LOG_VIEW_PADDING) / LOG_CHAR_WIDTH).floor() as i64).clamp(24, 400) as usize
+}
+
+fn wrap_log_line(line: &str, max_chars: usize) -> Vec<String> {
+    if max_chars == 0 {
+        return vec![line.to_string()];
+    }
+    let chars: Vec<char> = line.chars().collect();
+    if chars.len() <= max_chars {
+        return vec![line.to_string()];
+    }
+    let mut out = Vec::new();
+    let mut start = 0usize;
+    while start < chars.len() {
+        if chars.len() - start <= max_chars {
+            out.push(chars[start..].iter().collect());
+            break;
+        }
+        let limit = start + max_chars;
+        let mut cut = limit;
+        if !chars.get(limit).is_some_and(|ch| ch.is_whitespace()) {
+            if let Some(relative) = chars[start..limit]
+                .iter()
+                .rposition(|ch| ch.is_whitespace())
+            {
+                if relative > 0 {
+                    cut = start + relative;
+                }
+            }
+        }
+        if cut <= start {
+            cut = limit;
+        }
+        out.push(chars[start..cut].iter().collect());
+        start = cut;
+        while start < chars.len() && chars[start] == ' ' {
+            start += 1;
+        }
+    }
+    out
+}
+
+fn rebuild_log_display(ui: &MainWindow, state: &mut AppState) {
+    let wrap = ui.get_log_wrap_lines();
+    let cols = columns_for_width(state.log_view_width);
+    state.log_wrap_cols = cols;
+    let mut visual = Vec::new();
+    for (raw_index, raw) in state.log_buffer.lines().enumerate() {
+        let severity = severity_for_line(raw);
+        let segments = if wrap {
+            wrap_log_line(raw, cols)
+        } else {
+            vec![raw.to_string()]
+        };
+        for segment in segments {
+            visual.push(VisualLine {
+                text: segment,
+                severity,
+                raw_line: raw_index,
             });
         }
     }
-    let java_items: Vec<JavaItem> = st
-        .java
+    let max_chars = visual
         .iter()
-        .map(|record| JavaItem {
-            path: record.path.clone().into(),
-            major: record.major,
-            version: record.version.clone().into(),
-            vendor: record.vendor.clone().into(),
-            arch: record.arch.clone().into(),
+        .map(|line| line.text.chars().count())
+        .max()
+        .unwrap_or(0);
+    let content_width = ((max_chars as f32 * LOG_CHAR_WIDTH) + LOG_VIEW_PADDING).max(80.0);
+    let items: Vec<LogLineItem> = visual
+        .iter()
+        .enumerate()
+        .map(|(index, line)| LogLineItem {
+            index: index as i32,
+            text: line.text.clone().into(),
+            severity: line.severity,
         })
         .collect();
-    ui.set_java_list(ModelRc::new(VecModel::from(java_items)));
+    ui.set_log_lines(ModelRc::new(VecModel::from(items)));
+    ui.set_log_content_width_px(content_width);
+    ui.set_log_text(state.log_buffer.clone().into());
+    state.log_visual_lines = visual;
+}
+
+fn apply_versions(ui: &MainWindow, state: &AppState) {
+    let filter = ui.get_version_filter().to_lowercase();
+    let release_only = ui.get_release_only();
+    let filtered: Vec<VersionItem> = state
+        .versions
+        .iter()
+        .filter(|version| !release_only || version.kind == "release")
+        .filter(|version| filter.is_empty() || version.id.to_lowercase().contains(&filter))
+        .map(|version| VersionItem {
+            id: version.id.clone().into(),
+            kind: version.kind.clone().into(),
+            release_time: version.release_time.clone().into(),
+        })
+        .collect();
+    ui.set_versions(ModelRc::new(VecModel::from(filtered)));
+}
+
+fn instance_item(record: &InstanceRecord, selected: bool) -> InstanceItem {
+    InstanceItem {
+        name: record.name.clone().into(),
+        version_id: record.version_id.clone().into(),
+        version_type: record.version_type.clone().into(),
+        group: record.group.clone().into(),
+        loader: record.loader.clone().into(),
+        main_class: record.main_class.clone().into(),
+        java_required: record.java_required,
+        java_path: record.java_path.clone().into(),
+        java_major: record.java_major,
+        jvm_args: record.jvm_args.join("\n").into(),
+        window_width: record.window_width,
+        window_height: record.window_height,
+        icon_variant: record.icon_variant,
+        selected,
+        status_text: status_text_for(record).into(),
+        last_played_text: last_played_text_for(record).into(),
+        playtime_text: playtime_text_for(record).into(),
+    }
+}
+
+fn apply_instances(ui: &MainWindow, state: &Rc<RefCell<AppState>>) {
+    let st = state.borrow();
+    let selected_name = st.selected_instance.clone();
+    let make = |filter: Option<&str>| -> Vec<InstanceItem> {
+        st.instances
+            .iter()
+            .filter(|record| filter.is_none_or(|group| record.group == group))
+            .map(|record| {
+                instance_item(
+                    record,
+                    selected_name.as_deref() == Some(record.name.as_str()),
+                )
+            })
+            .collect()
+    };
+    ui.set_all_instances(ModelRc::new(VecModel::from(make(None))));
+    ui.set_release_instances(ModelRc::new(VecModel::from(make(Some("Release")))));
+    ui.set_snapshot_instances(ModelRc::new(VecModel::from(make(Some("Snapshots")))));
+    ui.set_other_instances(ModelRc::new(VecModel::from(make(Some("Other")))));
+}
+
+fn apply_selected_instance(
+    ui: &MainWindow,
+    state: &Rc<RefCell<AppState>>,
+    index: Option<usize>,
+    clear_quick_play: bool,
+) {
+    let record = {
+        let mut st = state.borrow_mut();
+        let record = index.and_then(|idx| st.instances.get(idx).cloned());
+        st.selected_instance = record.as_ref().map(|record| record.name.clone());
+        record
+    };
+    match record {
+        Some(record) => {
+            let index = state
+                .borrow()
+                .instances
+                .iter()
+                .position(|item| item.name == record.name)
+                .unwrap_or(0) as i32;
+            ui.set_selected_instance(index);
+            ui.set_selected_name(record.name.clone().into());
+            ui.set_selected_version(record.version_id.clone().into());
+            ui.set_selected_type(display_version_type(&record.version_type).into());
+            ui.set_selected_loader(record.loader.clone().into());
+            ui.set_selected_main_class(record.main_class.clone().into());
+            ui.set_selected_assets_index_id(record.assets_index_id.clone().into());
+            ui.set_selected_java_required(record.java_required);
+            ui.set_selected_java_path(record.java_path.clone().into());
+            ui.set_selected_java_major(record.java_major);
+            ui.set_selected_status_text(status_text_for(&record).into());
+            ui.set_selected_last_played_text(last_played_text_for(&record).into());
+            ui.set_selected_playtime_text(playtime_text_for(&record).into());
+            ui.set_selected_icon_variant(record.icon_variant);
+            ui.set_instance_java_path(record.java_path.clone().into());
+            ui.set_instance_jvm_args(record.jvm_args.join("\n").into());
+            ui.set_instance_window_width(record.window_width.to_string().into());
+            ui.set_instance_window_height(record.window_height.to_string().into());
+            if clear_quick_play {
+                ui.set_quick_server("".into());
+                ui.set_quick_world("".into());
+            }
+        }
+        None => {
+            ui.set_selected_instance(-1);
+            ui.set_selected_name("".into());
+            ui.set_selected_version("".into());
+            ui.set_selected_type("".into());
+            ui.set_selected_loader("Vanilla".into());
+            ui.set_selected_main_class("".into());
+            ui.set_selected_assets_index_id("".into());
+            ui.set_selected_java_required(0);
+            ui.set_selected_java_path("".into());
+            ui.set_selected_java_major(0);
+            ui.set_selected_status_text("".into());
+            ui.set_selected_last_played_text("".into());
+            ui.set_selected_playtime_text("".into());
+            ui.set_selected_icon_variant(0);
+            ui.set_instance_java_path("".into());
+            ui.set_instance_jvm_args("".into());
+            ui.set_instance_window_width("0".into());
+            ui.set_instance_window_height("0".into());
+            ui.set_quick_server("".into());
+            ui.set_quick_world("".into());
+        }
+    }
+    apply_instances(ui, state);
+}
+
+fn apply_state(ui: &MainWindow, state: &Rc<RefCell<AppState>>, value: &Value) {
+    let previous_selection;
+    let selected_index;
+    let selected_name;
+    let mut config_values: Option<Value> = None;
+    {
+        let mut st = state.borrow_mut();
+        previous_selection = st.selected_instance.clone();
+        st.instances.clear();
+        if let Some(items) = value.get("instances").and_then(Value::as_array) {
+            for item in items {
+                let jvm_args = item
+                    .get("jvm_args")
+                    .and_then(Value::as_array)
+                    .map(|args| {
+                        args.iter()
+                            .filter_map(Value::as_str)
+                            .map(ToString::to_string)
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                let name = value_string(item, "name");
+                let version_type = value_string(item, "version_type");
+                let group = match value_string(item, "group").as_str() {
+                    "Release" => "Release".to_string(),
+                    "Snapshots" => "Snapshots".to_string(),
+                    "Other" => "Other".to_string(),
+                    _ if version_type == "release" => "Release".to_string(),
+                    _ if version_type == "snapshot" => "Snapshots".to_string(),
+                    _ => "Other".to_string(),
+                };
+                st.instances.push(InstanceRecord {
+                    icon_variant: icon_variant(&name, &version_type),
+                    name,
+                    version_id: value_string(item, "version_id"),
+                    version_type,
+                    group,
+                    loader: match value_string(item, "loader").as_str() {
+                        "" => "Vanilla".to_string(),
+                        loader => loader.to_string(),
+                    },
+                    main_class: value_string(item, "main_class"),
+                    assets_index_id: value_string(item, "assets_index_id"),
+                    java_required: value_i32(item, "java_required"),
+                    java_path: value_string(item, "java_path"),
+                    java_major: value_i32(item, "java_major"),
+                    jvm_args,
+                    window_width: value_i32(item, "window_width"),
+                    window_height: value_i32(item, "window_height"),
+                    last_played_unix: value_i64(item, "last_played_unix"),
+                    playtime_secs: value_i64(item, "playtime_secs"),
+                    last_verified_unix: value_i64(item, "last_verified_unix"),
+                });
+            }
+        }
+        st.versions.clear();
+        if let Some(versions) = value
+            .get("versions")
+            .and_then(|v| v.get("versions"))
+            .and_then(Value::as_array)
+        {
+            for item in versions {
+                st.versions.push(VersionRecord {
+                    id: value_string(item, "id"),
+                    kind: value_string(item, "type"),
+                    release_time: value_string(item, "release_time"),
+                });
+            }
+        }
+        st.java.clear();
+        if let Some(items) = value.get("java").and_then(Value::as_array) {
+            for item in items {
+                st.java.push(JavaRecord {
+                    path: value_string(item, "path"),
+                    major: value_i32(item, "major"),
+                    version: value_string(item, "version"),
+                    vendor: value_string(item, "vendor"),
+                    arch: value_string(item, "arch"),
+                });
+            }
+        }
+        st.accounts.clear();
+        if let Some(account) = value.get("account") {
+            if let Some(items) = account.get("accounts").and_then(Value::as_array) {
+                for item in items {
+                    st.accounts.push(AccountRecord {
+                        uuid: value_string(item, "uuid"),
+                        name: value_string(item, "name"),
+                        active: item.get("active").and_then(Value::as_bool).unwrap_or(false),
+                        status: value_string(item, "status"),
+                        owned_minecraft: item
+                            .get("owned_minecraft")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false),
+                    });
+                }
+            }
+        }
+        selected_index = previous_selection
+            .as_deref()
+            .and_then(|name| st.instances.iter().position(|record| record.name == name))
+            .or_else(|| {
+                if st.instances.is_empty() {
+                    None
+                } else {
+                    Some(0)
+                }
+            });
+        selected_name = selected_index.map(|idx| st.instances[idx].name.clone());
+        st.selected_instance = selected_name.clone();
+        if let Some(config) = value.get("config") {
+            config_values = Some(config.clone());
+        }
+    }
+
+    ui.set_data_dir_text(value_string(value, "data_dir").into());
+    let launcher_version = value_string(value, "launcher_version");
+    if !launcher_version.is_empty() {
+        ui.set_app_version(launcher_version.into());
+    }
+    let platform = value_string(value, "platform");
+    let arch = value_string(value, "arch");
+    let os_version = value_string(value, "os_version");
+    if !platform.is_empty() {
+        ui.set_platform_text(
+            format!("{} {} · {}", display_platform(&platform), arch, os_version).into(),
+        );
+    }
+    let latest_release = value
+        .get("versions")
+        .and_then(|versions| versions.get("latest_release"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    ui.set_latest_release(latest_release.clone().into());
+    if ui.get_create_version().is_empty() && !latest_release.is_empty() {
+        ui.set_create_version(latest_release.into());
+    }
 
     if let Some(account) = value.get("account") {
         let signed_in = account
             .get("signed_in")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        if signed_in {
-            let name = value_string(account, "name");
-            let status = value_string(account, "status");
-            let owned = account
+        ui.set_signed_in(signed_in);
+        ui.set_account_name(value_string(account, "name").into());
+        ui.set_account_uuid(value_string(account, "uuid").into());
+        ui.set_account_status(value_string(account, "status").into());
+        ui.set_account_owned(
+            account
                 .get("owned_minecraft")
                 .and_then(Value::as_bool)
-                .unwrap_or(false);
-            let suffix = if owned {
-                ""
-            } else {
-                " · no Java entitlement recorded"
-            };
-            ui.set_account_text(format!("Signed in as {name} · {status}{suffix}").into());
-        } else {
-            ui.set_account_text("Not signed in — run `glyph login` in a terminal".into());
-        }
+                .unwrap_or(false),
+        );
     }
+    let account_items: Vec<AccountItem> = state
+        .borrow()
+        .accounts
+        .iter()
+        .map(|account| AccountItem {
+            uuid: account.uuid.clone().into(),
+            name: account.name.clone().into(),
+            active: account.active,
+            status: account.status.clone().into(),
+            owned_minecraft: account.owned_minecraft,
+        })
+        .collect();
+    ui.set_accounts(ModelRc::new(VecModel::from(account_items)));
 
-    if let Some(config) = value.get("config") {
-        ui.set_config_manifest_url(value_string(config, "manifest_url").into());
-        ui.set_config_resource_url(value_string(config, "resource_base_url").into());
-        ui.set_config_client_id(value_string(config, "microsoft_client_id").into());
-        ui.set_config_java_path(value_string(config, "java_path").into());
+    if let Some(config) = config_values {
+        ui.set_config_manifest_url(value_string(&config, "manifest_url").into());
+        ui.set_config_resource_url(value_string(&config, "resource_base_url").into());
+        ui.set_config_client_id(value_string(&config, "microsoft_client_id").into());
+        ui.set_config_java_path(value_string(&config, "java_path").into());
         let jvm_args = config
             .get("jvm_args")
             .and_then(Value::as_array)
@@ -613,90 +1233,52 @@ fn apply_state(ui: &MainWindow, state: &Rc<RefCell<AppState>>, value: &Value) {
                 .and_then(Value::as_bool)
                 .unwrap_or(true),
         );
-    }
-    if let Some(data_dir) = value.get("data_dir").and_then(Value::as_str) {
-        ui.set_data_dir_text(data_dir.into());
+        ui.set_list_view(value_string(&config, "ui_instance_view") == "list");
+        ui.set_group_instances(
+            config
+                .get("ui_group_instances")
+                .and_then(Value::as_bool)
+                .unwrap_or(true),
+        );
     }
 
-    let selected_index = previous_selection
-        .and_then(|name| st.instances.iter().position(|record| record.name == name));
-    drop(st);
-    match selected_index {
-        Some(index) => apply_selected_instance(ui, state, Some(index), false),
-        None => apply_selected_instance(ui, state, None, true),
-    }
-}
-
-fn apply_versions(ui: &MainWindow, state: &AppState) {
-    let filter = ui.get_version_filter().to_lowercase();
-    let release_only = ui.get_release_only();
-    let filtered: Vec<VersionItem> = state
-        .versions
+    let java_items: Vec<JavaItem> = state
+        .borrow()
+        .java
         .iter()
-        .filter(|version| !release_only || version.kind == "release")
-        .filter(|version| filter.is_empty() || version.id.to_lowercase().contains(&filter))
-        .map(|version| VersionItem {
-            id: version.id.clone().into(),
-            kind: version.kind.clone().into(),
-            release_time: version.release_time.clone().into(),
+        .map(|record| JavaItem {
+            path: record.path.clone().into(),
+            major: record.major,
+            version: record.version.clone().into(),
+            vendor: record.vendor.clone().into(),
+            arch: record.arch.clone().into(),
         })
         .collect();
-    ui.set_versions(ModelRc::new(VecModel::from(filtered)));
+    ui.set_java_list(ModelRc::new(VecModel::from(java_items)));
+    apply_versions(ui, &state.borrow());
+
+    let selection_changed = previous_selection.as_deref() != selected_name.as_deref();
+    apply_selected_instance(ui, state, selected_index, selection_changed);
 }
 
-fn select_instance_by_index(ui: &MainWindow, state: &Rc<RefCell<AppState>>, index: usize) {
-    if index < state.borrow().instances.len() {
-        apply_selected_instance(ui, state, Some(index), true);
-    }
-}
-
-fn apply_selected_instance(
+fn select_instance_by_name(
     ui: &MainWindow,
     state: &Rc<RefCell<AppState>>,
-    index: Option<usize>,
+    name: &str,
     clear_quick_play: bool,
 ) {
-    let mut st = state.borrow_mut();
-    ui.set_delete_armed(false);
-    match index.and_then(|idx| st.instances.get(idx).cloned()) {
-        Some(record) => {
-            st.selected_instance = Some(record.name.clone());
-            let index = st
-                .instances
-                .iter()
-                .position(|item| item.name == record.name)
-                .unwrap_or(0) as i32;
-            ui.set_selected_instance(index);
-            ui.set_selected_instance_name(record.name.clone().into());
-            ui.set_selected_instance_version(record.version_id.clone().into());
-            ui.set_selected_instance_main(record.main_class.clone().into());
-            ui.set_selected_instance_java(record.java_path.clone().into());
-            ui.set_selected_instance_required_java(record.java_required);
-            ui.set_instance_java_path(record.java_path.clone().into());
-            ui.set_instance_jvm_args(record.jvm_args.join("\n").into());
-            ui.set_instance_width(record.window_width.to_string().into());
-            ui.set_instance_height(record.window_height.to_string().into());
-            if clear_quick_play {
-                ui.set_quick_server("".into());
-                ui.set_quick_world("".into());
-            }
-        }
-        None => {
-            st.selected_instance = None;
-            ui.set_selected_instance(-1);
-            ui.set_selected_instance_name("".into());
-            ui.set_selected_instance_version("".into());
-            ui.set_selected_instance_main("".into());
-            ui.set_selected_instance_java("".into());
-            ui.set_selected_instance_required_java(0);
-            ui.set_instance_java_path("".into());
-            ui.set_instance_jvm_args("".into());
-            ui.set_instance_width("0".into());
-            ui.set_instance_height("0".into());
-            ui.set_quick_server("".into());
-            ui.set_quick_world("".into());
-        }
+    let index = state
+        .borrow()
+        .instances
+        .iter()
+        .position(|record| record.name == name);
+    if let Some(index) = index {
+        apply_selected_instance(ui, state, Some(index), clear_quick_play);
     }
+}
+
+fn selected_name(state: &Rc<RefCell<AppState>>) -> Option<String> {
+    state.borrow().selected_instance.clone()
 }
 
 fn parse_lines(text: &str) -> Vec<String> {
@@ -714,6 +1296,101 @@ fn parse_i64_field(ui: &MainWindow, value: &str, label: &str) -> Option<i64> {
             ui.set_status_text(format!("{label} must be an integer").into());
             None
         }
+    }
+}
+
+fn load_logs_for_selected(ui: &MainWindow, state: &Rc<RefCell<AppState>>, shared: &Arc<Shared>) {
+    if let Some(name) = selected_name(state) {
+        send_action(
+            ui,
+            shared,
+            json!({"action": "logs", "name": name, "max_bytes": 131072}),
+            "logs",
+        );
+    }
+}
+
+fn clear_console(ui: &MainWindow, state: &Rc<RefCell<AppState>>) {
+    let mut st = state.borrow_mut();
+    st.log_buffer.clear();
+    st.reset_search();
+    rebuild_log_display(ui, &mut st);
+    ui.set_log_highlight_line(-1);
+    ui.set_log_search_status("".into());
+    ui.set_log_search_query("".into());
+}
+
+fn handle_log_find_next(ui: &MainWindow, state: &Rc<RefCell<AppState>>, query: &str) {
+    let query = query.trim();
+    if query.is_empty() {
+        ui.set_log_search_status("Enter search text".into());
+        ui.set_log_highlight_line(-1);
+        return;
+    }
+    let (status, visual_index) = {
+        let mut st = state.borrow_mut();
+        if st.search_query != query {
+            st.search_query = query.to_string();
+            st.search_matches.clear();
+            st.search_next = 0;
+            let needle = query.to_lowercase();
+            let mut matches = Vec::new();
+            for (raw_index, line) in st.log_buffer.lines().enumerate() {
+                let lower = line.to_lowercase();
+                let mut search_from = 0usize;
+                while search_from < lower.len() {
+                    if let Some(relative) = lower[search_from..].find(&needle) {
+                        matches.push(raw_index);
+                        search_from += relative + needle.len().max(1);
+                    } else {
+                        break;
+                    }
+                }
+            }
+            st.search_matches = matches;
+        }
+        if st.search_matches.is_empty() {
+            ui.set_log_highlight_line(-1);
+            ("No matches".to_string(), None)
+        } else {
+            let index = st.search_next % st.search_matches.len();
+            st.search_next = (index + 1) % st.search_matches.len();
+            let raw_line = st.search_matches[index];
+            let visual_index = st
+                .log_visual_lines
+                .iter()
+                .position(|line| line.raw_line == raw_line)
+                .unwrap_or(0);
+            (
+                format!("{} of {}", index + 1, st.search_matches.len()),
+                Some(visual_index),
+            )
+        }
+    };
+    ui.set_log_search_status(status.into());
+    if let Some(index) = visual_index {
+        ui.set_log_highlight_line(index as i32);
+        ui.set_log_scroll_line(index as i32);
+        ui.set_log_scroll_request(ui.get_log_scroll_request().wrapping_add(1));
+    }
+}
+
+fn handle_log_width_changed(ui: &MainWindow, state: &Rc<RefCell<AppState>>, width: f32) {
+    if !width.is_finite() || width <= 4.0 {
+        return;
+    }
+    let Ok(mut st) = state.try_borrow_mut() else {
+        return;
+    };
+    if (st.log_view_width - width).abs() < 2.0 {
+        return;
+    }
+    st.log_view_width = width;
+    let new_cols = columns_for_width(width);
+    if new_cols != st.log_wrap_cols && ui.get_log_wrap_lines() {
+        rebuild_log_display(ui, &mut st);
+    } else {
+        st.log_wrap_cols = new_cols;
     }
 }
 
@@ -760,15 +1437,15 @@ fn wire_callbacks(ui: &MainWindow, state: &Rc<RefCell<AppState>>, shared: &Arc<S
         let shared = shared.clone();
         ui.on_probe_java(move || {
             if let Some(ui) = weak.upgrade() {
-                let path = ui.get_custom_java_path().to_string();
-                if path.trim().is_empty() {
+                let path = ui.get_config_java_path().trim().to_string();
+                if path.is_empty() {
                     ui.set_status_text("Enter or select a Java path first.".into());
                     return;
                 }
                 send_action(
                     &ui,
                     &shared,
-                    json!({"action": "java_probe", "path": path.trim()}),
+                    json!({"action": "java_probe", "path": path}),
                     "java_probe",
                 );
             }
@@ -779,7 +1456,7 @@ fn wire_callbacks(ui: &MainWindow, state: &Rc<RefCell<AppState>>, shared: &Arc<S
         let shared = shared.clone();
         ui.on_set_global_java(move || {
             if let Some(ui) = weak.upgrade() {
-                let path = ui.get_custom_java_path().trim().to_string();
+                let path = ui.get_config_java_path().trim().to_string();
                 if path.is_empty() {
                     ui.set_status_text("Enter or select a Java path first.".into());
                     return;
@@ -796,36 +1473,89 @@ fn wire_callbacks(ui: &MainWindow, state: &Rc<RefCell<AppState>>, shared: &Arc<S
     {
         let weak = ui.as_weak();
         let shared = shared.clone();
-        let state = state.clone();
-        ui.on_use_java_for_instance(move || {
+        ui.on_toggle_view_mode(move || {
             if let Some(ui) = weak.upgrade() {
-                let name = state.borrow().selected_instance.clone().unwrap_or_default();
-                if name.is_empty() {
-                    ui.set_status_text("Select an instance first.".into());
-                    return;
-                }
-                let path = ui.get_custom_java_path().trim().to_string();
-                if path.is_empty() {
-                    ui.set_status_text("Enter or select a Java path first.".into());
-                    return;
-                }
-                send_action(
+                let next = !ui.get_list_view();
+                let view = if next { "list" } else { "grid" };
+                if send_action(
                     &ui,
                     &shared,
-                    json!({"action": "instance_java", "name": name, "java_path": path}),
-                    "instance_java",
-                );
+                    json!({"action": "config_update", "config": {"ui_instance_view": view}}),
+                    "ui_prefs",
+                ) {
+                    ui.set_list_view(next);
+                }
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        ui.on_toggle_group_mode(move || {
+            if let Some(ui) = weak.upgrade() {
+                let next = !ui.get_group_instances();
+                if send_action(
+                    &ui,
+                    &shared,
+                    json!({"action": "config_update", "config": {"ui_group_instances": next}}),
+                    "ui_prefs",
+                ) {
+                    ui.set_group_instances(next);
+                }
             }
         });
     }
     {
         let weak = ui.as_weak();
         let state = state.clone();
-        ui.on_select_instance(move |index| {
+        ui.on_select_instance_by_name(move |name| {
             if let Some(ui) = weak.upgrade() {
-                if index >= 0 {
-                    select_instance_by_index(&ui, &state, index as usize);
+                let name = name.to_string();
+                let clear_quick =
+                    state.borrow().selected_instance.as_deref() != Some(name.as_str());
+                select_instance_by_name(&ui, &state, &name, clear_quick);
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        ui.on_navigate_instance(move |dx, dy| {
+            if let Some(ui) = weak.upgrade() {
+                let instances_len = state.borrow().instances.len();
+                if instances_len == 0 {
+                    return;
                 }
+                let current = state
+                    .borrow()
+                    .selected_instance
+                    .as_ref()
+                    .and_then(|name| {
+                        state
+                            .borrow()
+                            .instances
+                            .iter()
+                            .position(|record| &record.name == name)
+                    })
+                    .unwrap_or(0);
+                let window = ui.window();
+                let logical_width = window.size().width as f32 / window.scale_factor().max(0.5);
+                let library_width = (logical_width * 0.7 - 48.0).max(120.0);
+                let columns = if ui.get_list_view() {
+                    1
+                } else {
+                    ((library_width / 110.0).floor() as i32).max(1)
+                };
+                let step = if dx != 0 {
+                    dx
+                } else if dy != 0 {
+                    dy * columns
+                } else {
+                    0
+                };
+                let next = (current as i32 + step).clamp(0, instances_len as i32 - 1) as usize;
+                let changed = Some(next) != Some(current);
+                apply_selected_instance(&ui, &state, Some(next), changed);
             }
         });
     }
@@ -850,9 +1580,9 @@ fn wire_callbacks(ui: &MainWindow, state: &Rc<RefCell<AppState>>, shared: &Arc<S
     {
         let weak = ui.as_weak();
         let state = state.clone();
-        ui.on_version_type_changed(move |release_only| {
+        ui.on_release_only_changed(move |value| {
             if let Some(ui) = weak.upgrade() {
-                ui.set_release_only(release_only);
+                ui.set_release_only(value);
                 apply_versions(&ui, &state.borrow());
             }
         });
@@ -909,10 +1639,13 @@ fn wire_callbacks(ui: &MainWindow, state: &Rc<RefCell<AppState>>, shared: &Arc<S
         let shared = shared.clone();
         ui.on_copy_instance(move || {
             if let Some(ui) = weak.upgrade() {
-                let source = state.borrow().selected_instance.clone().unwrap_or_default();
+                let Some(source) = selected_name(&state) else {
+                    ui.set_status_text("Select an instance first.".into());
+                    return;
+                };
                 let target = ui.get_copy_target().trim().to_string();
-                if source.is_empty() || target.is_empty() {
-                    ui.set_status_text("Select an instance and enter a copy target name.".into());
+                if target.is_empty() {
+                    ui.set_status_text("Enter a target instance name.".into());
                     return;
                 }
                 send_action(
@@ -930,11 +1663,10 @@ fn wire_callbacks(ui: &MainWindow, state: &Rc<RefCell<AppState>>, shared: &Arc<S
         let shared = shared.clone();
         ui.on_confirm_delete(move || {
             if let Some(ui) = weak.upgrade() {
-                let name = state.borrow().selected_instance.clone().unwrap_or_default();
-                if name.is_empty() {
+                let Some(name) = selected_name(&state) else {
                     ui.set_status_text("Select an instance first.".into());
                     return;
-                }
+                };
                 send_action(
                     &ui,
                     &shared,
@@ -948,15 +1680,58 @@ fn wire_callbacks(ui: &MainWindow, state: &Rc<RefCell<AppState>>, shared: &Arc<S
         let weak = ui.as_weak();
         let state = state.clone();
         let shared = shared.clone();
-        ui.on_save_instance_settings(move || {
+        ui.on_export_instance_submit(move || {
             if let Some(ui) = weak.upgrade() {
-                let name = state.borrow().selected_instance.clone().unwrap_or_default();
-                if name.is_empty() {
+                let Some(name) = selected_name(&state) else {
                     ui.set_status_text("Select an instance first.".into());
                     return;
+                };
+                let destination = ui.get_export_destination().trim().to_string();
+                if destination.is_empty() {
+                    ui.set_status_text("Enter an export destination directory.".into());
+                    return;
                 }
-                let width_text = ui.get_instance_width().to_string();
-                let height_text = ui.get_instance_height().to_string();
+                send_action(
+                    &ui,
+                    &shared,
+                    json!({"action": "instance_export", "name": name, "destination": destination}),
+                    "instance_export",
+                );
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        let shared = shared.clone();
+        ui.on_create_shortcut_submit(move || {
+            if let Some(ui) = weak.upgrade() {
+                let Some(name) = selected_name(&state) else {
+                    ui.set_status_text("Select an instance first.".into());
+                    return;
+                };
+                let destination = ui.get_shortcut_destination().trim().to_string();
+                send_action(
+                    &ui,
+                    &shared,
+                    json!({"action": "instance_shortcut", "name": name, "destination": destination}),
+                    "instance_shortcut",
+                );
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        let shared = shared.clone();
+        ui.on_save_instance_settings(move || {
+            if let Some(ui) = weak.upgrade() {
+                let Some(name) = selected_name(&state) else {
+                    ui.set_status_text("Select an instance first.".into());
+                    return;
+                };
+                let width_text = ui.get_instance_window_width().to_string();
+                let height_text = ui.get_instance_window_height().to_string();
                 let Some(width) = parse_i64_field(&ui, &width_text, "width") else {
                     return;
                 };
@@ -1016,6 +1791,8 @@ fn wire_callbacks(ui: &MainWindow, state: &Rc<RefCell<AppState>>, shared: &Arc<S
                     "microsoft_client_id": ui.get_config_client_id().trim(),
                     "jvm_args": parse_lines(&ui.get_config_jvm_args()),
                     "verify_on_launch": ui.get_config_verify_on_launch(),
+                    "ui_instance_view": if ui.get_list_view() { "list" } else { "grid" },
+                    "ui_group_instances": ui.get_group_instances(),
                 });
                 send_action(
                     &ui,
@@ -1032,11 +1809,10 @@ fn wire_callbacks(ui: &MainWindow, state: &Rc<RefCell<AppState>>, shared: &Arc<S
         let shared = shared.clone();
         ui.on_verify_instance(move || {
             if let Some(ui) = weak.upgrade() {
-                let name = state.borrow().selected_instance.clone().unwrap_or_default();
-                if name.is_empty() {
+                let Some(name) = selected_name(&state) else {
                     ui.set_status_text("Select an instance first.".into());
                     return;
-                }
+                };
                 send_action(
                     &ui,
                     &shared,
@@ -1052,11 +1828,14 @@ fn wire_callbacks(ui: &MainWindow, state: &Rc<RefCell<AppState>>, shared: &Arc<S
         let shared = shared.clone();
         ui.on_preview_launch(move || {
             if let Some(ui) = weak.upgrade() {
-                let name = state.borrow().selected_instance.clone().unwrap_or_default();
-                if name.is_empty() {
+                let Some(name) = selected_name(&state) else {
                     ui.set_status_text("Select an instance first.".into());
                     return;
-                }
+                };
+                clear_console(&ui, &state);
+                ui.set_current_view(1);
+                ui.set_editor_section("log".into());
+                ui.set_launch_options_open(false);
                 send_action(
                     &ui,
                     &shared,
@@ -1077,19 +1856,27 @@ fn wire_callbacks(ui: &MainWindow, state: &Rc<RefCell<AppState>>, shared: &Arc<S
         let shared = shared.clone();
         ui.on_launch_instance(move || {
             if let Some(ui) = weak.upgrade() {
-                let name = state.borrow().selected_instance.clone().unwrap_or_default();
-                if name.is_empty() {
+                let Some(name) = selected_name(&state) else {
                     ui.set_status_text("Select an instance first.".into());
                     return;
+                };
+                let server = ui.get_quick_server().trim().to_string();
+                let world = ui.get_quick_world().trim().to_string();
+                if !server.is_empty() && !world.is_empty() {
+                    ui.set_status_text(
+                        "Server and world quick play cannot be used together.".into(),
+                    );
+                    return;
                 }
+                clear_console(&ui, &state);
                 send_action(
                     &ui,
                     &shared,
                     json!({
                         "action": "launch",
                         "name": name,
-                        "server": ui.get_quick_server().trim(),
-                        "world": ui.get_quick_world().trim(),
+                        "server": server,
+                        "world": world,
                     }),
                     "launch",
                 );
@@ -1100,19 +1887,56 @@ fn wire_callbacks(ui: &MainWindow, state: &Rc<RefCell<AppState>>, shared: &Arc<S
         let weak = ui.as_weak();
         let state = state.clone();
         let shared = shared.clone();
-        ui.on_load_logs(move || {
+        ui.on_open_instance_folder(move || {
             if let Some(ui) = weak.upgrade() {
-                let name = state.borrow().selected_instance.clone().unwrap_or_default();
-                if name.is_empty() {
+                let Some(name) = selected_name(&state) else {
                     ui.set_status_text("Select an instance first.".into());
                     return;
-                }
+                };
                 send_action(
                     &ui,
                     &shared,
-                    json!({"action": "logs", "name": name}),
-                    "logs",
+                    json!({"action": "instance_open_folder", "name": name}),
+                    "instance_open_folder",
                 );
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        ui.on_open_data_folder(move || {
+            if let Some(ui) = weak.upgrade() {
+                send_action(
+                    &ui,
+                    &shared,
+                    json!({"action": "open_folder", "scope": "data"}),
+                    "open_folder",
+                );
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        ui.on_open_instances_folder(move || {
+            if let Some(ui) = weak.upgrade() {
+                send_action(
+                    &ui,
+                    &shared,
+                    json!({"action": "open_folder", "scope": "instances"}),
+                    "open_folder",
+                );
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        let shared = shared.clone();
+        ui.on_load_logs(move || {
+            if let Some(ui) = weak.upgrade() {
+                load_logs_for_selected(&ui, &state, &shared);
             }
         });
     }
@@ -1121,8 +1945,8 @@ fn wire_callbacks(ui: &MainWindow, state: &Rc<RefCell<AppState>>, shared: &Arc<S
         let state = state.clone();
         ui.on_clear_log(move || {
             if let Some(ui) = weak.upgrade() {
-                state.borrow_mut().log_buffer.clear();
-                ui.set_log_text("".into());
+                clear_console(&ui, &state);
+                ui.set_status_text("Console cleared".into());
             }
         });
     }
@@ -1132,6 +1956,125 @@ fn wire_callbacks(ui: &MainWindow, state: &Rc<RefCell<AppState>>, shared: &Arc<S
             if let Some(ui) = weak.upgrade() {
                 native_ui::request_cancel();
                 ui.set_status_text("Cancelling current task...".into());
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        let shared = shared.clone();
+        ui.on_editor_section_changed(move |section| {
+            if let Some(ui) = weak.upgrade() {
+                let section = section.to_string();
+                ui.set_editor_section(section.clone().into());
+                if section == "log" && !ui.get_launching() && selected_name(&state).is_some() {
+                    load_logs_for_selected(&ui, &state, &shared);
+                }
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        ui.on_log_find_next(move |query| {
+            if let Some(ui) = weak.upgrade() {
+                handle_log_find_next(&ui, &state, query.as_str());
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        ui.on_log_display_changed(move |wrap, _color| {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_log_wrap_lines(wrap);
+                if let Ok(mut st) = state.try_borrow_mut() {
+                    st.reset_search();
+                    rebuild_log_display(&ui, &mut st);
+                }
+                ui.set_log_highlight_line(-1);
+                ui.set_log_search_status("".into());
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        ui.on_log_view_width_changed(move |width| {
+            if let Some(ui) = weak.upgrade() {
+                handle_log_width_changed(&ui, &state, width);
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        ui.on_account_select(move |selector| {
+            if let Some(ui) = weak.upgrade() {
+                let selector = selector.to_string();
+                if selector.is_empty() {
+                    return;
+                }
+                send_action(
+                    &ui,
+                    &shared,
+                    json!({"action": "account_select", "selector": selector}),
+                    "account_select",
+                );
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        ui.on_account_logout(move |selector| {
+            if let Some(ui) = weak.upgrade() {
+                let selector = selector.to_string();
+                if selector.is_empty() {
+                    return;
+                }
+                send_action(
+                    &ui,
+                    &shared,
+                    json!({"action": "account_logout", "selector": selector}),
+                    "account_logout",
+                );
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        ui.on_add_account(move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_login_uri("".into());
+                ui.set_login_code("".into());
+                ui.set_login_dialog_open(true);
+                if !send_action(
+                    &ui,
+                    &shared,
+                    json!({"action": "account_login"}),
+                    "account_login",
+                ) {
+                    ui.set_login_dialog_open(false);
+                }
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_open_login_url(move || {
+            if let Some(ui) = weak.upgrade() {
+                let url = ui.get_login_uri().to_string();
+                if url.is_empty() {
+                    ui.set_status_text("No verification URL is available yet.".into());
+                    return;
+                }
+                // The login worker is busy polling Microsoft, so this callback opens
+                // the already-validated device-code URL directly as an OS action.
+                if let Err(error) = crate::native::platform::open_http_url(&url) {
+                    ui.set_status_text(format!("Could not open browser: {error}").into());
+                }
             }
         });
     }
@@ -1183,6 +2126,47 @@ mod tests {
             }
             thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    fn click_accessible(ui: &MainWindow, label: &str) {
+        let handles: Vec<_> =
+            i_slint_backend_testing::ElementHandle::find_by_accessible_label(ui, label).collect();
+        assert_eq!(
+            handles.len(),
+            1,
+            "expected one accessible element labelled {label:?}, found {}",
+            handles.len()
+        );
+        handles[0].invoke_accessible_default_action();
+    }
+
+    fn send_key(ui: &MainWindow, key: &str, pressed: bool) {
+        let text = slint::SharedString::from(key);
+        let event = if pressed {
+            slint::platform::WindowEvent::KeyPressed { text }
+        } else {
+            slint::platform::WindowEvent::KeyReleased { text }
+        };
+        ui.window().dispatch_event(event);
+    }
+
+    fn send_shortcut(ui: &MainWindow, key: &str) {
+        send_key(ui, "\u{0011}", true);
+        send_key(ui, key, true);
+        send_key(ui, key, false);
+        send_key(ui, "\u{0011}", false);
+    }
+
+    #[test]
+    fn formats_timestamps_and_wraps_log_lines() {
+        assert_eq!(format_timestamp(0), "1970-01-01 00:00 UTC");
+        assert_eq!(format_timestamp(1_800_000_000), "2027-01-15 08:00 UTC");
+        assert_eq!(wrap_log_line("short", 10), vec!["short"]);
+        assert_eq!(
+            wrap_log_line("alpha beta gamma", 10),
+            vec!["alpha beta", "gamma"]
+        );
+        assert_eq!(wrap_log_line("abcdefghijk", 5), vec!["abcde", "fghij", "k"]);
     }
 
     #[test]
@@ -1288,47 +2272,94 @@ mod tests {
         let app = GuiApp::new(rune_dir, host).expect("create GUI app");
         wait_for_idle(&app);
 
-        assert_eq!(app.ui.get_instances().row_count(), 1);
-        assert_eq!(app.ui.get_instances().row_data(0).unwrap().name, "Demo");
+        assert_eq!(app.ui.get_all_instances().row_count(), 1);
+        assert_eq!(app.ui.get_all_instances().row_data(0).unwrap().name, "Demo");
+        assert_eq!(app.ui.get_selected_name(), "Demo");
+        assert_eq!(app.ui.get_selected_instance(), 0);
+        assert_eq!(app.ui.get_selected_version(), "test-release");
+        assert_eq!(app.ui.get_selected_loader(), "Vanilla");
+        assert_eq!(app.ui.get_selected_last_played_text(), "Never played");
+        assert_eq!(app.ui.get_selected_playtime_text(), "No playtime recorded");
         assert!(
             app.ui.get_versions().row_count() >= 2,
             "version picker should list cached manifest versions"
         );
         assert_eq!(app.ui.get_status_text(), "Ready");
-        assert!(app.ui.get_account_text().contains("Not signed in"));
+        assert!(!app.ui.get_signed_in());
+        assert!(app.ui.get_account_name().to_string().is_empty());
         assert_eq!(
             app.ui.get_config_manifest_url(),
             "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
         );
+        assert_eq!(app.ui.get_app_version(), env!("CARGO_PKG_VERSION"));
 
-        app.select_instance_for_test(0);
-        assert_eq!(app.ui.get_selected_instance(), 0);
-        assert_eq!(app.ui.get_selected_instance_name(), "Demo");
+        // Real keyboard events drive the global shortcuts and Escape handling.
+        send_shortcut(&app.ui, "n");
+        app.poll_events();
+        assert!(app.ui.get_create_dialog_open());
+        send_key(&app.ui, "\u{001b}", true);
+        send_key(&app.ui, "\u{001b}", false);
+        app.poll_events();
+        assert!(!app.ui.get_create_dialog_open());
+        send_shortcut(&app.ui, "e");
+        app.poll_events();
+        assert_eq!(app.ui.get_current_view(), 1);
+        send_key(&app.ui, "\u{001b}", true);
+        send_key(&app.ui, "\u{001b}", false);
+        app.poll_events();
+        assert_eq!(app.ui.get_current_view(), 0);
+        send_shortcut(&app.ui, ",");
+        app.poll_events();
+        assert_eq!(app.ui.get_current_view(), 2);
+        send_key(&app.ui, "\u{001b}", true);
+        send_key(&app.ui, "\u{001b}", false);
+        app.poll_events();
+        assert_eq!(app.ui.get_current_view(), 0);
 
+        // Preview launch switches to the log console and streams a redacted plan.
         app.ui.invoke_preview_launch();
         wait_for_idle(&app);
+        assert_eq!(app.ui.get_current_view(), 1);
+        assert_eq!(app.ui.get_editor_section(), "log");
         let plan_log = app.ui.get_log_text().to_string();
         assert!(
             plan_log.contains("Command (access token redacted)"),
             "plan log: {plan_log}"
         );
         assert!(plan_log.contains("test-release"), "plan log: {plan_log}");
+        assert!(app.ui.get_log_lines().row_count() > 0);
 
-        // Exercise the real Slint button -> Rust callback -> Rune dispatch path.
+        // Log viewer toggles and find-next update state.
+        app.ui.set_log_search_query("test-release".into());
+        click_accessible(&app.ui, "Find");
+        assert!(!app.ui.get_log_search_status().is_empty());
+        click_accessible(&app.ui, "Bottom");
+        click_accessible(&app.ui, "Copy");
+        click_accessible(&app.ui, "Color lines");
+        assert!(!app.ui.get_log_color_lines());
+        click_accessible(&app.ui, "Color lines");
+        assert!(app.ui.get_log_color_lines());
+        click_accessible(&app.ui, "Wrap lines");
+        assert!(!app.ui.get_log_wrap_lines());
+        click_accessible(&app.ui, "Wrap lines");
+        assert!(app.ui.get_log_wrap_lines());
+        click_accessible(&app.ui, "Clear");
+        assert_eq!(app.ui.get_log_lines().row_count(), 0);
+        assert!(app.ui.get_log_text().is_empty());
+
+        // Return to launcher and duplicate via the real accessible button.
+        click_accessible(&app.ui, "Close Instance Editor");
+        assert_eq!(app.ui.get_current_view(), 0);
+        click_accessible(&app.ui, "Duplicate Instance");
+        assert!(app.ui.get_duplicate_dialog_open());
         app.ui.set_copy_target("DemoCopy".into());
-        let copy_buttons: Vec<_> =
-            i_slint_backend_testing::ElementHandle::find_by_accessible_label(
-                &app.ui,
-                "Copy Instance",
-            )
-            .collect();
-        assert_eq!(copy_buttons.len(), 1, "Copy Instance button should exist");
-        copy_buttons[0].invoke_accessible_default_action();
+        click_accessible(&app.ui, "Duplicate");
         wait_for_idle(&app);
-        let names: Vec<String> = (0..app.ui.get_instances().row_count())
+        assert!(!app.ui.get_duplicate_dialog_open());
+        let names: Vec<String> = (0..app.ui.get_all_instances().row_count())
             .map(|index| {
                 app.ui
-                    .get_instances()
+                    .get_all_instances()
                     .row_data(index)
                     .unwrap()
                     .name
@@ -1338,6 +2369,42 @@ mod tests {
         assert!(names.contains(&"Demo".to_string()));
         assert!(names.contains(&"DemoCopy".to_string()));
         assert!(data_dir.join("instances/DemoCopy/instance.json").is_file());
+
+        // Export and shortcut actions write safe artifacts.
+        app.ui.invoke_select_instance_by_name("Demo".into());
+        let export_path = temp.0.join("exported-demo");
+        click_accessible(&app.ui, "Export Instance");
+        app.ui
+            .set_export_destination(export_path.to_string_lossy().to_string().into());
+        click_accessible(&app.ui, "Export");
+        wait_for_idle(&app);
+        assert!(export_path.join("instance.json").is_file());
+        assert!(!app.ui.get_export_dialog_open());
+
+        let shortcut_path = temp.0.join("demo.desktop");
+        click_accessible(&app.ui, "Create Shortcut");
+        app.ui
+            .set_shortcut_destination(shortcut_path.to_string_lossy().to_string().into());
+        click_accessible(&app.ui, "Save Shortcut");
+        wait_for_idle(&app);
+        let shortcut_text = fs::read_to_string(&shortcut_path).unwrap();
+        assert!(shortcut_text.contains("[Desktop Entry]"));
+        assert!(!app.ui.get_shortcut_dialog_open());
+
+        // Import the exported directory through the toolbar menu and dialog.
+        click_accessible(&app.ui, "Import and Download Menu");
+        click_accessible(&app.ui, "Import Instance");
+        assert!(app.ui.get_import_dialog_open());
+        app.ui.set_import_name("DemoImported".into());
+        app.ui
+            .set_import_path(export_path.to_string_lossy().to_string().into());
+        click_accessible(&app.ui, "Import");
+        wait_for_idle(&app);
+        assert!(!app.ui.get_import_dialog_open());
+        assert!(data_dir
+            .join("instances/DemoImported/instance.json")
+            .is_file());
+        app.ui.invoke_select_instance_by_name("Demo".into());
 
         // Version search filter callback updates the picker model.
         app.ui.set_version_filter("snapshot".into());
@@ -1350,12 +2417,15 @@ mod tests {
         app.ui.set_version_filter("".into());
         app.ui.invoke_version_filter_changed("".into());
 
-        app.select_instance_for_test(0);
-        app.ui.set_current_tab(3);
+        // Edit instance settings through the dedicated editor sidebar.
+        click_accessible(&app.ui, "Edit Instance");
+        wait_for_idle(&app);
+        assert_eq!(app.ui.get_current_view(), 1);
+        click_accessible(&app.ui, "Settings");
         app.ui.set_instance_jvm_args("-Xmx2G".into());
-        app.ui.set_instance_width("1024".into());
-        app.ui.set_instance_height("768".into());
-        app.ui.invoke_save_instance_settings();
+        app.ui.set_instance_window_width("1024".into());
+        app.ui.set_instance_window_height("768".into());
+        click_accessible(&app.ui, "Save Settings");
         wait_for_idle(&app);
         let metadata: Value =
             serde_json::from_str(&fs::read_to_string(instance_dir.join("instance.json")).unwrap())
@@ -1364,27 +2434,118 @@ mod tests {
         assert_eq!(metadata["window_width"], json!(1024));
         assert_eq!(metadata["window_height"], json!(768));
 
+        // Loading latest.log through the editor log section.
         fs::create_dir_all(instance_dir.join("logs")).unwrap();
         fs::write(instance_dir.join("logs/latest.log"), "log line one\n").unwrap();
-        app.ui.invoke_load_logs();
+        click_accessible(&app.ui, "Minecraft Log");
         wait_for_idle(&app);
         assert!(app.ui.get_log_text().contains("log line one"));
 
-        app.select_instance_for_test(1);
-        assert_eq!(app.ui.get_selected_instance_name(), "DemoCopy");
-        app.ui.invoke_confirm_delete();
+        click_accessible(&app.ui, "Close Instance Editor");
+        app.ui.invoke_select_instance_by_name("DemoCopy".into());
+        click_accessible(&app.ui, "Delete Instance");
+        assert!(app.ui.get_delete_dialog_open());
+        click_accessible(&app.ui, "Delete");
         wait_for_idle(&app);
-        assert_eq!(app.ui.get_instances().row_count(), 1);
+        assert_eq!(app.ui.get_all_instances().row_count(), 2);
+        assert!(data_dir.join("instances/DemoImported").is_dir());
         assert!(!data_dir.join("instances/DemoCopy").exists());
 
+        // Global settings: view/grouping toggles persist, downloads save, Java probe/apply.
+        click_accessible(&app.ui, "Switch to List View");
+        wait_for_idle(&app);
+        assert!(app.ui.get_list_view());
+        let config_text = fs::read_to_string(data_dir.join("config.toml")).unwrap();
+        assert!(config_text.contains("ui_instance_view = \"list\""));
+        click_accessible(&app.ui, "Global Settings");
+        assert_eq!(app.ui.get_current_view(), 2);
+        click_accessible(&app.ui, "Appearance");
+        click_accessible(&app.ui, "Group instances by version type");
+        click_accessible(&app.ui, "Save Changes");
+        wait_for_idle(&app);
+        assert!(!app.ui.get_group_instances());
+        let config_text = fs::read_to_string(data_dir.join("config.toml")).unwrap();
+        assert!(config_text.contains("ui_group_instances = false"));
+        click_accessible(&app.ui, "Downloads");
         app.ui.set_config_concurrency("8".into());
-        app.ui.invoke_save_global_settings();
+        click_accessible(&app.ui, "Save Changes");
         wait_for_idle(&app);
         let config_text = fs::read_to_string(data_dir.join("config.toml")).unwrap();
         assert!(
             config_text.contains("download_concurrency = 8"),
             "config: {config_text}"
         );
+        click_accessible(&app.ui, "Java");
+        app.ui
+            .set_config_java_path(fake_java_canonical.to_string_lossy().to_string().into());
+        click_accessible(&app.ui, "Probe");
+        wait_for_idle(&app);
+        assert!(app.ui.get_probed_java().contains("Java 17"));
+        click_accessible(&app.ui, "Use Global");
+        wait_for_idle(&app);
+        let config_text = fs::read_to_string(data_dir.join("config.toml")).unwrap();
+        assert!(config_text.contains(&fake_java_canonical.to_string_lossy().to_string()));
+
+        // Account selection uses non-secret metadata; add-account fails closed without client ID.
+        let accounts_json = json!({
+            "schema": 1,
+            "active": "11111111111111111111111111111111",
+            "accounts": [
+                {
+                    "uuid": "11111111111111111111111111111111",
+                    "name": "Alpha",
+                    "xuid": "1",
+                    "user_type": "msa",
+                    "client_id": "00000000-0000-0000-0000-000000000000",
+                    "minecraft_expires_at": 0,
+                    "owned_minecraft": true,
+                    "needs_reauth": false,
+                    "added_at": 1
+                },
+                {
+                    "uuid": "22222222222222222222222222222222",
+                    "name": "Beta",
+                    "xuid": "2",
+                    "user_type": "msa",
+                    "client_id": "00000000-0000-0000-0000-000000000000",
+                    "minecraft_expires_at": 0,
+                    "owned_minecraft": false,
+                    "needs_reauth": false,
+                    "added_at": 2
+                }
+            ]
+        });
+        fs::write(
+            data_dir.join("accounts.json"),
+            serde_json::to_vec(&accounts_json).unwrap(),
+        )
+        .unwrap();
+        click_accessible(&app.ui, "General");
+        click_accessible(&app.ui, "Refresh State");
+        wait_for_idle(&app);
+        assert!(app.ui.get_signed_in());
+        assert_eq!(app.ui.get_account_name(), "Alpha");
+        click_accessible(&app.ui, "Accounts");
+        click_accessible(&app.ui, "Use");
+        wait_for_idle(&app);
+        assert_eq!(app.ui.get_account_name(), "Beta");
+        let accounts_after: Value =
+            serde_json::from_str(&fs::read_to_string(data_dir.join("accounts.json")).unwrap())
+                .unwrap();
+        assert_eq!(accounts_after["active"], "22222222222222222222222222222222");
+        click_accessible(&app.ui, "Add Account");
+        wait_for_idle(&app);
+        assert!(!app.ui.get_login_dialog_open());
+        assert!(app.ui.get_status_text().contains("failed"));
+        app.ui.set_login_uri("file:///etc/passwd".into());
+        app.ui.invoke_open_login_url();
+        assert!(app.ui.get_status_text().contains("Could not open browser"));
+        app.ui.set_login_uri("".into());
+        click_accessible(&app.ui, "Close Settings");
+        assert_eq!(app.ui.get_current_view(), 0);
+        click_accessible(&app.ui, "Account menu, active account Beta");
+        assert!(app.ui.get_account_menu_open());
+        app.ui.set_account_menu_open(false);
 
         app.ui.invoke_cancel_task();
         assert!(app.ui.get_status_text().contains("Cancelling"));

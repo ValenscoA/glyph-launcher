@@ -177,6 +177,9 @@ pub fn parse_device_response(text) {
     if device_code == "" || user_code == "" || verification_uri == "" {
         return Err("Microsoft device authorization response is missing required fields");
     }
+    if !(verification_uri.starts_with("https://") || verification_uri.starts_with("http://")) {
+        return Err("Microsoft device authorization response contains an invalid verification URI");
+    }
     let uri_bytes = verification_uri.as_bytes();
     let uri_index = 0;
     while uri_index < uri_bytes.len() {
@@ -276,13 +279,20 @@ pub async fn poll_device_code(endpoints, client_id, device) {
     let expires_at = platform::now_unix() + device["expires_in"];
     let device_code = device["device_code"];
     while true {
+        util::check_cancelled()?;
         let now = platform::now_unix();
         if now >= expires_at {
             return Err("Microsoft device code expired; run 'glyph login' again");
         }
         let remaining = expires_at - now;
         let sleep_secs = if interval < remaining { interval } else { remaining };
-        time::sleep(time::Duration::from_secs(sleep_secs)).await;
+        let waited = 0;
+        while waited < sleep_secs {
+            util::check_cancelled()?;
+            time::sleep(time::Duration::from_secs(1)).await;
+            waited += 1;
+        }
+        util::check_cancelled()?;
         let body = encode_form([
             ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
             ("client_id", client_id),

@@ -18,6 +18,10 @@ pub enum UiEvent {
     Status {
         message: String,
     },
+    DeviceCode {
+        verification_uri: String,
+        user_code: String,
+    },
 }
 
 static SINK: Mutex<Option<Sender<UiEvent>>> = Mutex::new(None);
@@ -30,6 +34,7 @@ pub fn module() -> Result<Module, ContextError> {
     m.function("log", emit_log).build()?;
     m.function("progress", emit_progress).build()?;
     m.function("status", emit_status).build()?;
+    m.function("device_code", emit_device_code).build()?;
     m.function("cancel_requested", cancel_requested).build()?;
     m.function("active", active).build()?;
     Ok(m)
@@ -99,6 +104,13 @@ pub(crate) fn emit_status(message: &str) {
     });
 }
 
+pub(crate) fn emit_device_code(verification_uri: &str, user_code: &str) {
+    emit(UiEvent::DeviceCode {
+        verification_uri: verification_uri.to_string(),
+        user_code: user_code.to_string(),
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,8 +126,9 @@ mod tests {
         emit_progress(2, 4, "working");
         emit_status("ready");
         emit_log("stdout", "hello");
+        emit_device_code("https://example.invalid/device", "ABCD-EFGH");
         let events: Vec<UiEvent> = rx.try_iter().collect();
-        assert_eq!(events.len(), 3);
+        assert_eq!(events.len(), 4);
         assert_eq!(
             events[0],
             UiEvent::Progress {
@@ -135,6 +148,13 @@ mod tests {
             UiEvent::Log {
                 stream: "stdout".to_string(),
                 line: "hello".to_string()
+            }
+        );
+        assert_eq!(
+            events[3],
+            UiEvent::DeviceCode {
+                verification_uri: "https://example.invalid/device".to_string(),
+                user_code: "ABCD-EFGH".to_string()
             }
         );
         clear_sink();

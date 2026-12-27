@@ -7,6 +7,8 @@ use crate::manifest;
 use crate::metadata;
 use crate::util;
 use glyph::fs;
+use glyph::log;
+use glyph::platform;
 use glyph::ui;
 
 fn option_string(options, key) {
@@ -161,6 +163,7 @@ pub async fn prepare(data_dir, cfg, env, instance_name, options) {
     }
 
     Ok(#{
+        "data_dir": data_dir,
         "instance_name": instance_name,
         "version_id": version_id,
         "info": info,
@@ -211,6 +214,7 @@ pub async fn run_streaming(prepared, log_path) {
         token_index += 1;
     }
     ui::status(`Launching Minecraft ${prepared["version_id"]} (${prepared["instance_name"]})`);
+    let started = platform::now_unix();
     let code = glyph::process::run_streaming(
         spec["java"],
         spec["command_args"],
@@ -218,6 +222,11 @@ pub async fn run_streaming(prepared, log_path) {
         [],
         options,
     ).await?;
+    let ended = platform::now_unix();
+    match instance::record_playtime(prepared["data_dir"], prepared["instance_name"], started, ended) {
+        Ok(_) => {}
+        Err(error) => log::warn(`could not record playtime: ${error}`),
+    }
     ui::status(`Minecraft exited with code ${code}`);
     Ok(code)
 }

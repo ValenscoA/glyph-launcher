@@ -1622,11 +1622,20 @@ fn gui_dispatch_plan_and_launch_redacts_logs() {
 
     let config_request = json!({
         "action": "config_update",
-        "config": {"verify_on_launch": false, "download_concurrency": 8}
+        "config": {
+            "verify_on_launch": false,
+            "download_concurrency": 8,
+            "ui_instance_view": "list",
+            "ui_group_instances": false
+        }
     })
     .to_string();
     let config_output = run_glyph(&data_dir, &jdk, &["gui-dispatch", &config_request], &[]);
     assert_success(&config_output, "gui dispatch config update");
+    let config_json: Value = serde_json::from_slice(&config_output.stdout).unwrap();
+    assert_eq!(config_json["ok"], true);
+    assert_eq!(config_json["state"]["config"]["ui_instance_view"], "list");
+    assert_eq!(config_json["state"]["config"]["ui_group_instances"], false);
     let config_text = fs::read_to_string(data_dir.join("config.toml")).unwrap();
     assert!(
         config_text.contains("verify_on_launch = false"),
@@ -1636,6 +1645,24 @@ fn gui_dispatch_plan_and_launch_redacts_logs() {
         config_text.contains("download_concurrency = 8"),
         "config: {config_text}"
     );
+    assert!(
+        config_text.contains("ui_instance_view = \"list\""),
+        "config: {config_text}"
+    );
+    assert!(
+        config_text.contains("ui_group_instances = false"),
+        "config: {config_text}"
+    );
+
+    let bad_url_request = json!({"action": "open_url", "url": "file:///etc/passwd"}).to_string();
+    let bad_url_output = run_glyph(&data_dir, &jdk, &["gui-dispatch", &bad_url_request], &[]);
+    assert_success(&bad_url_output, "gui dispatch invalid open url");
+    let bad_url_json: Value = serde_json::from_slice(&bad_url_output.stdout).unwrap();
+    assert_eq!(bad_url_json["ok"], false);
+    assert!(bad_url_json["error"]
+        .as_str()
+        .unwrap_or("")
+        .contains("HTTP(S)"));
 
     let java_probe_path = jdk.join("bin/java").to_string_lossy().into_owned();
     let probe_request = json!({
@@ -1723,6 +1750,25 @@ fn gui_dispatch_plan_and_launch_redacts_logs() {
         "log: {log_text}"
     );
     assert!(log_text.contains("mc.example.org:25565"), "log: {log_text}");
+    let played_metadata: Value = serde_json::from_str(
+        &fs::read_to_string(data_dir.join("instances/fixture/instance.json")).unwrap(),
+    )
+    .unwrap();
+    assert!(
+        played_metadata["last_played_unix"].as_i64().unwrap_or(0) > 0,
+        "launch should record last_played_unix: {played_metadata}"
+    );
+    assert!(
+        played_metadata["playtime_secs"].as_i64().unwrap_or(-1) >= 0,
+        "launch should record playtime_secs: {played_metadata}"
+    );
+    assert!(
+        launch_json["state"]["instances"][0]["last_played_unix"]
+            .as_i64()
+            .unwrap_or(0)
+            > 0,
+        "GUI state should expose last_played_unix: {launch_json}"
+    );
 
     let java_text = jdk.join("bin/java").to_string_lossy().into_owned();
     let java_request = json!({
@@ -1897,6 +1943,60 @@ fn instance_management_settings_quick_play_and_java_manager() {
     .unwrap();
     assert_eq!(copied_meta["name"], "copy1");
     assert_eq!(copied_meta["jvm_args"], json!(["-Xmx1G", "-Dglyph.test=1"]));
+
+    let export_path = temp.path.join("exported-copy");
+    let export = run_glyph(
+        &data_dir,
+        &jdk,
+        &["instance", "export", "copy1", export_path.to_str().unwrap()],
+        &[],
+    );
+    assert_success(&export, "instance export");
+    assert!(export_path.join("instance.json").is_file());
+    assert!(export_path.join("minecraft").is_dir());
+    let export_again = run_glyph(
+        &data_dir,
+        &jdk,
+        &["instance", "export", "copy1", export_path.to_str().unwrap()],
+        &[],
+    );
+    assert_eq!(export_again.status.code(), Some(1));
+
+    let shortcut_path = temp.path.join("copy1-shortcut");
+    let shortcut = run_glyph(
+        &data_dir,
+        &jdk,
+        &[
+            "instance",
+            "shortcut",
+            "copy1",
+            shortcut_path.to_str().unwrap(),
+        ],
+        &[],
+    );
+    assert_success(&shortcut, "instance shortcut");
+    let shortcut_text = fs::read_to_string(&shortcut_path).unwrap();
+    if cfg!(target_os = "linux") {
+        assert!(
+            shortcut_text.contains("[Desktop Entry]"),
+            "shortcut: {shortcut_text}"
+        );
+        assert!(
+            shortcut_text.contains("launch \\\"copy1\\\"")
+                || shortcut_text.contains("launch \"copy1\""),
+            "shortcut: {shortcut_text}"
+        );
+    } else if cfg!(target_os = "macos") {
+        assert!(
+            shortcut_text.starts_with("#!/bin/sh"),
+            "shortcut: {shortcut_text}"
+        );
+    } else {
+        assert!(
+            shortcut_text.contains("@echo off"),
+            "shortcut: {shortcut_text}"
+        );
+    }
 
     let source_dir = data_dir.join("instances/copy1");
     let import = run_glyph(

@@ -1,0 +1,149 @@
+// Compact list row for library list view. GPL-3.0-only.
+import { Theme } from "../theme.slint";
+import { InstanceItem } from "../types.slint";
+import { InstanceIcon } from "instance-icon.slint";
+import { GlyphIcon } from "icon.slint";
+
+export component InstanceListRow inherits Rectangle {
+    in property <InstanceItem> item;
+
+    callback selected();
+    callback activated();
+    callback context-menu(x: length, y: length);
+    callback navigate(dx: int, dy: int);
+
+    height: 46px;
+    min-width: 180px;
+    horizontal-stretch: 1;
+    border-radius: 8px;
+    background: !root.item.selected && !touch.has-hover && !focus-scope.has-focus ? transparent
+        : touch.pressed ? Theme.bg-pressed.with-alpha(0.6)
+        : root.item.selected ? Theme.accent.with-alpha(0.12)
+        : Theme.bg-elevated.with-alpha(0.45);
+
+    animate background { duration: 110ms; easing: ease-out; }
+
+    accessible-role: button;
+    accessible-label: root.item.name;
+    accessible-description: "Minecraft " + root.item.version-id + " · " + root.item.loader;
+    accessible-action-default => { root.selected(); }
+    forward-focus: focus-scope;
+
+    focus-scope := FocusScope {
+        x: 0;
+        y: 0;
+        width: 0;
+        height: 0;
+        key-pressed(event) => {
+            if (event.text == Key.LeftArrow) {
+                root.navigate(-1, 0);
+                return accept;
+            }
+            if (event.text == Key.RightArrow) {
+                root.navigate(1, 0);
+                return accept;
+            }
+            if (event.text == Key.UpArrow) {
+                root.navigate(0, -1);
+                return accept;
+            }
+            if (event.text == Key.DownArrow) {
+                root.navigate(0, 1);
+                return accept;
+            }
+            if (event.text == Key.Return) {
+                root.activated();
+                return accept;
+            }
+            if (event.text == Key.Space) {
+                root.selected();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    if root.item.selected : Rectangle {
+        x: 0;
+        y: 10px;
+        width: 3px;
+        height: parent.height - 20px;
+        border-radius: 2px;
+        background: Theme.accent;
+    }
+
+    InstanceIcon {
+        x: 12px;
+        y: (parent.height - self.height) / 2;
+        icon-size: 30px;
+        variant: root.item.icon-variant;
+    }
+
+    Text {
+        accessible-role: none;
+        x: 52px;
+        y: 7px;
+        width: parent.width - 92px;
+        height: 18px;
+        text: root.item.name;
+        color: root.item.selected ? Theme.accent : Theme.text;
+        font-size: 12px;
+        font-weight: root.item.selected ? 700 : 500;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    Text {
+        accessible-role: none;
+        x: 52px;
+        y: 24px;
+        width: parent.width - 92px;
+        height: 15px;
+        text: root.item.version-id + " · " + root.item.loader;
+        color: Theme.text-faint;
+        font-size: 10px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    GlyphIcon {
+        x: parent.width - 28px;
+        y: (parent.height - self.height) / 2;
+        size: 13px;
+        name: "chevron-right";
+        tint: root.item.selected ? Theme.accent.with-alpha(0.9) : Theme.text-faint.with-alpha(0.6);
+    }
+
+    if focus-scope.has-focus : Rectangle {
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: parent.height - 2px;
+        border-radius: 7px;
+        border-width: 1px;
+        border-color: Theme.accent.with-alpha(0.75);
+        background: transparent;
+    }
+
+    touch := TouchArea {
+        width: 100%;
+        height: 100%;
+        mouse-cursor: pointer;
+        clicked => {
+            focus-scope.focus();
+            root.selected();
+        }
+        double-clicked => { root.activated(); }
+        pointer-event(event) => {
+            if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down) {
+                focus-scope.focus();
+                root.selected();
+                root.context-menu(touch.absolute-position.x + touch.mouse-x, touch.absolute-position.y + touch.mouse-y);
+            }
+        }
+    }
+
+    Tooltip {
+        text: @markdown("\{root.item.name} · Minecraft \{root.item.version-id} · double-click to launch");
+    }
+}

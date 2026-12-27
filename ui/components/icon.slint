@@ -1,0 +1,62 @@
+// Original thin-stroke Glyph icon set. GPL-3.0-only.
+import { Theme } from "../theme.slint";
+
+export component GlyphIcon inherits Rectangle {
+    in property <string> name: "";
+    in property <length> size: 18px;
+    in property <color> tint: Theme.text;
+
+    width: root.size;
+    height: root.size;
+    background: transparent;
+    accessible-role: none;
+
+    Image { visible: root.name == "grid"; width: 100%; height: 100%; source: @image-url("../assets/icons/grid.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "list"; width: 100%; height: 100%; source: @image-url("../assets/icons/list.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "help"; width: 100%; height: 100%; source: @image-url("../assets/icons/help.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "folder"; width: 100%; height: 100%; source: @image-url("../assets/icons/folder.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "sliders"; width: 100%; height: 100%; source: @image-url("../assets/icons/sliders.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "download"; width: 100%; height: 100%; source: @image-url("../assets/icons/download.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "plus"; width: 100%; height: 100%; source: @image-url("../assets/icons/plus.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "play"; width: 100%; height: 100%; source: @image-url("../assets/icons/play.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "stop"; width: 100%; height: 100%; source: @image-url("../assets/icons/stop.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "ellipsis"; width: 100%; height: 100%; source: @image-url("../assets/icons/ellipsis.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "pencil"; width: 100%; height: 100%; source: @image-url("../assets/icons/pencil.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "folder-open"; width: 100%; height: 100%; source: @image-url("../assets/icons/folder-open.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "export"; width: 100%; height: 100%; source: @image-url("../assets/icons/export.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "duplicate"; width: 100%; height: 100%; source: @image-url("../assets/icons/duplicate.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "shortcut"; width: 100%; height: 100%; source: @image-url("../assets/icons/shortcut.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "trash"; width: 100%; height: 100%; source: @image-url("../assets/icons/trash.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "terminal"; width: 100%; height: 100%; source: @image-url("../assets/icons/terminal.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "layers"; width: 100%; height: 100%; source: @image-url("../assets/icons/layers.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "puzzle"; width: 100%; height: 100%; source: @image-url("../assets/icons/puzzle.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "globe"; width: 100%; height: 100%; source: @image-url("../assets/icons/globe.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "palette"; width: 100%; height: 100%; source: @image-url("../assets/icons/palette.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "sparkles"; width: 100%; height: 100%; source: @image-url("../assets/icons/sparkles.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "note"; width: 100%; height: 100%; source: @image-url("../assets/icons/note.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "world"; width: 100%; height: 100%; source: @image-url("../assets/icons/world.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "server"; width: 100%; height: 100%; source: @image-url("../assets/icons/server.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "camera"; width: 100%; height: 100%; source: @image-url("../assets/icons/camera.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "gear"; width: 100%; height: 100%; source: @image-url("../assets/icons/gear.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "document"; width: 100%; height: 100%; source: @image-url("../assets/icons/document.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "check"; width: 100%; height: 100%; source: @image-url("../assets/icons/check.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "chevron-down"; width: 100%; height: 100%; source: @image-url("../assets/icons/chevron-down.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "chevron-right"; width: 100%; height: 100%; source: @image-url("../assets/icons/chevron-right.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "chevron-left"; width: 100%; height: 100%; source: @image-url("../assets/icons/chevron-left.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "close"; width: 100%; height: 100%; source: @image-url("../assets/icons/close.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "search"; width: 100%; height: 100%; source: @image-url("../assets/icons/search.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "copy"; width: 100%; height: 100%; source: @image-url("../assets/icons/copy.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "clear"; width: 100%; height: 100%; source: @image-url("../assets/icons/clear.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "bottom"; width: 100%; height: 100%; source: @image-url("../assets/icons/bottom.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "refresh"; width: 100%; height: 100%; source: @image-url("../assets/icons/refresh.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "user"; width: 100%; height: 100%; source: @image-url("../assets/icons/user.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "lock"; width: 100%; height: 100%; source: @image-url("../assets/icons/lock.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "login"; width: 100%; height: 100%; source: @image-url("../assets/icons/login.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "logout"; width: 100%; height: 100%; source: @image-url("../assets/icons/logout.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "save"; width: 100%; height: 100%; source: @image-url("../assets/icons/save.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "shield"; width: 100%; height: 100%; source: @image-url("../assets/icons/shield.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "warning"; width: 100%; height: 100%; source: @image-url("../assets/icons/warning.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "info"; width: 100%; height: 100%; source: @image-url("../assets/icons/info.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "arrow-left"; width: 100%; height: 100%; source: @image-url("../assets/icons/arrow-left.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "external"; width: 100%; height: 100%; source: @image-url("../assets/icons/external.svg"); colorize: root.tint; accessible-role: none; }
+}

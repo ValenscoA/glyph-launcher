@@ -1,0 +1,693 @@
+// Dedicated instance editor with sidebar, log console, version info, and settings. GPL-3.0-only.
+import { Theme } from "../theme.slint";
+import { LogLineItem, JavaItem, InstanceItem } from "../types.slint";
+import { GlyphIcon } from "../components/icon.slint";
+import { IconButton } from "../components/icon-button.slint";
+import { LaunchButton } from "../components/launch-button.slint";
+import { NavItem } from "../components/nav-item.slint";
+import { LogViewer } from "../components/log-viewer.slint";
+import { TextButton } from "../components/text-button.slint";
+import { TextField } from "../components/text-field.slint";
+import { TextArea } from "../components/text-area.slint";
+import { ScrollArea } from "../components/scroll-area.slint";
+
+export component EditorView inherits Rectangle {
+    in property <bool> has-selection: false;
+    in property <string> instance-name: "";
+    in property <string> version-id: "";
+    in property <string> version-type: "";
+    in property <string> loader: "Vanilla";
+    in property <string> main-class: "";
+    in property <string> assets-index-id: "";
+    in property <int> java-required: 0;
+    in property <string> status-text: "";
+    in property <string> last-played-text: "";
+    in property <string> playtime-text: "";
+    in property <int> icon-variant: 0;
+
+    in-out property <string> section: "log";
+    in-out property <string> instance-java-path: "";
+    in-out property <string> instance-jvm-args: "";
+    in-out property <string> instance-window-width: "0";
+    in-out property <string> instance-window-height: "0";
+    in property <[JavaItem]> java-list;
+
+    in-out property <[LogLineItem]> log-lines;
+    in-out property <string> log-text: "";
+    in-out property <bool> log-keep-updating: true;
+    in-out property <bool> log-wrap-lines: true;
+    in-out property <bool> log-color-lines: true;
+    in-out property <string> log-search-query: "";
+    in-out property <string> log-search-status: "";
+    in property <int> log-highlight-line: -1;
+    in-out property <int> log-scroll-request: 0;
+    in-out property <int> log-scroll-line: 0;
+    in property <length> log-content-width-px: 0px;
+    in property <bool> busy: false;
+    in property <bool> launching: false;
+
+    callback close-requested();
+    callback section-requested(section: string);
+    callback launch-requested();
+    callback stop-requested();
+    callback launch-options-requested();
+    callback save-settings-requested();
+    callback verify-requested();
+
+    callback log-find-next(query: string);
+    callback log-clear-requested();
+    callback log-keep-updating-toggled(value: bool);
+    callback log-wrap-toggled(value: bool);
+    callback log-color-toggled(value: bool);
+    callback log-view-width-changed(width: length);
+
+    background: Theme.bg-editor;
+
+    HorizontalLayout {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        padding: 0px;
+        spacing: 0px;
+
+        // Narrow editor navigation sidebar.
+        Rectangle {
+            width: 190px;
+            background: Theme.bg-sidebar;
+
+            VerticalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                padding-top: 10px;
+                padding-bottom: 10px;
+                spacing: 3px;
+
+                NavItem {
+                    label: "Minecraft Log";
+                    icon: "terminal";
+                    active: root.section == "log";
+                    clicked => { root.section-requested("log"); }
+                }
+                NavItem {
+                    label: "Version";
+                    icon: "layers";
+                    active: root.section == "version";
+                    clicked => { root.section-requested("version"); }
+                }
+                NavItem {
+                    label: "Modrinth";
+                    icon: "globe";
+                    disabled: true;
+                    badge: "planned";
+                    tooltip: "Modrinth integration is planned";
+                }
+                NavItem {
+                    label: "Mods";
+                    icon: "puzzle";
+                    disabled: true;
+                    badge: "planned";
+                    tooltip: "Mod loader management is planned";
+                }
+                NavItem {
+                    label: "Resource Packs";
+                    icon: "palette";
+                    disabled: true;
+                    badge: "planned";
+                    tooltip: "Resource pack management is planned";
+                }
+                NavItem {
+                    label: "Shader Packs";
+                    icon: "sparkles";
+                    disabled: true;
+                    badge: "planned";
+                    tooltip: "Shader pack management is planned";
+                }
+                NavItem {
+                    label: "Notes";
+                    icon: "note";
+                    disabled: true;
+                    badge: "planned";
+                    tooltip: "Instance notes are planned";
+                }
+                NavItem {
+                    label: "Worlds";
+                    icon: "world";
+                    disabled: true;
+                    badge: "planned";
+                    tooltip: "World management is planned";
+                }
+                NavItem {
+                    label: "Servers";
+                    icon: "server";
+                    disabled: true;
+                    badge: "planned";
+                    tooltip: "Server list management is planned";
+                }
+                NavItem {
+                    label: "Screenshots";
+                    icon: "camera";
+                    disabled: true;
+                    badge: "planned";
+                    tooltip: "Screenshot management is planned";
+                }
+                NavItem {
+                    label: "Settings";
+                    icon: "gear";
+                    active: root.section == "settings";
+                    clicked => { root.section-requested("settings"); }
+                }
+                NavItem {
+                    label: "Other Logs";
+                    icon: "document";
+                    disabled: true;
+                    badge: "planned";
+                    tooltip: "Additional log files are not implemented yet";
+                }
+
+                Rectangle { vertical-stretch: 1; background: transparent; }
+
+                if root.has-selection : Rectangle {
+                    height: 54px;
+                    border-radius: 9px;
+                    background: Theme.bg-elevated.with-alpha(0.5);
+                    border-width: 1px;
+                    border-color: Theme.border;
+
+                    VerticalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        padding-top: 8px;
+                        padding-bottom: 8px;
+                        spacing: 2px;
+                        alignment: center;
+                        Text {
+                            text: root.instance-name;
+                            color: Theme.text;
+                            font-size: 11px;
+                            font-weight: 600;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: "Minecraft " + root.version-id;
+                            color: Theme.text-faint;
+                            font-size: 9px;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                x: parent.width - 1px;
+                y: 0;
+                width: 1px;
+                height: 100%;
+                background: Theme.divider;
+            }
+        }
+
+        // Editor content area.
+        Rectangle {
+            horizontal-stretch: 1;
+            background: Theme.bg-editor;
+
+            VerticalLayout {
+                x: 0;
+                y: 0;
+                width: 100%;
+                height: 100%;
+                padding: 0px;
+                spacing: 0px;
+
+                Rectangle {
+                    height: 68px;
+                    background: Theme.bg-editor;
+
+                    HorizontalLayout {
+                        padding-left: 24px;
+                        padding-right: 18px;
+                        spacing: 10px;
+
+                        VerticalLayout {
+                            spacing: 2px;
+                            alignment: center;
+                            horizontal-stretch: 1;
+
+                            Text {
+                                text: root.has-selection ? root.instance-name : "Instance Editor";
+                                color: Theme.text;
+                                font-size: 16px;
+                                font-weight: 700;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: root.section == "log" ? "Minecraft Log"
+                                    : root.section == "version" ? "Version information"
+                                    : root.section == "settings" ? "Instance settings"
+                                    : "Instance Editor";
+                                color: Theme.text-muted;
+                                font-size: 10px;
+                                overflow: elide;
+                            }
+                        }
+
+                        if root.has-selection : LaunchButton {
+                            button-size: 34px;
+                            label: "Launch " + root.instance-name;
+                            tooltip: "Launch " + root.instance-name;
+                            enabled: !root.busy && !root.launching;
+                            clicked => { root.launch-requested(); }
+                        }
+
+                        if root.launching : IconButton {
+                            icon: "stop";
+                            label: "Stop Instance";
+                            tooltip: "Stop the running Minecraft process";
+                            button-size: 34px;
+                            icon-size: 14px;
+                            danger: true;
+                            show-background: true;
+                            clicked => { root.stop-requested(); }
+                        }
+
+                        IconButton {
+                            icon: "close";
+                            label: "Close Instance Editor";
+                            tooltip: "Back to library";
+                            button-size: 32px;
+                            icon-size: 15px;
+                            show-background: true;
+                            clicked => { root.close-requested(); }
+                        }
+                    }
+
+                    Rectangle {
+                        x: 0;
+                        y: parent.height - 1px;
+                        width: parent.width;
+                        height: 1px;
+                        background: Theme.divider;
+                    }
+                }
+
+                // Minecraft Log
+                if root.section == "log" : VerticalLayout {
+                    vertical-stretch: 1;
+                    padding-left: 22px;
+                    padding-right: 22px;
+                    padding-top: 16px;
+                    padding-bottom: 18px;
+
+                    LogViewer {
+                        vertical-stretch: 1;
+                        lines: root.log-lines;
+                        log-text <=> root.log-text;
+                        keep-updating <=> root.log-keep-updating;
+                        wrap-lines <=> root.log-wrap-lines;
+                        color-lines <=> root.log-color-lines;
+                        search-query <=> root.log-search-query;
+                        search-status <=> root.log-search-status;
+                        highlight-line: root.log-highlight-line;
+                        scroll-request <=> root.log-scroll-request;
+                        scroll-line <=> root.log-scroll-line;
+                        content-width-px: root.log-content-width-px;
+                        launching: root.launching;
+                        busy: root.busy;
+                        instance-selected: root.has-selection;
+                        find-next(q) => { root.log-find-next(q); }
+                        clear-requested => { root.log-clear-requested(); }
+                        launch-requested => { root.launch-requested(); }
+                        stop-requested => { root.stop-requested(); }
+                        keep-updating-toggled(v) => { root.log-keep-updating-toggled(v); }
+                        wrap-toggled(v) => { root.log-wrap-toggled(v); }
+                        color-toggled(v) => { root.log-color-toggled(v); }
+                        view-width-changed(w) => { root.log-view-width-changed(w); }
+                    }
+                }
+
+                // Version
+                if root.section == "version" : VerticalLayout {
+                    vertical-stretch: 1;
+                    padding-left: 26px;
+                    padding-right: 26px;
+                    padding-top: 22px;
+                    padding-bottom: 22px;
+
+                    ScrollArea {
+                        vertical-stretch: 1;
+                        vertical-scrollbar-policy: ScrollBarPolicy.as-needed;
+                        horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+
+                        VerticalLayout {
+                            width: max(parent.width, 360px);
+                            padding-right: 12px;
+                            spacing: 14px;
+                            alignment: start;
+
+                            Rectangle {
+                                height: 74px;
+                                border-radius: 11px;
+                                background: Theme.bg-panel;
+                                border-width: 1px;
+                                border-color: Theme.border;
+
+                                HorizontalLayout {
+                                    padding-left: 16px;
+                                    padding-right: 16px;
+                                    padding-top: 14px;
+                                    padding-bottom: 14px;
+                                    spacing: 12px;
+
+                                    GlyphIcon {
+                                        size: 26px;
+                                        name: "layers";
+                                        tint: Theme.accent;
+                                    }
+
+                                    VerticalLayout {
+                                        spacing: 3px;
+                                        alignment: center;
+                                        horizontal-stretch: 1;
+                                        Text {
+                                            text: "Minecraft " + root.version-id;
+                                            color: Theme.text;
+                                            font-size: 14px;
+                                            font-weight: 600;
+                                        }
+                                        Text {
+                                            text: root.loader + " · " + root.version-type + " · Java " + root.java-required;
+                                            color: Theme.text-muted;
+                                            font-size: 10px;
+                                        }
+                                    }
+
+                                    TextButton {
+                                        label: "Verify Files";
+                                        icon: "shield";
+                                        min-button-width: 118px;
+                                        enabled: !root.busy;
+                                        clicked => { root.verify-requested(); }
+                                    }
+                                }
+                            }
+
+                            Text {
+                                text: "Version Details";
+                                color: Theme.text;
+                                font-size: 12px;
+                                font-weight: 600;
+                            }
+
+                            Rectangle {
+                                border-radius: 10px;
+                                background: Theme.bg-panel;
+                                border-width: 1px;
+                                border-color: Theme.border;
+
+                                VerticalLayout {
+                                    padding-left: 16px;
+                                    padding-right: 16px;
+                                    padding-top: 4px;
+                                    padding-bottom: 4px;
+
+                                    Rectangle {
+                                        height: 38px;
+                                        HorizontalLayout {
+                                            Text { text: "Version ID"; color: Theme.text-muted; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; }
+                                            Text { text: root.version-id; color: Theme.text; font-size: 11px; vertical-alignment: center; }
+                                        }
+                                    }
+                                    Rectangle { height: 1px; background: Theme.divider; }
+                                    Rectangle {
+                                        height: 38px;
+                                        HorizontalLayout {
+                                            Text { text: "Version Type"; color: Theme.text-muted; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; }
+                                            Text { text: root.version-type; color: Theme.text; font-size: 11px; vertical-alignment: center; }
+                                        }
+                                    }
+                                    Rectangle { height: 1px; background: Theme.divider; }
+                                    Rectangle {
+                                        height: 38px;
+                                        HorizontalLayout {
+                                            Text { text: "Loader"; color: Theme.text-muted; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; }
+                                            Text { text: root.loader; color: Theme.text; font-size: 11px; vertical-alignment: center; }
+                                        }
+                                    }
+                                    Rectangle { height: 1px; background: Theme.divider; }
+                                    Rectangle {
+                                        height: 38px;
+                                        HorizontalLayout {
+                                            Text { text: "Main Class"; color: Theme.text-muted; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; }
+                                            Text { text: root.main-class; color: Theme.text; font-size: 11px; vertical-alignment: center; overflow: elide; }
+                                        }
+                                    }
+                                    Rectangle { height: 1px; background: Theme.divider; }
+                                    Rectangle {
+                                        height: 38px;
+                                        HorizontalLayout {
+                                            Text { text: "Required Java"; color: Theme.text-muted; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; }
+                                            Text { text: "Java " + root.java-required; color: Theme.text; font-size: 11px; vertical-alignment: center; }
+                                        }
+                                    }
+                                    Rectangle { height: 1px; background: Theme.divider; }
+                                    Rectangle {
+                                        height: 38px;
+                                        HorizontalLayout {
+                                            Text { text: "Asset Index"; color: Theme.text-muted; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; }
+                                            Text { text: root.assets-index-id == "" ? "Default" : root.assets-index-id; color: Theme.text; font-size: 11px; vertical-alignment: center; }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Text {
+                                text: "Verification Status";
+                                color: Theme.text;
+                                font-size: 12px;
+                                font-weight: 600;
+                            }
+
+                            Text {
+                                text: root.status-text;
+                                color: Theme.text-muted;
+                                font-size: 11px;
+                                wrap: word-wrap;
+                            }
+
+                            if root.last-played-text != "" : Text {
+                                text: root.last-played-text + (root.playtime-text != "" ? " · " + root.playtime-text : "");
+                                color: Theme.text-faint;
+                                font-size: 10px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+
+                // Instance Settings
+                if root.section == "settings" : VerticalLayout {
+                    vertical-stretch: 1;
+                    padding-left: 26px;
+                    padding-right: 26px;
+                    padding-top: 22px;
+                    padding-bottom: 22px;
+
+                    ScrollArea {
+                        vertical-stretch: 1;
+                        vertical-scrollbar-policy: ScrollBarPolicy.as-needed;
+                        horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+
+                        VerticalLayout {
+                            width: max(parent.width, 380px);
+                            padding-right: 12px;
+                            spacing: 12px;
+                            alignment: start;
+
+                            Text {
+                                text: "Java Runtime";
+                                color: Theme.text;
+                                font-size: 13px;
+                                font-weight: 600;
+                            }
+
+                            Text {
+                                text: "Leave empty to use the global override or automatic Java discovery. Required Java: " + root.java-required + ".";
+                                color: Theme.text-muted;
+                                font-size: 10px;
+                                wrap: word-wrap;
+                            }
+
+                            HorizontalLayout {
+                                spacing: 8px;
+
+                                TextField {
+                                    horizontal-stretch: 1;
+                                    placeholder: "Automatic Java selection";
+                                    label: "Instance Java Path";
+                                    monospace: true;
+                                    text <=> root.instance-java-path;
+                                }
+
+                                TextButton {
+                                    label: "Auto";
+                                    button-height: 34px;
+                                    min-button-width: 70px;
+                                    tooltip: "Clear the per-instance Java override";
+                                    clicked => { root.instance-java-path = ""; }
+                                }
+                            }
+
+                            if root.java-list.length > 0 : Rectangle {
+                                height: 154px;
+                                border-radius: 9px;
+                                background: Theme.bg-panel;
+                                border-width: 1px;
+                                border-color: Theme.border;
+
+                                ScrollArea {
+                                    vertical-stretch: 1;
+                                    vertical-scrollbar-policy: ScrollBarPolicy.as-needed;
+                                    horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+
+                                    VerticalLayout {
+                                        width: 100%;
+                                        padding: 4px;
+                                        alignment: start;
+
+                                        for java in root.java-list : Rectangle {
+                                            height: 34px;
+                                            border-radius: 6px;
+                                            background: root.instance-java-path == java.path ? Theme.accent.with-alpha(0.13)
+                                                : java-touch.has-hover ? Theme.bg-elevated-hover : transparent;
+                                            accessible-role: button;
+                                            accessible-label: "Use Java " + java.major + " for this instance";
+                                            accessible-action-default => { root.instance-java-path = java.path; }
+                                            java-touch := TouchArea {
+                                                width: 100%;
+                                                height: 100%;
+                                                mouse-cursor: pointer;
+                                                clicked => { root.instance-java-path = java.path; }
+                                            }
+                                            Text {
+                                                x: 10px;
+                                                y: 0;
+                                                width: 70px;
+                                                height: parent.height;
+                                                text: "Java " + java.major;
+                                                color: root.instance-java-path == java.path ? Theme.accent : Theme.text;
+                                                font-size: 11px;
+                                                font-weight: 600;
+                                                vertical-alignment: center;
+                                            }
+                                            Text {
+                                                x: 78px;
+                                                y: 0;
+                                                width: parent.width - 100px;
+                                                height: parent.height;
+                                                text: java.version + " · " + (java.vendor == "" ? "Unknown vendor" : java.vendor) + " · " + java.arch;
+                                                color: Theme.text-muted;
+                                                font-size: 10px;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle { height: 1px; background: Theme.divider; }
+
+                            Text {
+                                text: "JVM Arguments";
+                                color: Theme.text;
+                                font-size: 13px;
+                                font-weight: 600;
+                            }
+
+                            Text {
+                                text: "One argument per line. Non-empty instance arguments replace the global JVM arguments.";
+                                color: Theme.text-muted;
+                                font-size: 10px;
+                                wrap: word-wrap;
+                            }
+
+                            TextArea {
+                                text <=> root.instance-jvm-args;
+                                placeholder: "-Xmx2G\n-XX:+UseG1GC";
+                                label: "Instance JVM arguments";
+                            }
+
+                            Rectangle { height: 1px; background: Theme.divider; }
+
+                            Text {
+                                text: "Window Size";
+                                color: Theme.text;
+                                font-size: 13px;
+                                font-weight: 600;
+                            }
+
+                            Text {
+                                text: "Set both values to 0 for Minecraft's default window size, or 1–10000 pixels.";
+                                color: Theme.text-muted;
+                                font-size: 10px;
+                                wrap: word-wrap;
+                            }
+
+                            HorizontalLayout {
+                                spacing: 10px;
+
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 4px;
+                                    Text { text: "Width"; color: Theme.text-muted; font-size: 10px; }
+                                    TextField {
+                                        placeholder: "0";
+                                        label: "Instance window width";
+                                        text <=> root.instance-window-width;
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 4px;
+                                    Text { text: "Height"; color: Theme.text-muted; font-size: 10px; }
+                                    TextField {
+                                        placeholder: "0";
+                                        label: "Instance window height";
+                                        text <=> root.instance-window-height;
+                                    }
+                                }
+                            }
+
+                            Rectangle { height: 1px; background: Theme.divider; }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        height: 36px;
+                        spacing: 8px;
+                        padding-top: 2px;
+
+                        TextButton {
+                            label: "Save Settings";
+                            icon: "save";
+                            primary: true;
+                            min-button-width: 146px;
+                            enabled: !root.busy;
+                            clicked => { root.save-settings-requested(); }
+                        }
+
+                        TextButton {
+                            label: "Preview Launch";
+                            icon: "terminal";
+                            min-button-width: 138px;
+                            enabled: !root.busy;
+                            clicked => { root.launch-options-requested(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

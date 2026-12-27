@@ -99,6 +99,21 @@ fn validate_metadata_fields(data) {
         None => 0,
     };
     validate_settings_values(jvm_args, width, height)?;
+    if let Some(value) = util::opt_i64(data.clone(), "last_played_unix") {
+        if value < 0 {
+            return Err("instance 'last_played_unix' must not be negative");
+        }
+    }
+    if let Some(value) = util::opt_i64(data.clone(), "playtime_secs") {
+        if value < 0 {
+            return Err("instance 'playtime_secs' must not be negative");
+        }
+    }
+    if let Some(value) = util::opt_i64(data, "last_verified_unix") {
+        if value < 0 {
+            return Err("instance 'last_verified_unix' must not be negative");
+        }
+    }
     Ok(true)
 }
 
@@ -374,4 +389,116 @@ pub fn delete(data_dir, name) {
     }
     fs::remove_dir_all(layout["instance_dir"])?;
     Ok(true)
+}
+
+pub fn record_playtime(data_dir, name, started_unix, ended_unix) {
+    if started_unix < 0 || ended_unix < 0 {
+        return Err("playtime timestamps must not be negative");
+    }
+    let info = load(data_dir.clone(), name)?;
+    let previous = match util::opt_i64(info.clone(), "playtime_secs") {
+        Some(value) => value,
+        None => 0,
+    };
+    let duration = if ended_unix > started_unix { ended_unix - started_unix } else { 0 };
+    let played_at = if ended_unix > 0 { ended_unix } else { started_unix };
+    info["last_played_unix"] = played_at;
+    info["playtime_secs"] = previous + duration;
+    save(data_dir, name, info.clone())?;
+    Ok(info)
+}
+
+pub fn mark_verified(data_dir, name, verified_unix) {
+    if verified_unix < 0 {
+        return Err("verification timestamp must not be negative");
+    }
+    let info = load(data_dir.clone(), name)?;
+    info["last_verified_unix"] = verified_unix;
+    save(data_dir, name, info.clone())?;
+    Ok(info)
+}
+
+pub fn export(data_dir, name, destination) {
+    validate_name(name)?;
+    if destination == "" {
+        return Err("export destination must not be empty");
+    }
+    if destination.contains("\n") || destination.contains("\r") || destination.contains("\0") {
+        return Err("export destination must not contain control characters");
+    }
+    let layout = paths(data_dir.clone(), name)?;
+    let _info = load(data_dir, name)?;
+    if fs::is_symlink(layout["instance_dir"]) {
+        return Err("refusing to export a symlinked instance directory");
+    }
+    if fs::exists(destination.clone()) {
+        return Err(`export destination already exists: '${destination}'`);
+    }
+    fs::copy_tree(layout["instance_dir"], destination.clone())?;
+    Ok(destination)
+}
+
+fn shortcut_extension(os) {
+    if os == "windows" {
+        "bat"
+    } else if os == "macos" {
+        "command"
+    } else {
+        "desktop"
+    }
+}
+
+fn quote_posix(value) {
+    "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "\\$").replace("`", "\\`") + "\""
+}
+
+fn desktop_exec_arg(value) {
+    quote_posix(value).replace("%", "%%")
+}
+
+pub fn create_shortcut(data_dir, name, destination, executable, os) {
+    validate_name(name)?;
+    if os != "linux" && os != "macos" && os != "windows" {
+        return Err(`unsupported shortcut platform '${os}'`);
+    }
+    if executable == "" {
+        return Err("launcher executable path is unavailable");
+    }
+    for text in [data_dir.clone(), executable.clone(), destination.clone()] {
+        if text.contains("\n") || text.contains("\r") || text.contains("\0") {
+            return Err("shortcut paths must not contain control characters");
+        }
+    }
+    let target = if destination == "" {
+        fs::join_path(fs::join_path(data_dir.clone(), "shortcuts"), `${name}.${shortcut_extension(os)}`)
+    } else {
+        destination
+    };
+    if fs::exists(target.clone()) {
+        return Err(`shortcut destination already exists: '${target}'`);
+    }
+    let content = if os == "linux" {
+        "[Desktop Entry]\nType=Application\nVersion=1.0\n" +
+        `Name=Glyph - ${name}\n` +
+        `Comment=Launch ${name} with Glyph\n` +
+        "Exec=" + desktop_exec_arg(executable) +
+        " --data-dir " + desktop_exec_arg(data_dir) +
+        " launch " + desktop_exec_arg(name) + "\n" +
+        "Terminal=false\nCategories=Game;\n"
+    } else if os == "macos" {
+        "#!/bin/sh\nexec " + quote_posix(executable) +
+        " --data-dir " + quote_posix(data_dir) +
+        " launch " + quote_posix(name) + "\n"
+    } else {
+        if executable.contains("\"") || data_dir.contains("\"") || destination.contains("\"") {
+            return Err("Windows shortcut paths must not contain double quotes");
+        }
+        "@echo off\r\n\"" + executable.replace("%", "%%") + "\" --data-dir \"" +
+        data_dir.replace("%", "%%") + "\" launch \"" + name + "\"\r\n"
+    };
+    fs::write_string(target.clone(), content)?;
+    if os != "windows" {
+        fs::set_executable(target.clone())?;
+    }
+    Ok(target)
 }

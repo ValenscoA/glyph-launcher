@@ -1,0 +1,128 @@
+// Launcher instance tile for grid view. GPL-3.0-only.
+import { Theme } from "../theme.slint";
+import { InstanceItem } from "../types.slint";
+import { InstanceIcon } from "instance-icon.slint";
+
+export component InstanceTile inherits Rectangle {
+    in property <InstanceItem> item;
+
+    callback selected();
+    callback activated();
+    callback context-menu(x: length, y: length);
+    callback navigate(dx: int, dy: int);
+
+    width: 106px;
+    height: 112px;
+    border-radius: 13px;
+    background: touch.pressed ? Theme.bg-pressed.with-alpha(0.6)
+        : touch.has-hover || focus-scope.has-focus ? Theme.bg-elevated.with-alpha(0.42)
+        : transparent;
+
+    animate background { duration: 110ms; easing: ease-out; }
+
+    accessible-role: button;
+    accessible-label: root.item.name;
+    accessible-description: "Minecraft " + root.item.version-id + " · " + root.item.loader + " · " + root.item.status-text;
+    accessible-action-default => { root.selected(); }
+    forward-focus: focus-scope;
+
+    focus-scope := FocusScope {
+        x: 0;
+        y: 0;
+        width: 0;
+        height: 0;
+        key-pressed(event) => {
+            if (event.text == Key.LeftArrow) {
+                root.navigate(-1, 0);
+                return accept;
+            }
+            if (event.text == Key.RightArrow) {
+                root.navigate(1, 0);
+                return accept;
+            }
+            if (event.text == Key.UpArrow) {
+                root.navigate(0, -1);
+                return accept;
+            }
+            if (event.text == Key.DownArrow) {
+                root.navigate(0, 1);
+                return accept;
+            }
+            if (event.text == Key.Return) {
+                root.activated();
+                return accept;
+            }
+            if (event.text == Key.Space) {
+                root.selected();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    InstanceIcon {
+        x: (parent.width - self.width) / 2;
+        y: 9px;
+        icon-size: 62px;
+        variant: root.item.icon-variant;
+    }
+
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: 80px;
+        width: min(parent.width - 6px, label-text.preferred-width + 16px);
+        height: 22px;
+        border-radius: 6px;
+        background: root.item.selected ? Theme.accent : transparent;
+
+        label-text := Text {
+            accessible-role: none;
+            x: 8px;
+            y: 0;
+            width: parent.width - 16px;
+            height: parent.height;
+            text: root.item.name;
+            color: root.item.selected ? Theme.text-on-accent : Theme.text-muted;
+            font-size: 11px;
+            font-weight: root.item.selected ? 700 : 500;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    if focus-scope.has-focus : Rectangle {
+        x: 2px;
+        y: 2px;
+        width: parent.width - 4px;
+        height: parent.height - 4px;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: Theme.accent.with-alpha(0.75);
+        background: transparent;
+    }
+
+    touch := TouchArea {
+        width: 100%;
+        height: 100%;
+        mouse-cursor: pointer;
+        clicked => {
+            focus-scope.focus();
+            root.selected();
+        }
+        double-clicked => {
+            root.activated();
+        }
+        pointer-event(event) => {
+            if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down) {
+                focus-scope.focus();
+                root.selected();
+                root.context-menu(touch.absolute-position.x + touch.mouse-x, touch.absolute-position.y + touch.mouse-y);
+            }
+        }
+    }
+
+    Tooltip {
+        text: @markdown("\{root.item.name} · Minecraft \{root.item.version-id} · double-click to launch");
+    }
+}

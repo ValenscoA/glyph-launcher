@@ -1,6 +1,7 @@
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rune::{ContextError, Module};
@@ -16,6 +17,8 @@ pub fn module() -> Result<Module, ContextError> {
     m.function("random_uuid_v4", random_uuid_v4).build()?;
     m.function("env_var", env_var).build()?;
     m.function("is_debug_build", is_debug_build).build()?;
+    m.function("executable_path", executable_path).build()?;
+    m.function("open_path", open_path).build()?;
     Ok(m)
 }
 
@@ -270,6 +273,52 @@ fn is_debug_build() -> bool {
     cfg!(debug_assertions)
 }
 
+fn executable_path() -> std::io::Result<String> {
+    env::current_exe().map(|path| path.to_string_lossy().into_owned())
+}
+
+pub(crate) fn open_http_url(url: &str) -> std::io::Result<()> {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "open URL must use HTTP or HTTPS",
+        ));
+    }
+    if url.bytes().any(|byte| byte < 32 || byte == 127) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "open URL must contain no control characters",
+        ));
+    }
+    open_path(url)
+}
+
+fn open_path(path: &str) -> std::io::Result<()> {
+    if path.is_empty() || path.contains('\n') || path.contains('\r') || path.contains('\0') {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "open path must be non-empty and contain no control characters",
+        ));
+    }
+    let (program, arg) = if cfg!(target_os = "macos") {
+        ("open", path)
+    } else if cfg!(target_os = "windows") {
+        ("explorer", path)
+    } else {
+        ("xdg-open", path)
+    };
+    let mut child = Command::new(program)
+        .arg(arg)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -295,6 +344,20 @@ mod tests {
         assert_eq!(&parts[2][0..1], "4");
         assert!(matches!(&parts[3][0..1], "8" | "9" | "a" | "b"));
         assert!(value.chars().all(|ch| ch == '-' || ch.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn reports_executable_path_and_validates_open_path() {
+        let exe = executable_path().unwrap();
+        assert!(!exe.is_empty());
+        assert!(open_path("").is_err());
+        assert!(open_path("/tmp/bad\npath").is_err());
+        assert!(open_path("/tmp/bad\0path").is_err());
+        assert!(open_http_url("").is_err());
+        assert!(open_http_url("file:///etc/passwd").is_err());
+        assert!(open_http_url("javascript:alert(1)").is_err());
+        assert!(open_http_url("https://example.invalid/bad\nurl").is_err());
+        assert!(open_http_url("https://example.invalid/bad\turl").is_err());
     }
 
     #[test]

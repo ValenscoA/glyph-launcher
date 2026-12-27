@@ -1,0 +1,81 @@
+// Compact themed text input. GPL-3.0-only.
+import { Theme } from "../theme.slint";
+import { GlyphIcon } from "icon.slint";
+
+export component TextField inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder;
+    in property <string> label: "";
+    in property <string> icon: "";
+    in property <bool> read-only: false;
+    in property <bool> enabled: true;
+    in property <bool> monospace: false;
+    in property <bool> password: false;
+    in property <length> field-height: 34px;
+    in property <length> field-radius: 8px;
+    in property <TextHorizontalAlignment> text-alignment: left;
+
+    callback edited(value: string);
+    callback accepted();
+
+    height: root.field-height;
+    min-width: 80px;
+    horizontal-stretch: 1;
+    border-radius: root.field-radius;
+    border-width: 1px;
+    border-color: !root.enabled ? Theme.border.with-alpha(0.5)
+        : input.has-focus ? Theme.accent.with-alpha(0.7)
+        : Theme.border;
+    background: !root.enabled ? Theme.bg-input.with-alpha(0.6)
+        : input.has-focus ? Theme.bg-input-focus
+        : Theme.bg-input;
+
+    animate border-color { duration: 110ms; easing: ease-out; }
+    animate background { duration: 110ms; easing: ease-out; }
+
+    if root.icon != "" : GlyphIcon {
+        x: 10px;
+        y: (parent.height - self.height) / 2;
+        size: 15px;
+        name: root.icon;
+        tint: input.has-focus ? Theme.text : Theme.text-faint;
+    }
+
+    input := TextInput {
+        x: root.icon != "" ? 32px : 10px;
+        width: parent.width - self.x - 10px;
+        height: parent.height;
+        enabled: root.enabled;
+        read-only: root.read-only;
+        single-line: true;
+        text <=> root.text;
+        color: root.enabled ? Theme.text : Theme.text-muted;
+        selection-background-color: Theme.accent;
+        selection-foreground-color: Theme.text-on-accent;
+        font-family: root.monospace ? Theme.font-mono : Theme.font-ui;
+        font-size: 12px;
+        horizontal-alignment: root.text-alignment;
+        vertical-alignment: center;
+        input-type: root.password ? InputType.password : InputType.text;
+        edited => {
+            root.edited(input.text);
+        }
+        accepted => {
+            root.accepted();
+        }
+    }
+
+    if root.text == "" && root.placeholder != "" : Text {
+        x: input.x;
+        y: 0;
+        width: parent.width - input.x - 8px;
+        height: parent.height;
+        text: root.placeholder;
+        color: Theme.text-faint;
+        font-size: 12px;
+        vertical-alignment: center;
+        horizontal-alignment: root.text-alignment;
+        overflow: elide;
+        accessible-role: none;
+    }
+}

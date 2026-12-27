@@ -1,0 +1,106 @@
+// Compact icon-above-label action button for the selected instance panel. GPL-3.0-only.
+import { Theme } from "../theme.slint";
+import { GlyphIcon } from "icon.slint";
+
+export component ActionButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <string> accessible-name;
+    in property <bool> danger: false;
+    in property <bool> enabled: true;
+
+    callback clicked();
+
+    height: 68px;
+    min-width: 68px;
+    horizontal-stretch: 1;
+    border-radius: 10px;
+    background: touch.pressed ? Theme.bg-pressed
+        : touch.has-hover && root.enabled ? Theme.bg-elevated.with-alpha(0.72)
+        : transparent;
+
+    animate background { duration: 110ms; easing: ease-out; }
+
+    accessible-role: button;
+    accessible-label: root.accessible-name;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { touch.clicked(); } }
+    forward-focus: focus-scope;
+
+    focus-scope := FocusScope {
+        x: 0;
+        y: 0;
+        width: 0;
+        height: 0;
+        key-pressed(event) => {
+            if (event.text == Key.Space || event.text == Key.Return) {
+                if (root.enabled) {
+                    touch.clicked();
+                }
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    if focus-scope.has-focus && root.enabled : Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: 10px;
+        border-width: 1px;
+        border-color: Theme.accent.with-alpha(0.7);
+        background: transparent;
+    }
+
+    VerticalLayout {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        padding-left: 2px;
+        padding-right: 2px;
+        padding-top: 8px;
+        padding-bottom: 6px;
+        spacing: 5px;
+        alignment: center;
+        cross-axis-alignment: center;
+
+        GlyphIcon {
+            size: 20px;
+            name: root.icon;
+            tint: !root.enabled ? Theme.text-faint
+                : root.danger ? (touch.has-hover ? Theme.danger-hover : Theme.danger)
+                : touch.has-hover ? Theme.accent-hover
+                : Theme.accent;
+        }
+
+        Text {
+            accessible-role: none;
+            text: root.label;
+            color: !root.enabled ? Theme.text-faint
+                : root.danger ? Theme.danger
+                : touch.has-hover ? Theme.text : Theme.text-muted;
+            font-size: 10px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            wrap: word-wrap;
+            max-lines: 2;
+            overflow: elide;
+        }
+    }
+
+    touch := TouchArea {
+        width: 100%;
+        height: 100%;
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            focus-scope.focus();
+            root.clicked();
+        }
+    }
+
+    Tooltip {
+        text: @markdown("\{root.accessible-name}");
+    }
+}

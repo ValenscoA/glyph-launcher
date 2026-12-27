@@ -1,77 +1,133 @@
-import { Button, CheckBox, LineEdit, ListView, Palette, ScrollView, TextEdit } from "std-widgets.slint";
-
-export struct InstanceItem {
-    name: string,
-    version-id: string,
-    version-type: string,
-    main-class: string,
-    java-required: int,
-    java-path: string,
-    java-major: int,
-    jvm-args: string,
-    window-width: int,
-    window-height: int,
-}
-
-export struct VersionItem {
-    id: string,
-    kind: string,
-    release-time: string,
-}
-
-export struct JavaItem {
-    path: string,
-    major: int,
-    version: string,
-    vendor: string,
-    arch: string,
-}
+// Glyph Launcher main window and Rune bridge contract. GPL-3.0-only.
+import { Theme } from "theme.slint";
+import {
+    InstanceItem, VersionItem, JavaItem, AccountItem, LogLineItem
+} from "types.slint";
+import { GlyphIcon } from "components/icon.slint";
+import { IconButton } from "components/icon-button.slint";
+import { TitlebarButton } from "components/titlebar-button.slint";
+import { MenuItem } from "components/menu-item.slint";
+import { MenuSurface } from "components/menu-surface.slint";
+import { Avatar } from "components/avatar.slint";
+import { LauncherView } from "views/launcher-view.slint";
+import { EditorView } from "views/editor-view.slint";
+import { SettingsView } from "views/settings-view.slint";
+import {
+    CreateInstanceDialog,
+    ImportInstanceDialog,
+    DuplicateInstanceDialog,
+    ExportInstanceDialog,
+    ShortcutInstanceDialog,
+    DeleteInstanceDialog,
+    LaunchOptionsDialog,
+    LoginDialog,
+    ShortcutsDialog,
+    AboutDialog
+} from "windows/dialogs.slint";
 
 export component MainWindow inherits Window {
     title: "Glyph";
-    width: 1200px;
-    height: 800px;
-    background: Palette.background;
-    default-font-size: 14px;
+    preferred-width: 1120px;
+    preferred-height: 760px;
+    min-width: 900px;
+    min-height: 620px;
+    no-frame: true;
+    resize-border-width: 6px;
+    background: Theme.bg-window;
+    default-font-family: Theme.font-ui;
+    default-font-size: 12px;
+    icon: @image-url("assets/glyph-logo.svg");
 
-    in-out property <string> status-text: "Starting...";
-    in-out property <string> account-text: "Checking account...";
-    in-out property <string> data-dir-text: "";
+    // Navigation, task state, and status.
+    in-out property <int> current-view: 0;
+    in-out property <string> editor-section: "log";
+    in-out property <string> settings-section: "general";
     in-out property <bool> busy: false;
-    in-out property <float> progress: 0.0;
+    in-out property <bool> launching: false;
     in-out property <bool> progress-visible: false;
-    in-out property <string> log-text: "";
-    in-out property <int> current-tab: 0;
+    in-out property <float> progress: 0.0;
+    in-out property <string> status-text: "";
+    in-out property <string> data-dir-text: "";
+    in-out property <string> app-version: "";
+    in-out property <string> platform-text: "";
 
-    in-out property <[InstanceItem]> instances;
+    // Library and selection.
+    in-out property <[InstanceItem]> all-instances;
+    in-out property <[InstanceItem]> release-instances;
+    in-out property <[InstanceItem]> snapshot-instances;
+    in-out property <[InstanceItem]> other-instances;
+    in-out property <bool> list-view: false;
+    in-out property <bool> group-instances: true;
     in-out property <int> selected-instance: -1;
-    in-out property <string> selected-instance-name: "";
-    in-out property <string> selected-instance-version: "";
-    in-out property <string> selected-instance-main: "";
-    in-out property <string> selected-instance-java: "";
-    in-out property <int> selected-instance-required-java: 0;
+    in-out property <string> selected-name: "";
+    in-out property <string> selected-version: "";
+    in-out property <string> selected-type: "";
+    in-out property <string> selected-loader: "Vanilla";
+    in-out property <string> selected-main-class: "";
+    in-out property <string> selected-assets-index-id: "";
+    in-out property <int> selected-java-required: 0;
+    in-out property <string> selected-java-path: "";
+    in-out property <int> selected-java-major: 0;
+    in-out property <string> selected-status-text: "";
+    in-out property <string> selected-last-played-text: "";
+    in-out property <string> selected-playtime-text: "";
+    in-out property <int> selected-icon-variant: 0;
+
     in-out property <string> instance-java-path: "";
     in-out property <string> instance-jvm-args: "";
-    in-out property <string> instance-width: "0";
-    in-out property <string> instance-height: "0";
-    in-out property <bool> delete-armed: false;
-    in-out property <string> import-name: "";
-    in-out property <string> import-path: "";
-    in-out property <string> copy-target: "";
+    in-out property <string> instance-window-width: "0";
+    in-out property <string> instance-window-height: "0";
+
     in-out property <string> quick-server: "";
     in-out property <string> quick-world: "";
 
-    in-out property <string> new-instance-name: "";
-    in-out property <string> create-java-path: "";
-    in-out property <string> create-version: "";
+    // Create/import/version picker.
+    in-out property <[VersionItem]> versions;
+    in-out property <string> latest-release: "";
     in-out property <string> version-filter: "";
     in-out property <bool> release-only: false;
-    in-out property <[VersionItem]> versions;
+    in-out property <string> create-version: "";
+    in-out property <string> new-instance-name: "";
+    in-out property <string> create-java-path: "";
+    in-out property <string> import-name: "";
+    in-out property <string> import-path: "";
+    in-out property <string> copy-target: "";
+    in-out property <string> export-destination: "";
+    in-out property <string> shortcut-destination: "";
 
+    // Dialog, menu, and context state.
+    in-out property <bool> create-dialog-open: false;
+    in-out property <bool> import-dialog-open: false;
+    in-out property <bool> duplicate-dialog-open: false;
+    in-out property <bool> export-dialog-open: false;
+    in-out property <bool> shortcut-dialog-open: false;
+    in-out property <bool> delete-dialog-open: false;
+    in-out property <bool> launch-options-open: false;
+    in-out property <bool> login-dialog-open: false;
+    in-out property <string> login-uri: "";
+    in-out property <string> login-code: "";
+    in-out property <bool> shortcuts-dialog-open: false;
+    in-out property <bool> about-dialog-open: false;
+    in-out property <bool> help-menu-open: false;
+    in-out property <bool> folder-menu-open: false;
+    in-out property <bool> download-menu-open: false;
+    in-out property <bool> account-menu-open: false;
+    in-out property <bool> context-menu-open: false;
+    in-out property <length> context-menu-x: 0px;
+    in-out property <length> context-menu-y: 54px;
+    in-out property <string> context-menu-name: "";
+
+    // Accounts.
+    in-out property <bool> signed-in: false;
+    in-out property <string> account-name: "";
+    in-out property <string> account-uuid: "";
+    in-out property <string> account-status: "";
+    in-out property <bool> account-owned: false;
+    in-out property <[AccountItem]> accounts;
+
+    // Java and global configuration.
     in-out property <[JavaItem]> java-list;
-    in-out property <string> custom-java-path: "";
     in-out property <string> probed-java: "";
-
     in-out property <string> config-manifest-url: "";
     in-out property <string> config-resource-url: "";
     in-out property <string> config-client-id: "";
@@ -83,696 +139,1010 @@ export component MainWindow inherits Window {
     in-out property <string> config-download-timeout: "300";
     in-out property <bool> config-verify-on-launch: true;
 
+    // Log console.
+    in-out property <string> log-text: "";
+    in-out property <[LogLineItem]> log-lines;
+    in-out property <bool> log-keep-updating: true;
+    in-out property <bool> log-wrap-lines: true;
+    in-out property <bool> log-color-lines: true;
+    in-out property <string> log-search-query: "";
+    in-out property <string> log-search-status: "";
+    in-out property <int> log-highlight-line: -1;
+    in-out property <int> log-scroll-request: 0;
+    in-out property <int> log-scroll-line: 0;
+    in-out property <length> log-content-width-px: 0px;
+
+    property <bool> modal-open: root.create-dialog-open || root.import-dialog-open
+        || root.duplicate-dialog-open || root.export-dialog-open
+        || root.shortcut-dialog-open || root.delete-dialog-open
+        || root.launch-options-open || root.login-dialog-open
+        || root.shortcuts-dialog-open || root.about-dialog-open;
+    property <bool> menu-open: root.help-menu-open || root.folder-menu-open
+        || root.download-menu-open || root.account-menu-open || root.context-menu-open;
+
+    // Rune-backed action callbacks.
     callback refresh-state();
     callback refresh-versions();
     callback refresh-java();
     callback probe-java();
     callback set-global-java();
-    callback use-java-for-instance();
-    callback select-instance(int);
-    callback select-version(string);
-    callback version-filter-changed(string);
-    callback version-type-changed(bool);
+    callback toggle-view-mode();
+    callback toggle-group-mode();
+    callback select-instance-by-name(name: string);
+    callback navigate-instance(dx: int, dy: int);
+    callback select-version(id: string);
+    callback version-filter-changed(text: string);
+    callback release-only-changed(value: bool);
     callback create-instance();
     callback import-instance();
     callback copy-instance();
     callback confirm-delete();
+    callback export-instance-submit();
+    callback create-shortcut-submit();
     callback save-instance-settings();
     callback save-global-settings();
     callback verify-instance();
     callback preview-launch();
     callback launch-instance();
+    callback open-instance-folder();
+    callback open-data-folder();
+    callback open-instances-folder();
     callback load-logs();
     callback clear-log();
     callback cancel-task();
+    callback editor-section-changed(section: string);
+    callback log-find-next(query: string);
+    callback log-display-changed(wrap: bool, color: bool);
+    callback log-view-width-changed(width: length);
+    callback account-select(selector: string);
+    callback account-logout(selector: string);
+    callback add-account();
+    callback open-login-url();
 
-    VerticalLayout {
-        padding: 0px;
-        spacing: 0px;
+    function close-all-menus() {
+        root.help-menu-open = false;
+        root.folder-menu-open = false;
+        root.download-menu-open = false;
+        root.account-menu-open = false;
+        root.context-menu-open = false;
+    }
 
-        Rectangle {
-            height: 58px;
-            background: Palette.accent-background;
-            HorizontalLayout {
-                padding-left: 16px;
-                padding-right: 16px;
-                spacing: 12px;
-                Text {
-                    text: "Glyph";
-                    color: Palette.accent-foreground;
-                    font-size: 22px;
-                    font-weight: 700;
-                    vertical-alignment: center;
+    function toggle-help-menu() {
+        if root.help-menu-open {
+            root.help-menu-open = false;
+        } else {
+            root.close-all-menus();
+            root.help-menu-open = true;
+        }
+    }
+
+    function toggle-folder-menu() {
+        if root.folder-menu-open {
+            root.folder-menu-open = false;
+        } else {
+            root.close-all-menus();
+            root.folder-menu-open = true;
+        }
+    }
+
+    function toggle-download-menu() {
+        if root.download-menu-open {
+            root.download-menu-open = false;
+        } else {
+            root.close-all-menus();
+            root.download-menu-open = true;
+        }
+    }
+
+    function toggle-account-menu() {
+        if root.account-menu-open {
+            root.account-menu-open = false;
+        } else {
+            root.close-all-menus();
+            root.account-menu-open = true;
+        }
+    }
+
+    function show-create-dialog() {
+        root.close-all-menus();
+        if root.create-version == "" && root.latest-release != "" {
+            root.create-version = root.latest-release;
+        }
+        root.create-dialog-open = true;
+    }
+
+    function show-import-dialog() {
+        root.close-all-menus();
+        root.import-name = "";
+        root.import-path = "";
+        root.import-dialog-open = true;
+    }
+
+    function open-settings-view() {
+        root.close-all-menus();
+        root.current-view = 2;
+        root.settings-section = "general";
+    }
+
+    function open-editor-view() {
+        root.close-all-menus();
+        if root.selected-name != "" {
+            root.current-view = 1;
+            root.editor-section = "log";
+            root.editor-section-changed("log");
+        }
+    }
+
+    function close-menus-and-views-on-escape() {
+        if root.login-dialog-open {
+            if root.busy {
+                root.cancel-task();
+            }
+            root.login-dialog-open = false;
+        } else if root.modal-open {
+            if !root.busy {
+                root.create-dialog-open = false;
+                root.import-dialog-open = false;
+                root.duplicate-dialog-open = false;
+                root.export-dialog-open = false;
+                root.shortcut-dialog-open = false;
+                root.delete-dialog-open = false;
+                root.launch-options-open = false;
+                root.shortcuts-dialog-open = false;
+                root.about-dialog-open = false;
+            }
+        } else if root.menu-open {
+            root.close-all-menus();
+        } else if root.current-view != 0 {
+            root.current-view = 0;
+        }
+    }
+
+    global-focus := FocusScope {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.close-menus-and-views-on-escape();
+                return accept;
+            }
+            if event.modifiers.control && event.text == "," {
+                root.open-settings-view();
+                return accept;
+            }
+            if event.modifiers.control && (event.text == "n" || event.text == "N") {
+                root.show-create-dialog();
+                return accept;
+            }
+            if event.modifiers.control && (event.text == "i" || event.text == "I") {
+                root.show-import-dialog();
+                return accept;
+            }
+            if event.modifiers.control && (event.text == "e" || event.text == "E") {
+                root.open-editor-view();
+                return accept;
+            }
+            if event.modifiers.control && (event.text == "l" || event.text == "L") {
+                if root.selected-name != "" {
+                    root.current-view = 1;
+                    root.editor-section = "log";
+                    root.editor-section-changed("log");
                 }
-                Text {
-                    text: root.account-text;
-                    color: Palette.accent-foreground;
-                    vertical-alignment: center;
-                    horizontal-stretch: 1;
-                    overflow: elide;
+                return accept;
+            }
+            if root.current-view == 0 && !root.modal-open && !root.menu-open && !event.modifiers.control {
+                if event.text == Key.LeftArrow {
+                    root.navigate-instance(-1, 0);
+                    return accept;
                 }
-                Button {
-                    text: "Refresh State";
-                    enabled: !root.busy;
-                    clicked => { root.refresh-state(); }
+                if event.text == Key.RightArrow {
+                    root.navigate-instance(1, 0);
+                    return accept;
                 }
-                Button {
-                    text: "Cancel Task";
-                    enabled: root.busy;
-                    clicked => { root.cancel-task(); }
+                if event.text == Key.UpArrow {
+                    root.navigate-instance(0, -1);
+                    return accept;
+                }
+                if event.text == Key.DownArrow {
+                    root.navigate-instance(0, 1);
+                    return accept;
+                }
+                if event.text == Key.Return && root.selected-name != "" && !root.busy {
+                    root.launch-instance();
+                    return accept;
                 }
             }
+            return reject;
         }
 
         Rectangle {
-            height: 42px;
-            background: Palette.alternate-background;
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: 100%;
+            background: Theme.bg-window;
+            border-radius: 13px;
             border-width: 1px;
-            border-color: Palette.border;
-            HorizontalLayout {
-                padding-left: 12px;
-                padding-right: 12px;
-                spacing: 10px;
-                Text {
-                    text: root.status-text;
-                    color: Palette.alternate-foreground;
-                    horizontal-stretch: 1;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-                if root.progress-visible : Rectangle {
-                    width: 220px;
-                    height: 12px;
-                    border-radius: 6px;
-                    background: Palette.border;
+            border-color: Theme.border;
+            clip: true;
+
+            VerticalLayout {
+                padding: 0px;
+                spacing: 0px;
+
+                // Compact window toolbar.
+                Rectangle {
+                    height: 50px;
+                    background: Theme.bg-toolbar;
+
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 13px;
+                        spacing: 6px;
+                        cross-axis-alignment: center;
+
+                        TitlebarButton {
+                            dot-color: Theme.close;
+                            label: "Close Window";
+                            tooltip: "Close";
+                            clicked => { root.close(); }
+                        }
+                        TitlebarButton {
+                            dot-color: Theme.minimize;
+                            label: "Minimize Window";
+                            tooltip: "Minimize";
+                            clicked => { root.minimized = true; }
+                        }
+                        TitlebarButton {
+                            dot-color: Theme.maximize;
+                            label: "Maximize Window";
+                            tooltip: "Maximize / Restore";
+                            clicked => { root.maximized = !root.maximized; }
+                        }
+
+                        Rectangle { width: 1px; height: 20px; background: Theme.divider; }
+
+                        Image {
+                            width: 25px;
+                            height: 25px;
+                            source: @image-url("assets/glyph-logo.svg");
+                            image-fit: contain;
+                            accessible-role: none;
+                        }
+
+                        Text {
+                            text: "Glyph";
+                            color: Theme.text;
+                            font-size: 14px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+
+                        if root.current-view != 0 : Rectangle { width: 1px; height: 16px; background: Theme.divider; }
+
+                        if root.current-view == 0 : Rectangle { width: 4px; height: 1px; background: transparent; }
+
+                        if root.current-view == 0 : IconButton {
+                            icon: root.list-view ? "grid" : "list";
+                            label: root.list-view ? "Switch to Grid View" : "Switch to List View";
+                            tooltip: root.list-view ? "Switch to grid view" : "Switch to list view";
+                            button-size: 32px;
+                            icon-size: 16px;
+                            show-background: true;
+                            clicked => { root.toggle-view-mode(); }
+                        }
+
+                        if root.current-view == 0 : IconButton {
+                            icon: "layers";
+                            label: root.group-instances ? "Disable Instance Grouping" : "Enable Instance Grouping";
+                            tooltip: root.group-instances ? "Ungroup instances" : "Group instances by version type";
+                            button-size: 32px;
+                            icon-size: 16px;
+                            active: root.group-instances;
+                            show-background: true;
+                            clicked => { root.toggle-group-mode(); }
+                        }
+
+                        if root.current-view == 1 : Text {
+                            text: "Instance Editor";
+                            color: Theme.text-muted;
+                            font-size: 11px;
+                        }
+
+                        if root.current-view == 2 : Text {
+                            text: "Settings";
+                            color: Theme.text-muted;
+                            font-size: 11px;
+                        }
+
+                        WindowMoveArea {
+                            horizontal-stretch: 1;
+                            height: 100%;
+                            enabled: true;
+                        }
+
+                        if root.current-view == 0 : IconButton {
+                            icon: "help";
+                            label: "Help Menu";
+                            tooltip: "Help and about";
+                            button-size: 34px;
+                            icon-size: 17px;
+                            show-background: true;
+                            active: root.help-menu-open;
+                            clicked => { root.toggle-help-menu(); }
+                        }
+
+                        if root.current-view == 0 : IconButton {
+                            icon: "folder";
+                            label: "Folder Menu";
+                            tooltip: "Open folders";
+                            button-size: 34px;
+                            icon-size: 17px;
+                            show-background: true;
+                            active: root.folder-menu-open;
+                            clicked => { root.toggle-folder-menu(); }
+                        }
+
+                        if root.current-view == 0 : IconButton {
+                            icon: "sliders";
+                            label: "Global Settings";
+                            tooltip: "Global settings (Ctrl+,)";
+                            button-size: 34px;
+                            icon-size: 17px;
+                            show-background: true;
+                            clicked => { root.open-settings-view(); }
+                        }
+
+                        if root.current-view == 0 : IconButton {
+                            icon: "download";
+                            label: "Import and Download Menu";
+                            tooltip: "Create, import, or refresh versions";
+                            button-size: 34px;
+                            icon-size: 17px;
+                            show-background: true;
+                            active: root.download-menu-open;
+                            clicked => { root.toggle-download-menu(); }
+                        }
+
+                        if root.current-view == 0 : IconButton {
+                            icon: "plus";
+                            label: "Create Instance";
+                            tooltip: "Create instance (Ctrl+N)";
+                            button-size: 36px;
+                            icon-size: 18px;
+                            button-radius: 18px;
+                            accent: true;
+                            clicked => { root.show-create-dialog(); }
+                        }
+                    }
+
                     Rectangle {
-                        x: 0px;
-                        y: 0px;
+                        x: 0;
+                        y: parent.height - 1px;
+                        width: parent.width;
+                        height: 1px;
+                        background: Theme.divider;
+                    }
+                }
+
+                // Main view surface.
+                Rectangle {
+                    vertical-stretch: 1;
+                    clip: true;
+                    background: Theme.bg-window;
+
+                    LauncherView {
+                        visible: root.current-view == 0;
+                        x: 0;
+                        y: 0;
+                        width: 100%;
+                        height: 100%;
+                        all-instances: root.all-instances;
+                        release-instances: root.release-instances;
+                        snapshot-instances: root.snapshot-instances;
+                        other-instances: root.other-instances;
+                        list-view: root.list-view;
+                        group-instances: root.group-instances;
+                        has-selection: root.selected-name != "";
+                        selected-name: root.selected-name;
+                        selected-version: root.selected-version;
+                        selected-type: root.selected-type;
+                        selected-loader: root.selected-loader;
+                        selected-status-text: root.selected-status-text;
+                        selected-last-played-text: root.selected-last-played-text;
+                        selected-playtime-text: root.selected-playtime-text;
+                        selected-icon-variant: root.selected-icon-variant;
+                        busy: root.busy;
+                        launching: root.launching;
+                        signed-in: root.signed-in;
+                        account-name: root.account-name;
+                        account-status: root.account-status;
+                        select-instance(name) => { root.select-instance-by-name(name); }
+                        activate-instance(name) => {
+                            root.select-instance-by-name(name);
+                            root.launch-instance();
+                        }
+                        navigate-instance(dx, dy) => { root.navigate-instance(dx, dy); }
+                        context-menu(name, x, y) => {
+                            root.close-all-menus();
+                            root.context-menu-name = name;
+                            root.context-menu-x = x;
+                            root.context-menu-y = y;
+                            root.context-menu-open = true;
+                        }
+                        launch-instance => { root.launch-instance(); }
+                        stop-launch => { root.cancel-task(); }
+                        launch-options-requested => {
+                            root.close-all-menus();
+                            root.launch-options-open = true;
+                        }
+                        open-editor => { root.open-editor-view(); }
+                        open-instance-folder => { root.open-instance-folder(); }
+                        export-instance => {
+                            root.close-all-menus();
+                            root.export-destination = "";
+                            root.export-dialog-open = true;
+                        }
+                        duplicate-instance => {
+                            root.close-all-menus();
+                            root.copy-target = "";
+                            root.duplicate-dialog-open = true;
+                        }
+                        create-shortcut => {
+                            root.close-all-menus();
+                            root.shortcut-destination = "";
+                            root.shortcut-dialog-open = true;
+                        }
+                        delete-instance => {
+                            root.close-all-menus();
+                            root.delete-dialog-open = true;
+                        }
+                        open-create-dialog => { root.show-create-dialog(); }
+                        open-import-dialog => { root.show-import-dialog(); }
+                        toggle-account-menu => { root.toggle-account-menu(); }
+                    }
+
+                    EditorView {
+                        visible: root.current-view == 1;
+                        x: 0;
+                        y: 0;
+                        width: 100%;
+                        height: 100%;
+                        has-selection: root.selected-name != "";
+                        instance-name: root.selected-name;
+                        version-id: root.selected-version;
+                        version-type: root.selected-type;
+                        loader: root.selected-loader;
+                        main-class: root.selected-main-class;
+                        assets-index-id: root.selected-assets-index-id;
+                        java-required: root.selected-java-required;
+                        status-text: root.selected-status-text;
+                        last-played-text: root.selected-last-played-text;
+                        playtime-text: root.selected-playtime-text;
+                        icon-variant: root.selected-icon-variant;
+                        section <=> root.editor-section;
+                        instance-java-path <=> root.instance-java-path;
+                        instance-jvm-args <=> root.instance-jvm-args;
+                        instance-window-width <=> root.instance-window-width;
+                        instance-window-height <=> root.instance-window-height;
+                        java-list: root.java-list;
+                        log-lines: root.log-lines;
+                        log-text <=> root.log-text;
+                        log-keep-updating <=> root.log-keep-updating;
+                        log-wrap-lines <=> root.log-wrap-lines;
+                        log-color-lines <=> root.log-color-lines;
+                        log-search-query <=> root.log-search-query;
+                        log-search-status <=> root.log-search-status;
+                        log-highlight-line: root.log-highlight-line;
+                        log-scroll-request <=> root.log-scroll-request;
+                        log-scroll-line <=> root.log-scroll-line;
+                        log-content-width-px: root.log-content-width-px;
+                        busy: root.busy;
+                        launching: root.launching;
+                        close-requested => { root.current-view = 0; root.close-all-menus(); }
+                        section-requested(section) => {
+                            root.editor-section = section;
+                            root.editor-section-changed(section);
+                        }
+                        launch-requested => { root.launch-instance(); }
+                        stop-requested => { root.cancel-task(); }
+                        launch-options-requested => {
+                            root.close-all-menus();
+                            root.launch-options-open = true;
+                        }
+                        save-settings-requested => { root.save-instance-settings(); }
+                        verify-requested => { root.verify-instance(); }
+                        log-find-next(query) => { root.log-find-next(query); }
+                        log-clear-requested => { root.clear-log(); }
+                        log-keep-updating-toggled(value) => { root.log-keep-updating = value; }
+                        log-wrap-toggled(value) => {
+                            root.log-wrap-lines = value;
+                            root.log-display-changed(root.log-wrap-lines, root.log-color-lines);
+                        }
+                        log-color-toggled(value) => {
+                            root.log-color-lines = value;
+                            root.log-display-changed(root.log-wrap-lines, root.log-color-lines);
+                        }
+                        log-view-width-changed(width) => { root.log-view-width-changed(width); }
+                    }
+
+                    SettingsView {
+                        visible: root.current-view == 2;
+                        x: 0;
+                        y: 0;
+                        width: 100%;
+                        height: 100%;
+                        section <=> root.settings-section;
+                        config-manifest-url <=> root.config-manifest-url;
+                        config-resource-url <=> root.config-resource-url;
+                        config-client-id <=> root.config-client-id;
+                        config-java-path <=> root.config-java-path;
+                        config-jvm-args <=> root.config-jvm-args;
+                        config-concurrency <=> root.config-concurrency;
+                        config-retries <=> root.config-retries;
+                        config-http-timeout <=> root.config-http-timeout;
+                        config-download-timeout <=> root.config-download-timeout;
+                        config-verify-on-launch <=> root.config-verify-on-launch;
+                        list-view <=> root.list-view;
+                        group-instances <=> root.group-instances;
+                        data-dir-text: root.data-dir-text;
+                        app-version: root.app-version;
+                        platform-text: root.platform-text;
+                        probed-java: root.probed-java;
+                        java-list: root.java-list;
+                        accounts: root.accounts;
+                        signed-in: root.signed-in;
+                        account-name: root.account-name;
+                        account-status: root.account-status;
+                        busy: root.busy;
+                        close-requested => { root.current-view = 0; root.close-all-menus(); }
+                        save-requested => { root.save-global-settings(); }
+                        refresh-java => { root.refresh-java(); }
+                        probe-java => { root.probe-java(); }
+                        set-global-java => { root.set-global-java(); }
+                        open-data-folder => { root.open-data-folder(); }
+                        open-instances-folder => { root.open-instances-folder(); }
+                        refresh-state => { root.refresh-state(); }
+                        refresh-versions => { root.refresh-versions(); }
+                        add-account => { root.add-account(); }
+                        account-select(uuid) => { root.account-select(uuid); }
+                        account-logout(uuid) => { root.account-logout(uuid); }
+                    }
+                }
+            }
+
+            // Status toast / progress.
+            if root.status-text != "" && root.status-text != "Ready" && !root.login-dialog-open : Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: parent.height - 48px;
+                width: min(parent.width - 36px, 580px);
+                height: 40px;
+                border-radius: 11px;
+                background: Theme.bg-elevated;
+                border-width: 1px;
+                border-color: Theme.border-strong;
+                drop-shadow-blur: 18px;
+                drop-shadow-color: #00000099;
+                drop-shadow-offset-y: 5px;
+
+                Rectangle {
+                    x: 0;
+                    y: parent.height - 3px;
+                    width: parent.width * (root.busy && root.progress-visible ? root.progress : 0);
+                    height: 2px;
+                    border-radius: 1px;
+                    background: Theme.accent;
+                }
+
+                HorizontalLayout {
+                    padding-left: 13px;
+                    padding-right: 6px;
+                    spacing: 8px;
+                    cross-axis-alignment: center;
+
+                    if root.busy : GlyphIcon {
+                        size: 14px;
+                        name: "refresh";
+                        tint: Theme.accent;
+                    }
+
+                    Text {
+                        text: root.status-text;
+                        color: Theme.text;
+                        font-size: 11px;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+
+                    if root.busy : IconButton {
+                        icon: "close";
+                        label: "Cancel Current Task";
+                        tooltip: "Cancel current task";
+                        button-size: 28px;
+                        icon-size: 12px;
+                        clicked => { root.cancel-task(); }
+                    }
+                }
+            }
+
+            // Shared backdrop for popup menus.
+            if root.menu-open : TouchArea {
+                x: 0;
+                y: 0;
+                width: 100%;
+                height: 100%;
+                clicked => { root.close-all-menus(); }
+            }
+
+            // Help menu.
+            if root.help-menu-open : MenuSurface {
+                x: root.width - 248px;
+                y: 53px;
+                surface-width: 218px;
+                surface-height: 112px;
+
+                MenuItem {
+                    label: "Keyboard Shortcuts";
+                    icon: "help";
+                    clicked => { root.close-all-menus(); root.shortcuts-dialog-open = true; }
+                }
+                MenuItem {
+                    label: "About Glyph";
+                    icon: "info";
+                    clicked => { root.close-all-menus(); root.about-dialog-open = true; }
+                }
+                MenuItem {
+                    label: "Account Settings";
+                    icon: "user";
+                    clicked => { root.close-all-menus(); root.current-view = 2; root.settings-section = "accounts"; }
+                }
+            }
+
+            // Folder menu.
+            if root.folder-menu-open : MenuSurface {
+                x: root.width - 258px;
+                y: 53px;
+                surface-width: 228px;
+                surface-height: 112px;
+
+                MenuItem {
+                    label: "Open Data Folder";
+                    icon: "folder-open";
+                    clicked => { root.close-all-menus(); root.open-data-folder(); }
+                }
+                MenuItem {
+                    label: "Open Instances Folder";
+                    icon: "folder";
+                    clicked => { root.close-all-menus(); root.open-instances-folder(); }
+                }
+                MenuItem {
+                    label: "Open Selected Instance";
+                    icon: "folder-open";
+                    enabled: root.selected-name != "" && !root.busy;
+                    clicked => { root.close-all-menus(); root.open-instance-folder(); }
+                }
+            }
+
+            // Import/download menu.
+            if root.download-menu-open : MenuSurface {
+                x: root.width - 250px;
+                y: 53px;
+                surface-width: 220px;
+                surface-height: 112px;
+
+                MenuItem {
+                    label: "Create Instance";
+                    icon: "plus";
+                    shortcut: "Ctrl+N";
+                    clicked => { root.close-all-menus(); root.show-create-dialog(); }
+                }
+                MenuItem {
+                    label: "Import Instance";
+                    icon: "download";
+                    shortcut: "Ctrl+I";
+                    clicked => { root.close-all-menus(); root.show-import-dialog(); }
+                }
+                MenuItem {
+                    label: "Refresh Versions";
+                    icon: "refresh";
+                    enabled: !root.busy;
+                    clicked => { root.close-all-menus(); root.refresh-versions(); }
+                }
+            }
+
+            // Account dropdown above the bottom-left selector.
+            if root.account-menu-open : MenuSurface {
+                x: 18px;
+                y: root.height - 70px - self.height;
+                surface-width: 292px;
+                surface-height: root.accounts.length == 0 ? 108px : min(360px, 112px + root.accounts.length * 40px);
+
+                Rectangle {
+                    height: 20px;
+                    background: transparent;
+
+                    Text {
+                        x: 8px;
+                        y: 0;
+                        width: parent.width - 16px;
                         height: parent.height;
-                        width: parent.width * root.progress;
-                        border-radius: 6px;
-                        background: Palette.accent-background;
+                        text: "Microsoft Accounts";
+                        color: Theme.text-faint;
+                        font-size: 9px;
+                        font-weight: 600;
+                        vertical-alignment: center;
                     }
                 }
-            }
-        }
 
-        Rectangle {
-            height: 42px;
-            background: Palette.alternate-background;
-            HorizontalLayout {
-                padding-left: 12px;
-                padding-right: 12px;
-                spacing: 6px;
-                Button {
-                    text: "Instances";
-                    primary: root.current-tab == 0;
-                    clicked => { root.current-tab = 0; }
-                }
-                Button {
-                    text: "Create";
-                    primary: root.current-tab == 1;
-                    clicked => { root.current-tab = 1; }
-                }
-                Button {
-                    text: "Java";
-                    primary: root.current-tab == 2;
-                    clicked => { root.current-tab = 2; }
-                }
-                Button {
-                    text: "Settings";
-                    primary: root.current-tab == 3;
-                    clicked => { root.current-tab = 3; }
-                }
-                Button {
-                    text: "Logs";
-                    primary: root.current-tab == 4;
-                    clicked => { root.current-tab = 4; }
-                }
-                Text {
-                    text: root.data-dir-text;
-                    color: Palette.alternate-foreground;
-                    horizontal-stretch: 1;
-                    horizontal-alignment: right;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-            }
-        }
-
-        HorizontalLayout {
-            padding: 12px;
-            spacing: 12px;
-            vertical-stretch: 1;
-
-            Rectangle {
-                width: 270px;
-                background: Palette.alternate-background;
-                border-radius: 8px;
-                border-width: 1px;
-                border-color: Palette.border;
-                VerticalLayout {
-                    padding: 10px;
-                    spacing: 8px;
-                    Text {
-                        text: "Instances";
-                        font-size: 16px;
-                        font-weight: 700;
-                        color: Palette.alternate-foreground;
-                    }
-                    Button {
-                        text: "New Instance";
-                        clicked => { root.current-tab = 1; }
-                    }
-                    ListView {
-                        min-height: 180px;
-                        vertical-stretch: 1;
-                        for item[idx] in root.instances : Button {
-                            height: 36px;
-                            text: idx == root.selected-instance ? "● " + item.name : item.name;
-                            clicked => { root.select-instance(idx); }
-                        }
+                for account in root.accounts : Rectangle {
+                    height: 40px;
+                    border-radius: 7px;
+                    background: account-touch.has-hover ? Theme.bg-elevated-hover
+                        : account.active ? Theme.accent.with-alpha(0.1) : transparent;
+                    accessible-role: button;
+                    accessible-label: "Switch to account " + account.name;
+                    accessible-description: account.status;
+                    accessible-enabled: !account.active && !root.busy;
+                    accessible-action-default => { if (!account.active && !root.busy) { root.close-all-menus(); root.account-select(account.uuid); } }
+                    Avatar {
+                        x: 6px;
+                        y: (parent.height - self.height) / 2;
+                        avatar-size: 25px;
+                        muted: !account.active;
                     }
                     Text {
-                        text: root.instances.length == 0 ? "No instances yet." : root.instances.length + " instance(s)";
-                        color: Palette.alternate-foreground;
-                        font-size: 12px;
+                        x: 39px;
+                        y: 5px;
+                        width: parent.width - 78px;
+                        height: 16px;
+                        text: account.name;
+                        color: account.active ? Theme.accent : Theme.text;
+                        font-size: 11px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        overflow: elide;
                     }
+                    Text {
+                        x: 39px;
+                        y: 21px;
+                        width: parent.width - 78px;
+                        height: 14px;
+                        text: account.status;
+                        color: Theme.text-faint;
+                        font-size: 8px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    if account.active : GlyphIcon {
+                        x: parent.width - 24px;
+                        y: (parent.height - self.height) / 2;
+                        size: 12px;
+                        name: "check";
+                        tint: Theme.accent;
+                    }
+                    account-touch := TouchArea {
+                        width: 100%;
+                        height: 100%;
+                        enabled: !account.active && !root.busy;
+                        mouse-cursor: pointer;
+                        clicked => { root.close-all-menus(); root.account-select(account.uuid); }
+                    }
+                }
+
+                if root.accounts.length > 0 : Rectangle { height: 1px; background: Theme.divider; }
+
+                MenuItem {
+                    label: root.signed-in ? "Add Another Account" : "Add Account";
+                    icon: "login";
+                    enabled: !root.busy;
+                    clicked => { root.close-all-menus(); root.add-account(); }
+                }
+                MenuItem {
+                    label: "Manage Accounts";
+                    icon: "sliders";
+                    clicked => { root.close-all-menus(); root.current-view = 2; root.settings-section = "accounts"; }
                 }
             }
 
-            Rectangle {
-                horizontal-stretch: 1;
-                background: Palette.alternate-background;
-                border-radius: 8px;
-                border-width: 1px;
-                border-color: Palette.border;
-                VerticalLayout {
-                    padding: 12px;
-                    spacing: 8px;
+            // Instance context menu.
+            if root.context-menu-open : MenuSurface {
+                x: min(root.width - 222px, max(8px, root.context-menu-x));
+                y: min(root.height - 250px, max(54px, root.context-menu-y));
+                surface-width: 214px;
+                surface-height: 238px;
 
-                    if root.current-tab == 0 : VerticalLayout {
-                        spacing: 8px;
-                        alignment: start;
-                        Text {
-                            text: "Instance";
-                            font-size: 18px;
-                            font-weight: 700;
-                            color: Palette.alternate-foreground;
-                        }
-                        if root.selected-instance < 0 : Text {
-                            text: "Select an instance from the sidebar, create a new one, or import a Glyph instance directory.";
-                            color: Palette.alternate-foreground;
-                            wrap: word-wrap;
-                        }
-                        if root.selected-instance >= 0 : VerticalLayout {
-                            spacing: 6px;
-                            alignment: start;
-                            Text {
-                                text: root.selected-instance-name + "  ·  Minecraft " + root.selected-instance-version;
-                                font-size: 16px;
-                                font-weight: 600;
-                                color: Palette.alternate-foreground;
-                            }
-                            Text {
-                                text: "Main class: " + root.selected-instance-main;
-                                color: Palette.alternate-foreground;
-                            }
-                            Text {
-                                text: "Java: " + (root.instance-java-path == "" ? "automatic discovery" : root.instance-java-path);
-                                color: Palette.alternate-foreground;
-                                overflow: elide;
-                            }
-                            Text {
-                                text: "Required Java: " + root.selected-instance-required-java + "+";
-                                color: Palette.alternate-foreground;
-                            }
-                            HorizontalLayout {
-                                spacing: 8px;
-                                Text {
-                                    text: "Quick play server:";
-                                    vertical-alignment: center;
-                                    color: Palette.alternate-foreground;
-                                }
-                                LineEdit { height: 34px;
-                                    text <=> root.quick-server;
-                                    placeholder-text: "host[:port]";
-                                    horizontal-stretch: 1;
-                                }
-                                Text {
-                                    text: "World:";
-                                    vertical-alignment: center;
-                                    color: Palette.alternate-foreground;
-                                }
-                                LineEdit { height: 34px;
-                                    text <=> root.quick-world;
-                                    placeholder-text: "world folder";
-                                    horizontal-stretch: 1;
-                                }
-                            }
-                            HorizontalLayout {
-                                spacing: 8px;
-                                Button {
-                                    text: "Verify Instance";
-                                    enabled: !root.busy;
-                                    clicked => { root.verify-instance(); }
-                                }
-                                Button {
-                                    text: "Preview Launch";
-                                    enabled: !root.busy;
-                                    clicked => { root.preview-launch(); }
-                                }
-                                Button {
-                                    text: "Launch Minecraft";
-                                    primary: true;
-                                    enabled: !root.busy;
-                                    clicked => { root.launch-instance(); }
-                                }
-                                Button {
-                                    text: "Load Latest Log";
-                                    enabled: !root.busy;
-                                    clicked => { root.load-logs(); }
-                                }
-                            }
-                            HorizontalLayout {
-                                spacing: 8px;
-                                Text {
-                                    text: "Copy to:";
-                                    vertical-alignment: center;
-                                    color: Palette.alternate-foreground;
-                                }
-                                LineEdit { height: 34px;
-                                    text <=> root.copy-target;
-                                    placeholder-text: "new instance name";
-                                    horizontal-stretch: 1;
-                                }
-                                Button {
-                                    text: "Copy Instance";
-                                    enabled: !root.busy;
-                                    clicked => { root.copy-instance(); }
-                                }
-                            }
-                            HorizontalLayout {
-                                spacing: 8px;
-                                if !root.delete-armed : Button {
-                                    text: "Delete Instance";
-                                    enabled: !root.busy;
-                                    clicked => { root.delete-armed = true; }
-                                }
-                                if root.delete-armed : Button {
-                                    text: "Confirm Delete";
-                                    enabled: !root.busy;
-                                    clicked => { root.confirm-delete(); root.delete-armed = false; }
-                                }
-                                if root.delete-armed : Button {
-                                    text: "Cancel Delete";
-                                    clicked => { root.delete-armed = false; }
-                                }
-                            }
-                        }
-                        Rectangle { height: 1px; background: Palette.border; }
-                        Text {
-                            text: "Import Glyph instance directory";
-                            font-weight: 600;
-                            color: Palette.alternate-foreground;
-                        }
-                        HorizontalLayout {
-                            spacing: 8px;
-                            LineEdit { height: 34px;
-                                text <=> root.import-name;
-                                placeholder-text: "new instance name";
-                            }
-                            LineEdit { height: 34px;
-                                text <=> root.import-path;
-                                placeholder-text: "/path/to/instance";
-                                horizontal-stretch: 1;
-                            }
-                            Button {
-                                text: "Import Instance";
-                                enabled: !root.busy;
-                                clicked => { root.import-instance(); }
-                            }
-                        }
-                    }
-
-                    if root.current-tab == 1 : VerticalLayout {
-                        spacing: 8px;
-                        alignment: start;
-                        Text {
-                            text: "Create Instance";
-                            font-size: 18px;
-                            font-weight: 700;
-                            color: Palette.alternate-foreground;
-                        }
-                        HorizontalLayout {
-                            spacing: 8px;
-                            Text {
-                                text: "Name:";
-                                vertical-alignment: center;
-                                color: Palette.alternate-foreground;
-                            }
-                            LineEdit { height: 34px;
-                                text <=> root.new-instance-name;
-                                placeholder-text: "instance name";
-                                width: 200px;
-                            }
-                            Text {
-                                text: "Java (optional):";
-                                vertical-alignment: center;
-                                color: Palette.alternate-foreground;
-                            }
-                            LineEdit { height: 34px;
-                                text <=> root.create-java-path;
-                                placeholder-text: "auto-discover or /path/to/java";
-                                horizontal-stretch: 1;
-                            }
-                            Button {
-                                text: "Create Instance";
-                                primary: true;
-                                enabled: !root.busy;
-                                clicked => { root.create-instance(); }
-                            }
-                        }
-                        Text {
-                            text: "Selected version: " + (root.create-version == "" ? "(choose a version below)" : root.create-version);
-                            font-weight: 600;
-                            color: Palette.alternate-foreground;
-                        }
-                        HorizontalLayout {
-                            spacing: 8px;
-                            LineEdit { height: 34px;
-                                text <=> root.version-filter;
-                                placeholder-text: "Filter versions by id";
-                                horizontal-stretch: 1;
-                                edited(text) => { root.version-filter-changed(text); }
-                            }
-                            CheckBox {
-                                text: "Release only";
-                                checked <=> root.release-only;
-                                toggled => { root.version-type-changed(root.release-only); }
-                            }
-                            Button {
-                                text: "Refresh Versions";
-                                enabled: !root.busy;
-                                clicked => { root.refresh-versions(); }
-                            }
-                        }
-                        if root.versions.length == 0 : Text {
-                            text: "No cached versions. Click Refresh Versions to fetch the manifest.";
-                            color: Palette.alternate-foreground;
-                        }
-                        ListView {
-                            min-height: 280px;
-                            vertical-stretch: 1;
-                            for item in root.versions : Button {
-                                height: 32px;
-                                text: item.id + "  ·  " + item.kind;
-                                clicked => { root.select-version(item.id); }
-                            }
-                        }
-                    }
-
-                    if root.current-tab == 2 : VerticalLayout {
-                        spacing: 8px;
-                        alignment: start;
-                        Text {
-                            text: "Java Manager";
-                            font-size: 18px;
-                            font-weight: 700;
-                            color: Palette.alternate-foreground;
-                        }
-                        Text {
-                            text: "Detected runtimes and custom Java path. Automatic JDK downloads are planned for M4.";
-                            color: Palette.alternate-foreground;
-                        }
-                        HorizontalLayout {
-                            spacing: 8px;
-                            LineEdit { height: 34px;
-                                text <=> root.custom-java-path;
-                                placeholder-text: "/path/to/java or select a runtime below";
-                                horizontal-stretch: 1;
-                            }
-                            Button {
-                                text: "Probe Java";
-                                enabled: !root.busy;
-                                clicked => { root.probe-java(); }
-                            }
-                            Button {
-                                text: "Refresh Java";
-                                enabled: !root.busy;
-                                clicked => { root.refresh-java(); }
-                            }
-                        }
-                        Text {
-                            text: root.probed-java == "" ? "No custom Java probed yet." : root.probed-java;
-                            color: Palette.alternate-foreground;
-                            wrap: word-wrap;
-                        }
-                        HorizontalLayout {
-                            spacing: 8px;
-                            Button {
-                                text: "Set Global Java";
-                                enabled: !root.busy && root.custom-java-path != "";
-                                clicked => { root.set-global-java(); }
-                            }
-                            Button {
-                                text: "Use Java for Instance";
-                                enabled: !root.busy && root.custom-java-path != "" && root.selected-instance >= 0;
-                                clicked => { root.use-java-for-instance(); }
-                            }
-                        }
-                        ListView {
-                            min-height: 300px;
-                            vertical-stretch: 1;
-                            for item in root.java-list : Button {
-                                height: 34px;
-                                text: "Java " + item.major + "  ·  " + item.version + "  ·  " + item.path;
-                                clicked => {
-                                    root.custom-java-path = item.path;
-                                    root.probe-java();
-                                }
-                            }
-                        }
-                    }
-
-                    if root.current-tab == 3 : ScrollView {
-                        VerticalLayout {
-                            spacing: 8px;
-                            alignment: start;
-                            Text {
-                                text: "Instance Settings";
-                                font-size: 18px;
-                                font-weight: 700;
-                                color: Palette.alternate-foreground;
-                            }
-                            if root.selected-instance < 0 : Text {
-                                text: "Select an instance to edit its Java, JVM args, and window size.";
-                                color: Palette.alternate-foreground;
-                            }
-                            if root.selected-instance >= 0 : VerticalLayout {
-                                spacing: 6px;
-                                alignment: start;
-                                Text {
-                                    text: root.selected-instance-name;
-                                    font-weight: 600;
-                                    color: Palette.alternate-foreground;
-                                }
-                                HorizontalLayout {
-                                    spacing: 8px;
-                                    Text {
-                                        text: "Java path:";
-                                        width: 130px;
-                                        vertical-alignment: center;
-                                        color: Palette.alternate-foreground;
-                                    }
-                                    LineEdit { height: 34px;
-                                        text <=> root.instance-java-path;
-                                        placeholder-text: "empty = automatic discovery";
-                                        horizontal-stretch: 1;
-                                    }
-                                }
-                                Text {
-                                    text: "Instance JVM args (one per line; empty uses global/default):";
-                                    color: Palette.alternate-foreground;
-                                }
-                                TextEdit {
-                                    text <=> root.instance-jvm-args;
-                                    height: 120px;
-                                }
-                                HorizontalLayout {
-                                    spacing: 8px;
-                                    Text {
-                                        text: "Width:";
-                                        vertical-alignment: center;
-                                        color: Palette.alternate-foreground;
-                                    }
-                                    LineEdit { height: 34px;
-                                        text <=> root.instance-width;
-                                        width: 100px;
-                                    }
-                                    Text {
-                                        text: "Height:";
-                                        vertical-alignment: center;
-                                        color: Palette.alternate-foreground;
-                                    }
-                                    LineEdit { height: 34px;
-                                        text <=> root.instance-height;
-                                        width: 100px;
-                                    }
-                                    Button {
-                                        text: "Save Instance Settings";
-                                        enabled: !root.busy;
-                                        clicked => { root.save-instance-settings(); }
-                                    }
-                                }
-                            }
-                            Rectangle { height: 1px; background: Palette.border; }
-                            Text {
-                                text: "Global Settings";
-                                font-size: 18px;
-                                font-weight: 700;
-                                color: Palette.alternate-foreground;
-                            }
-                            HorizontalLayout {
-                                spacing: 8px;
-                                Text {
-                                    text: "Manifest URL:";
-                                    width: 150px;
-                                    vertical-alignment: center;
-                                    color: Palette.alternate-foreground;
-                                }
-                                LineEdit { height: 34px;
-                                    text <=> root.config-manifest-url;
-                                    horizontal-stretch: 1;
-                                }
-                            }
-                            HorizontalLayout {
-                                spacing: 8px;
-                                Text {
-                                    text: "Resources URL:";
-                                    width: 150px;
-                                    vertical-alignment: center;
-                                    color: Palette.alternate-foreground;
-                                }
-                                LineEdit { height: 34px;
-                                    text <=> root.config-resource-url;
-                                    horizontal-stretch: 1;
-                                }
-                            }
-                            HorizontalLayout {
-                                spacing: 8px;
-                                Text {
-                                    text: "Microsoft client ID:";
-                                    width: 150px;
-                                    vertical-alignment: center;
-                                    color: Palette.alternate-foreground;
-                                }
-                                LineEdit { height: 34px;
-                                    text <=> root.config-client-id;
-                                    placeholder-text: "Entra public client GUID for login";
-                                    horizontal-stretch: 1;
-                                }
-                            }
-                            HorizontalLayout {
-                                spacing: 8px;
-                                Text {
-                                    text: "Global Java path:";
-                                    width: 150px;
-                                    vertical-alignment: center;
-                                    color: Palette.alternate-foreground;
-                                }
-                                LineEdit { height: 34px;
-                                    text <=> root.config-java-path;
-                                    placeholder-text: "empty = automatic discovery";
-                                    horizontal-stretch: 1;
-                                }
-                            }
-                            Text {
-                                text: "Global JVM args (one per line; used when instance args are empty):";
-                                color: Palette.alternate-foreground;
-                            }
-                            TextEdit {
-                                text <=> root.config-jvm-args;
-                                height: 100px;
-                            }
-                            HorizontalLayout {
-                                spacing: 8px;
-                                Text {
-                                    text: "Concurrency:";
-                                    vertical-alignment: center;
-                                    color: Palette.alternate-foreground;
-                                }
-                                LineEdit { height: 34px; text <=> root.config-concurrency; width: 70px; }
-                                Text {
-                                    text: "Retries:";
-                                    vertical-alignment: center;
-                                    color: Palette.alternate-foreground;
-                                }
-                                LineEdit { height: 34px; text <=> root.config-retries; width: 70px; }
-                                Text {
-                                    text: "HTTP timeout:";
-                                    vertical-alignment: center;
-                                    color: Palette.alternate-foreground;
-                                }
-                                LineEdit { height: 34px; text <=> root.config-http-timeout; width: 70px; }
-                                Text {
-                                    text: "Download timeout:";
-                                    vertical-alignment: center;
-                                    color: Palette.alternate-foreground;
-                                }
-                                LineEdit { height: 34px; text <=> root.config-download-timeout; width: 70px; }
-                            }
-                            HorizontalLayout {
-                                spacing: 12px;
-                                CheckBox {
-                                    text: "Verify files before launch";
-                                    checked <=> root.config-verify-on-launch;
-                                }
-                                Button {
-                                    text: "Save Global Settings";
-                                    enabled: !root.busy;
-                                    clicked => { root.save-global-settings(); }
-                                }
-                            }
-                        }
-                    }
-
-                    if root.current-tab == 4 : VerticalLayout {
-                        spacing: 8px;
-                        alignment: start;
-                        HorizontalLayout {
-                            spacing: 8px;
-                            Text {
-                                text: "Log Viewer";
-                                font-size: 18px;
-                                font-weight: 700;
-                                horizontal-stretch: 1;
-                                color: Palette.alternate-foreground;
-                            }
-                            Button {
-                                text: "Load Latest Log";
-                                enabled: !root.busy && root.selected-instance >= 0;
-                                clicked => { root.load-logs(); }
-                            }
-                            Button {
-                                text: "Clear Log";
-                                clicked => { root.clear-log(); }
-                            }
-                        }
-                        Text {
-                            text: "Streaming launch output is redacted before display or persistence. Sign-in remains the `glyph login` device-code flow.";
-                            color: Palette.alternate-foreground;
-                            wrap: word-wrap;
-                        }
-                        TextEdit {
-                            text <=> root.log-text;
-                            read-only: true;
-                            height: 500px;
-                            font-family: "monospace";
-                        }
-                    }
+                MenuItem {
+                    label: "Launch";
+                    icon: "play";
+                    shortcut: "Enter";
+                    enabled: !root.busy && !root.launching;
+                    clicked => { root.close-all-menus(); root.launch-instance(); }
                 }
+                MenuItem {
+                    label: "Edit Instance";
+                    icon: "pencil";
+                    shortcut: "Ctrl+E";
+                    clicked => { root.close-all-menus(); root.open-editor-view(); }
+                }
+                MenuItem {
+                    label: "Open Folder";
+                    icon: "folder-open";
+                    clicked => { root.close-all-menus(); root.open-instance-folder(); }
+                }
+                MenuItem {
+                    label: "Duplicate";
+                    icon: "duplicate";
+                    clicked => { root.close-all-menus(); root.copy-target = ""; root.duplicate-dialog-open = true; }
+                }
+                MenuItem {
+                    label: "Export";
+                    icon: "export";
+                    clicked => { root.close-all-menus(); root.export-destination = ""; root.export-dialog-open = true; }
+                }
+                MenuItem {
+                    label: "Create Shortcut";
+                    icon: "shortcut";
+                    clicked => { root.close-all-menus(); root.shortcut-destination = ""; root.shortcut-dialog-open = true; }
+                }
+                MenuItem {
+                    label: "Delete";
+                    icon: "trash";
+                    danger: true;
+                    clicked => { root.close-all-menus(); root.delete-dialog-open = true; }
+                }
+            }
+
+            // Modal dialogs.
+            if root.create-dialog-open : CreateInstanceDialog {
+                x: 0;
+                y: 0;
+                width: 100%;
+                height: 100%;
+                new-name <=> root.new-instance-name;
+                create-version <=> root.create-version;
+                create-java-path <=> root.create-java-path;
+                version-filter <=> root.version-filter;
+                release-only <=> root.release-only;
+                versions: root.versions;
+                busy: root.busy;
+                close-requested => { root.create-dialog-open = false; }
+                create-requested => { root.create-instance(); }
+                select-version(id) => { root.select-version(id); }
+                version-filter-changed(text) => { root.version-filter-changed(text); }
+                release-only-changed(value) => { root.release-only-changed(value); }
+                refresh-versions => { root.refresh-versions(); }
+            }
+
+            if root.import-dialog-open : ImportInstanceDialog {
+                x: 0;
+                y: 0;
+                width: 100%;
+                height: 100%;
+                import-name <=> root.import-name;
+                import-source <=> root.import-path;
+                busy: root.busy;
+                close-requested => { root.import-dialog-open = false; }
+                import-requested => { root.import-instance(); }
+            }
+
+            if root.duplicate-dialog-open : DuplicateInstanceDialog {
+                x: 0;
+                y: 0;
+                width: 100%;
+                height: 100%;
+                source-name: root.selected-name;
+                copy-target <=> root.copy-target;
+                busy: root.busy;
+                close-requested => { root.duplicate-dialog-open = false; }
+                duplicate-requested => { root.copy-instance(); }
+            }
+
+            if root.export-dialog-open : ExportInstanceDialog {
+                x: 0;
+                y: 0;
+                width: 100%;
+                height: 100%;
+                source-name: root.selected-name;
+                export-destination <=> root.export-destination;
+                busy: root.busy;
+                close-requested => { root.export-dialog-open = false; }
+                export-requested => { root.export-instance-submit(); }
+            }
+
+            if root.shortcut-dialog-open : ShortcutInstanceDialog {
+                x: 0;
+                y: 0;
+                width: 100%;
+                height: 100%;
+                source-name: root.selected-name;
+                shortcut-destination <=> root.shortcut-destination;
+                busy: root.busy;
+                close-requested => { root.shortcut-dialog-open = false; }
+                shortcut-requested => { root.create-shortcut-submit(); }
+            }
+
+            if root.delete-dialog-open : DeleteInstanceDialog {
+                x: 0;
+                y: 0;
+                width: 100%;
+                height: 100%;
+                instance-name: root.selected-name;
+                busy: root.busy;
+                close-requested => { root.delete-dialog-open = false; }
+                delete-requested => { root.confirm-delete(); }
+            }
+
+            if root.launch-options-open : LaunchOptionsDialog {
+                x: 0;
+                y: 0;
+                width: 100%;
+                height: 100%;
+                instance-name: root.selected-name;
+                quick-server <=> root.quick-server;
+                quick-world <=> root.quick-world;
+                busy: root.busy;
+                launching: root.launching;
+                close-requested => { root.launch-options-open = false; }
+                preview-requested => { root.launch-options-open = false; root.preview-launch(); }
+                verify-requested => { root.launch-options-open = false; root.verify-instance(); }
+                launch-requested => { root.launch-options-open = false; root.launch-instance(); }
+            }
+
+            if root.login-dialog-open : LoginDialog {
+                x: 0;
+                y: 0;
+                width: 100%;
+                height: 100%;
+                login-uri: root.login-uri;
+                login-code: root.login-code;
+                status-text: root.status-text;
+                busy: root.busy;
+                close-requested => {
+                    if root.busy { root.cancel-task(); }
+                    root.login-dialog-open = false;
+                }
+                cancel-requested => {
+                    if root.busy { root.cancel-task(); }
+                    root.login-dialog-open = false;
+                }
+                open-url-requested => { root.open-login-url(); }
+            }
+
+            if root.shortcuts-dialog-open : ShortcutsDialog {
+                x: 0;
+                y: 0;
+                width: 100%;
+                height: 100%;
+                close-requested => { root.shortcuts-dialog-open = false; }
+            }
+
+            if root.about-dialog-open : AboutDialog {
+                x: 0;
+                y: 0;
+                width: 100%;
+                height: 100%;
+                app-version: root.app-version;
+                close-requested => { root.about-dialog-open = false; }
             }
         }
     }
+
+    init => {
+        global-focus.focus();
+    }
+
+    Timer {
+        interval: 80ms;
+        running: root.initial-focus-needed;
+        triggered => {
+            root.initial-focus-needed = false;
+            global-focus.focus();
+        }
+    }
+
+    property <bool> initial-focus-needed: true;
 }

@@ -14,6 +14,8 @@ pub fn defaults(data_dir) {
         "microsoft_client_id": "",
         "jvm_args": [],
         "verify_on_launch": true,
+        "ui_instance_view": "grid",
+        "ui_group_instances": true,
     }
 }
 
@@ -85,6 +87,16 @@ pub fn load(data_dir) {
         }
         config["verify_on_launch"] = value;
     }
+    if parsed.contains_key("ui_instance_view") {
+        config["ui_instance_view"] = util::req_str(parsed, "ui_instance_view")?;
+    }
+    if parsed.contains_key("ui_group_instances") {
+        let value = util::field(parsed, "ui_group_instances")?;
+        if !(value is bool) {
+            return Err("config field 'ui_group_instances' must be a boolean");
+        }
+        config["ui_group_instances"] = value;
+    }
     if parsed.contains_key("jvm_args") {
         let args = util::req_vec(parsed, "jvm_args")?;
         let copy = [];
@@ -153,6 +165,14 @@ pub fn validate(config) {
             return Err("config field 'microsoft_client_id' must be empty or an Entra application (client) ID in GUID form");
         }
     }
+    let ui_view = util::req_str(config, "ui_instance_view")?;
+    if ui_view != "grid" && ui_view != "list" {
+        return Err("config field 'ui_instance_view' must be 'grid' or 'list'");
+    }
+    let ui_group = util::field(config, "ui_group_instances")?;
+    if !(ui_group is bool) {
+        return Err("config field 'ui_group_instances' must be a boolean");
+    }
     Ok(true)
 }
 
@@ -169,6 +189,8 @@ pub fn save(data_dir, config) {
         "microsoft_client_id": config["microsoft_client_id"],
         "jvm_args": config["jvm_args"],
         "verify_on_launch": config["verify_on_launch"],
+        "ui_instance_view": config["ui_instance_view"],
+        "ui_group_instances": config["ui_group_instances"],
     };
     let text = match toml::to_string(stored) {
         Ok(value) => value,
@@ -190,6 +212,8 @@ fn update_key_allowed(key) {
         "microsoft_client_id" => true,
         "jvm_args" => true,
         "verify_on_launch" => true,
+        "ui_instance_view" => true,
+        "ui_group_instances" => true,
         _ => false,
     }
 }

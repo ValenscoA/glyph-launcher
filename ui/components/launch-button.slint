@@ -1,0 +1,79 @@
+// Prominent hexagonal launch control. GPL-3.0-only.
+import { Theme } from "../theme.slint";
+import { GlyphIcon } from "icon.slint";
+
+export component LaunchButton inherits Rectangle {
+    in property <string> label: "Launch";
+    in property <string> tooltip: "";
+    in property <bool> enabled: true;
+    in property <bool> running: false;
+    in property <length> button-size: 68px;
+
+    callback clicked();
+
+    width: root.button-size;
+    height: root.button-size;
+    background: transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-description: root.running ? "Minecraft is running" : "";
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { touch.clicked(); } }
+    forward-focus: focus-scope;
+
+    focus-scope := FocusScope {
+        x: 0;
+        y: 0;
+        width: 0;
+        height: 0;
+        key-pressed(event) => {
+            if (event.text == Key.Space || event.text == Key.Return) {
+                if (root.enabled) {
+                    root.clicked();
+                }
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    Path {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        viewbox-width: 64;
+        viewbox-height: 64;
+        commands: "M 29 4 Q 32 2.6 35 4 L 57 16.5 Q 60 18.2 60 21.5 L 60 42.5 Q 60 45.8 57 47.5 L 35 60 Q 32 61.4 29 60 L 7 47.5 Q 4 45.8 4 42.5 L 4 21.5 Q 4 18.2 7 16.5 Z";
+        fill: !root.enabled ? Theme.accent.with-alpha(0.35)
+            : touch.pressed ? Theme.accent-pressed
+            : touch.has-hover ? Theme.accent-hover
+            : Theme.accent;
+        stroke: focus-scope.has-focus ? Theme.text.with-alpha(0.75) : transparent;
+        stroke-width: 1.6px;
+        animate fill { duration: 110ms; easing: ease-out; }
+    }
+
+    GlyphIcon {
+        x: (parent.width - self.width) / 2 + 2px;
+        y: (parent.height - self.height) / 2;
+        size: root.button-size * 0.40;
+        name: root.running ? "stop" : "play";
+        tint: root.enabled ? Theme.text-on-accent : Theme.text-on-accent.with-alpha(0.5);
+    }
+
+    touch := TouchArea {
+        width: 100%;
+        height: 100%;
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            focus-scope.focus();
+            root.clicked();
+        }
+    }
+
+    if root.tooltip != "" : Tooltip {
+        text: @markdown("\{root.tooltip}");
+    }
+}

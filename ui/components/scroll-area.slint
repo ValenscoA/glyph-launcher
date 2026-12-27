@@ -1,0 +1,139 @@
+// Themeable scroll area built on Slint's Flickable. GPL-3.0-only.
+import { Theme } from "../theme.slint";
+
+component ScrollBar inherits Rectangle {
+    in property <bool> enabled: true;
+    in property <bool> horizontal: false;
+    in property <length> maximum: 0px;
+    in property <length> page-size: 0px;
+    in-out property <length> value: 0px;
+    in property <ScrollBarPolicy> policy: ScrollBarPolicy.as-needed;
+
+    callback scrolled();
+
+    property <length> track-margin: 3px;
+    property <length> track-size: root.horizontal ? root.width - 2 * root.track-margin : root.height - 2 * root.track-margin;
+    property <length> thumb-size: root.maximum <= 0px ? 0px
+        : root.horizontal ? max(30px, min(root.width, root.track-size * root.page-size / (root.maximum + root.page-size)))
+        : max(30px, min(root.height, root.track-size * root.page-size / (root.maximum + root.page-size)));
+
+    visible: (root.policy == ScrollBarPolicy.always-on) || (root.policy == ScrollBarPolicy.as-needed && root.maximum > 0px);
+    background: transparent;
+    opacity: 0.86;
+
+    Rectangle {
+        x: root.horizontal ? 0 : (parent.width - self.width) / 2;
+        y: root.horizontal ? (parent.height - self.height) / 2 : 0;
+        width: root.horizontal ? parent.width : 4px;
+        height: root.horizontal ? 4px : parent.height;
+        border-radius: 2px;
+        background: Theme.bg-pressed.with-alpha(0.55);
+        clip: true;
+
+        Rectangle {
+            x: !root.horizontal ? 0 : root.track-margin + (root.track-size - self.width) * (-root.value / max(1px, root.maximum));
+            y: root.horizontal ? 0 : root.track-margin + (root.track-size - self.height) * (-root.value / max(1px, root.maximum));
+            width: root.horizontal ? root.thumb-size : parent.width;
+            height: root.horizontal ? parent.height : root.thumb-size;
+            border-radius: 2px;
+            background: touch.has-hover || touch.pressed ? Theme.accent : Theme.text-faint;
+            animate background { duration: 110ms; easing: ease-out; }
+        }
+    }
+
+    touch := TouchArea {
+        width: 100%;
+        height: 100%;
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        property <{start-value: length, start-x: length, start-y: length}> drag-start;
+
+        pointer-event(event) => {
+            if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
+                touch.drag-start = { start-value: root.value, start-x: touch.mouse-x, start-y: touch.mouse-y };
+            }
+        }
+
+        moved => {
+            if (root.enabled && touch.pressed) {
+                let available = root.horizontal ? root.track-size - root.thumb-size : root.track-size - root.thumb-size;
+                if available > 0px {
+                    let delta = root.horizontal ? (touch.mouse-x - touch.drag-start.start-x) : (touch.mouse-y - touch.drag-start.start-y);
+                    root.value = max(-root.maximum, min(0px, touch.drag-start.start-value + delta * (-root.maximum / available)));
+                    root.scrolled();
+                }
+            }
+        }
+
+        scroll-event(event) => {
+            if (root.horizontal && event.delta-x != 0) {
+                root.value = max(-root.maximum, min(0px, root.value + event.delta-x));
+                root.scrolled();
+                return accept;
+            }
+            if (!root.horizontal && event.delta-y != 0) {
+                root.value = max(-root.maximum, min(0px, root.value + event.delta-y));
+                root.scrolled();
+                return accept;
+            }
+            reject
+        }
+    }
+}
+
+export component ScrollArea inherits Rectangle {
+    in property <bool> enabled: true;
+    in property <bool> interactive: true;
+    in property <bool> mouse-drag-pan-enabled: false;
+    in property <ScrollBarPolicy> vertical-scrollbar-policy: ScrollBarPolicy.as-needed;
+    in property <ScrollBarPolicy> horizontal-scrollbar-policy: ScrollBarPolicy.as-needed;
+
+    out property <length> visible-width: flickable.width;
+    out property <length> visible-height: flickable.height;
+    out property <length> content-width: flickable.content-width;
+    out property <length> content-height: flickable.content-height;
+    in-out property <length> content-x <=> flickable.content-x;
+    in-out property <length> content-y <=> flickable.content-y;
+
+    callback scrolled <=> flickable.flicked;
+
+    background: transparent;
+
+    flickable := Flickable {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        interactive: root.enabled && root.interactive;
+        mouse-drag-pan-enabled: root.mouse-drag-pan-enabled;
+        content-y <=> vertical-bar.value;
+        content-x <=> horizontal-bar.value;
+        @children
+    }
+
+    vertical-bar := ScrollBar {
+        enabled: root.enabled;
+        x: parent.width - self.width - 2px;
+        y: 2px;
+        width: 10px;
+        height: horizontal-bar.visible ? parent.height - horizontal-bar.height - 2px : parent.height - 4px;
+        horizontal: false;
+        maximum: max(0px, flickable.content-height - flickable.height);
+        page-size: flickable.height;
+        policy: root.vertical-scrollbar-policy;
+        scrolled => { root.scrolled(); }
+    }
+
+    horizontal-bar := ScrollBar {
+        enabled: root.enabled;
+        x: 2px;
+        y: parent.height - self.height - 2px;
+        width: vertical-bar.visible ? parent.width - vertical-bar.width - 2px : parent.width - 4px;
+        height: 10px;
+        horizontal: true;
+        maximum: max(0px, flickable.content-width - flickable.width);
+        page-size: flickable.width;
+        policy: root.horizontal-scrollbar-policy;
+        scrolled => { root.scrolled(); }
+    }
+}

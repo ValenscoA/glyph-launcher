@@ -1,0 +1,53 @@
+// Shared Slint data contracts for the Glyph GUI. GPL-3.0-only.
+export struct InstanceItem {
+    name: string,
+    version-id: string,
+    version-type: string,
+    group: string,
+    loader: string,
+    main-class: string,
+    java-required: int,
+    java-path: string,
+    java-major: int,
+    jvm-args: string,
+    window-width: int,
+    window-height: int,
+    icon-variant: int,
+    selected: bool,
+    status-text: string,
+    last-played-text: string,
+    playtime-text: string,
+}
+
+export struct VersionItem {
+    id: string,
+    kind: string,
+    release-time: string,
+}
+
+export struct JavaItem {
+    path: string,
+    major: int,
+    version: string,
+    vendor: string,
+    arch: string,
+}
+
+export struct AccountItem {
+    uuid: string,
+    name: string,
+    active: bool,
+    status: string,
+    owned-minecraft: bool,
+}
+
+export struct LogLineItem {
+    index: int,
+    text: string,
+    severity: int,
+}
+
+export struct WizardStep {
+    title: string,
+    detail: string,
+}

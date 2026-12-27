@@ -1,0 +1,284 @@
+// Dedicated Minecraft log console with streaming controls. GPL-3.0-only.
+import { Theme } from "../theme.slint";
+import { LogLineItem } from "../types.slint";
+import { GlyphIcon } from "icon.slint";
+import { TextButton } from "text-button.slint";
+import { TextField } from "text-field.slint";
+import { ToggleCheck } from "toggle-check.slint";
+import { ScrollArea } from "scroll-area.slint";
+
+export component LogViewer inherits Rectangle {
+    in-out property <[LogLineItem]> lines;
+    in-out property <string> log-text: "";
+    in-out property <bool> keep-updating: true;
+    in-out property <bool> wrap-lines: true;
+    in-out property <bool> color-lines: true;
+    in-out property <string> search-query: "";
+    in-out property <string> search-status: "";
+    in property <int> highlight-line: -1;
+    in-out property <int> scroll-request: 0;
+    in-out property <int> scroll-line: 0;
+    in property <length> content-width-px: 0px;
+    in property <bool> launching: false;
+    in property <bool> busy: false;
+    in property <bool> instance-selected: true;
+
+    out property <length> viewport-width: scroll.visible-width;
+
+    callback find-next(query: string);
+    callback clear-requested();
+    callback launch-requested();
+    callback stop-requested();
+    callback keep-updating-toggled(value: bool);
+    callback wrap-toggled(value: bool);
+    callback color-toggled(value: bool);
+    callback view-width-changed(width: length);
+
+    property <length> line-height: 18px;
+
+    background: transparent;
+
+    changed viewport-width => {
+        root.view-width-changed(root.viewport-width);
+    }
+
+    public function scroll-to-bottom() {
+        scroll.content-y = -max(0px, scroll.content-height - scroll.visible-height);
+    }
+
+    changed scroll-request => {
+        root.scroll-to-line(root.scroll-line);
+    }
+
+    function scroll-to-line(line: int) {
+        let max-scroll = max(0px, scroll.content-height - scroll.visible-height);
+        let target = max(0px, line * root.line-height - 48px);
+        scroll.content-y = -min(target, max-scroll);
+    }
+
+    public function copy-log() {
+        copy-helper.select-all();
+        copy-helper.copy();
+        copy-helper.clear-selection();
+    }
+
+    VerticalLayout {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        padding: 0px;
+        spacing: 10px;
+
+        HorizontalLayout {
+            height: 28px;
+            spacing: 14px;
+            alignment: start;
+            cross-axis-alignment: center;
+
+            ToggleCheck {
+                label: "Keep updating";
+                checked <=> root.keep-updating;
+                enabled: root.instance-selected;
+                toggled(v) => { root.keep-updating-toggled(v); }
+            }
+
+            ToggleCheck {
+                label: "Wrap lines";
+                checked <=> root.wrap-lines;
+                toggled(v) => { root.wrap-toggled(v); }
+            }
+
+            ToggleCheck {
+                label: "Color lines";
+                checked <=> root.color-lines;
+                toggled(v) => { root.color-toggled(v); }
+            }
+
+            Rectangle { horizontal-stretch: 1; width: 0px; background: transparent; }
+
+            TextButton {
+                label: "Copy";
+                icon: "copy";
+                button-height: 28px;
+                min-button-width: 76px;
+                tooltip: "Copy the log to the clipboard";
+                clicked => { root.copy-log(); }
+            }
+
+            TextButton {
+                label: "Clear";
+                icon: "clear";
+                button-height: 28px;
+                min-button-width: 78px;
+                tooltip: "Clear the visible console output";
+                clicked => { root.clear-requested(); }
+            }
+
+            TextButton {
+                label: root.launching ? "Stop" : "Launch";
+                icon: root.launching ? "stop" : "play";
+                primary: !root.launching;
+                danger: root.launching;
+                button-height: 28px;
+                min-button-width: 88px;
+                enabled: root.instance-selected && (root.launching || !root.busy);
+                tooltip: root.launching ? "Stop the running Minecraft process" : "Launch this instance";
+                clicked => {
+                    if (root.launching) {
+                        root.stop-requested();
+                    } else {
+                        root.launch-requested();
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+            min-height: 180px;
+            background: Theme.bg-editor;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: Theme.border;
+            clip: true;
+
+            scroll := ScrollArea {
+                x: 0;
+                y: 0;
+                width: 100%;
+                height: 100%;
+                vertical-scrollbar-policy: ScrollBarPolicy.as-needed;
+                horizontal-scrollbar-policy: root.wrap-lines ? ScrollBarPolicy.always-off : ScrollBarPolicy.as-needed;
+                interactive: true;
+                mouse-drag-pan-enabled: false;
+
+                VerticalLayout {
+                    width: max(scroll.visible-width, root.wrap-lines ? scroll.visible-width : root.content-width-px);
+                    padding-top: 8px;
+                    padding-bottom: 8px;
+                    spacing: 0px;
+                    alignment: start;
+
+                    for line in root.lines : Rectangle {
+                        height: root.line-height;
+                        width: parent.width;
+                        background: line.index == root.highlight-line ? Theme.accent.with-alpha(0.16) : transparent;
+
+                        if line.index == root.highlight-line : Rectangle {
+                            x: 0;
+                            y: 0;
+                            width: 2px;
+                            height: parent.height;
+                            background: Theme.accent;
+                        }
+
+                        Text {
+                            x: 12px;
+                            y: 0;
+                            width: parent.width - 24px;
+                            height: parent.height;
+                            text: line.text;
+                            color: !root.color-lines ? Theme.text.with-alpha(0.88)
+                                : line.severity == 2 ? Theme.danger
+                                : line.severity == 1 ? Theme.warning
+                                : line.severity == 3 ? Theme.accent
+                                : line.severity == 4 ? Theme.text-faint
+                                : Theme.text.with-alpha(0.88);
+                            font-family: Theme.font-mono;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                            wrap: TextWrap.no-wrap;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+
+            if root.lines.length == 0 : VerticalLayout {
+                alignment: center;
+                spacing: 8px;
+
+                GlyphIcon {
+                    size: 30px;
+                    name: "terminal";
+                    tint: Theme.text-faint.with-alpha(0.7);
+                }
+
+                Text {
+                    text: "No log output yet";
+                    color: Theme.text-faint;
+                    font-size: 12px;
+                    horizontal-alignment: center;
+                }
+
+                Text {
+                    text: "Launch the instance or load its latest Minecraft log.";
+                    color: Theme.text-faint.with-alpha(0.8);
+                    font-size: 10px;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+
+        HorizontalLayout {
+            height: 34px;
+            spacing: 8px;
+            cross-axis-alignment: center;
+
+            search-field := TextField {
+                horizontal-stretch: 1;
+                min-width: 120px;
+                placeholder: "Search log";
+                icon: "search";
+                text <=> root.search-query;
+                accepted => { root.find-next(root.search-query); }
+            }
+
+            TextButton {
+                label: "Find";
+                icon: "search";
+                button-height: 34px;
+                min-button-width: 76px;
+                tooltip: "Find the next match";
+                clicked => { root.find-next(root.search-query); }
+            }
+
+            Text {
+                width: 74px;
+                text: root.search-status;
+                color: Theme.text-faint;
+                font-size: 10px;
+                vertical-alignment: center;
+                horizontal-alignment: center;
+                overflow: elide;
+            }
+
+            TextButton {
+                label: "Bottom";
+                icon: "bottom";
+                button-height: 34px;
+                min-button-width: 88px;
+                tooltip: "Scroll to the newest output";
+                clicked => { root.scroll-to-bottom(); }
+            }
+        }
+    }
+
+    // Invisible helper keeps native clipboard support without exposing a fake input.
+    copy-helper := TextInput {
+        visible: false;
+        enabled: false;
+        read-only: true;
+        single-line: false;
+        text: root.log-text;
+    }
+
+    Timer {
+        interval: 90ms;
+        running: root.keep-updating && root.lines.length > 0;
+        triggered => {
+            scroll.content-y = -max(0px, scroll.content-height - scroll.visible-height);
+        }
+    }
+}

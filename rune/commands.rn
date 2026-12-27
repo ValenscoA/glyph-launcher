@@ -29,8 +29,10 @@ pub fn print_help(env) {
     println!("  install [version] [--instance N] [--java P] [--refresh]");
     println!("                                        Install vanilla files and create an instance");
     println!("  instances                             List installed instances");
-    println!("  instance list|create|import|copy|delete|settings ...");
-    println!("                                        Manage instances, settings, copy/import/delete");
+    println!("  instance list|create|import|copy|delete|settings|logs ...");
+    println!("                                        Manage instances, settings, copy/import/export/delete");
+    println!("  instance shortcut <name> [destination]");
+    println!("                                        Create a platform shortcut for an instance");
     println!("  verify <instance>                     Verify installed file sizes and SHA-1 hashes");
     println!("  plan <instance> [--java P] [--width N --height N] [--server HOST:PORT | --world NAME]");
     println!("                                        Print a redacted launch plan without launching");
@@ -478,7 +480,9 @@ async fn cmd_instance(args, env) {
         "delete" => cmd_instance_delete(rest, env),
         "settings" => cmd_instance_settings(rest, env).await,
         "logs" => cmd_instance_logs(rest, env),
-        _ => Err(`unknown instance action '${action}'; use list, create, import, copy, delete, settings, or logs`),
+        "export" => cmd_instance_export(rest, env),
+        "shortcut" => cmd_instance_shortcut(rest, env),
+        _ => Err(`unknown instance action '${action}'; use list, create, import, copy, delete, settings, logs, export, or shortcut`),
     }
 }
 
@@ -575,6 +579,30 @@ fn cmd_instance_copy(args, env) {
     let data_dir = loaded.0;
     instance::copy(data_dir, source, target)?;
     println!("Copied '{}' to '{}'.", source, target);
+    Ok(0)
+}
+
+fn cmd_instance_export(args, env) {
+    if args.len() != 2 {
+        return Err("usage: glyph instance export <name> <destination>");
+    }
+    let loaded = load_config_for(env["data_dir"])?;
+    let data_dir = loaded.0;
+    let target = instance::export(data_dir, args[0], args[1])?;
+    println!("Exported '{}' to '{}'.", args[0], target);
+    Ok(0)
+}
+
+fn cmd_instance_shortcut(args, env) {
+    if args.len() < 1 || args.len() > 2 {
+        return Err("usage: glyph instance shortcut <name> [destination]");
+    }
+    let destination = if args.len() == 2 { args[1] } else { "" };
+    let loaded = load_config_for(env["data_dir"])?;
+    let data_dir = loaded.0;
+    let executable = platform::executable_path()?;
+    let target = instance::create_shortcut(data_dir, args[0], destination, executable, env["os"])?;
+    println!("Created shortcut '{}'.", target);
     Ok(0)
 }
 
@@ -860,6 +888,7 @@ async fn cmd_launch(args, env, plan_only) {
         "server": server,
         "world": world,
     };
+    let launch_data_dir = data_dir.clone();
     let prepared = launch_flow::prepare(data_dir, cfg, env, instance_name, options).await?;
     let spec = prepared["spec"];
     if prepared["did_verify"] == true {
@@ -889,7 +918,13 @@ async fn cmd_launch(args, env, plan_only) {
     let java_exe = spec["java"];
     let command_args = spec["command_args"];
     let cwd = spec["cwd"];
+    let started = platform::now_unix();
     let code = glyph::process::run_inherited(java_exe.clone(), command_args.clone(), Some(cwd.clone()), []).await?;
+    let ended = platform::now_unix();
+    match instance::record_playtime(launch_data_dir, instance_name.clone(), started, ended) {
+        Ok(_) => {}
+        Err(error) => log::warn(`could not record playtime: ${error}`),
+    }
     println!("{}", `Minecraft process exited with code ${code}`);
     if code < 0 {
         return Ok(1);

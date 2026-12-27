@@ -400,6 +400,35 @@ pub fn run(data_dir) {
     let loaded_jvm = loaded_cfg["jvm_args"];
     check(counter, updated_cfg["verify_on_launch"] == false && loaded_jvm[0] == "-Xmx3G", "config update persisted")?;
     check(counter, is_err(config::update(root.clone(), #{"unknown_field": 1})), "unknown config update rejected")?;
+    let default_cfg = config::defaults(root.clone());
+    check(counter, default_cfg["ui_instance_view"] == "grid" && default_cfg["ui_group_instances"] == true, "UI preference defaults present")?;
+    let ui_cfg = config::update(root.clone(), #{"ui_instance_view": "list", "ui_group_instances": false})?;
+    let reloaded_ui_cfg = config::load(root.clone())?;
+    check(counter, reloaded_ui_cfg["ui_instance_view"] == "list" && reloaded_ui_cfg["ui_group_instances"] == false, "UI preferences persisted")?;
+    check(counter, is_err(config::update(root.clone(), #{"ui_instance_view": "cards"})), "invalid UI layout preference rejected")?;
+    check(counter, is_err(config::update(root.clone(), #{"ui_group_instances": "yes"})), "invalid UI grouping preference rejected")?;
+
+    // M3 instance playtime, verification tracking, export and shortcut generation
+    let first_play = instance::record_playtime(root.clone(), "beta", 1000, 1365)?;
+    check(counter, first_play["last_played_unix"] == 1365 && first_play["playtime_secs"] == 365, "playtime recorded")?;
+    let second_play = instance::record_playtime(root.clone(), "beta", 1365, 1425)?;
+    check(counter, second_play["playtime_secs"] == 425, "playtime accumulates across launches")?;
+    check(counter, is_err(instance::record_playtime(root.clone(), "beta", -1, 10)), "negative playtime timestamp rejected")?;
+    let verified_beta = instance::mark_verified(root.clone(), "beta", 2000)?;
+    check(counter, verified_beta["last_verified_unix"] == 2000, "verification time recorded")?;
+    let beta_reloaded = instance::load(root.clone(), "beta")?;
+    check(counter, beta_reloaded["last_played_unix"] == 1425 && beta_reloaded["playtime_secs"] == 425 && beta_reloaded["last_verified_unix"] == 2000, "tracking metadata persisted")?;
+    let export_path = fs::join_path(root.clone(), "exported-beta");
+    let exported = instance::export(root.clone(), "beta", export_path.clone())?;
+    check(counter, exported == export_path && fs::is_dir(fs::join_path(exported.clone(), "minecraft")), "instance export copies directory")?;
+    check(counter, is_err(instance::export(root.clone(), "beta", export_path.clone())), "export refuses existing destination")?;
+    let shortcut_path = fs::join_path(root.clone(), "beta.desktop");
+    let shortcut = instance::create_shortcut(root.clone(), "beta", shortcut_path.clone(), "/usr/bin/glyph-test", "linux")?;
+    let shortcut_text = fs::read_to_string(shortcut.clone())?;
+    check(counter, shortcut == shortcut_path && shortcut_text.contains("/usr/bin/glyph-test"), "Linux shortcut generated")?;
+    check(counter, shortcut_text.contains("[Desktop Entry]") && shortcut_text.contains(" --data-dir "), "Linux shortcut desktop entry content")?;
+    check(counter, is_err(instance::create_shortcut(root.clone(), "beta", shortcut_path.clone(), "/usr/bin/glyph-test", "linux")), "shortcut refuses existing destination")?;
+    check(counter, is_err(instance::create_shortcut(root.clone(), "beta", "", "/usr/bin/glyph-test", "plan9")), "unsupported shortcut platform rejected")?;
 
     // M2 authentication protocol parsing and error mapping
     check(counter, auth::form_body([("a", "b c")]) == "a=b%20c", "form body encoding")?;
@@ -410,6 +439,7 @@ pub fn run(data_dir) {
     check(counter, is_err(auth::parse_device_response("{\"error\":\"authorization_declined\"}")), "device authorization error rejected")?;
     check(counter, is_err(auth::parse_device_response("{\"device_code\":\"dev\"}")), "incomplete device authorization rejected")?;
     check(counter, is_err(auth::parse_device_response("{\"device_code\":\"dev\",\"user_code\":\"CODE\",\"verification_uri\":\"https://example.invalid/device\\n\",\"expires_in\":600}")), "device response control characters rejected")?;
+    check(counter, is_err(auth::parse_device_response("{\"device_code\":\"dev\",\"user_code\":\"CODE\",\"verification_uri\":\"file:///etc/passwd\",\"expires_in\":600}")), "device response non-HTTP verification URI rejected")?;
     let ms_token = auth::parse_ms_token_response("{\"access_token\":\"ms\",\"refresh_token\":\"refresh\",\"expires_in\":3600}", true)?;
     check(counter, ms_token["access_token"] == "ms" && ms_token["refresh_token"] == "refresh", "Microsoft token response parsed")?;
     check(counter, is_err(auth::parse_ms_token_response("{\"access_token\":\"ms\",\"expires_in\":3600}", true)), "missing refresh token rejected for login")?;

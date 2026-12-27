@@ -1,0 +1,643 @@
+// Main launcher library, account selector, and selected-instance panel. GPL-3.0-only.
+import { Theme } from "../theme.slint";
+import { InstanceItem } from "../types.slint";
+import { InstanceTile } from "../components/instance-tile.slint";
+import { InstanceListRow } from "../components/instance-list-row.slint";
+import { InstanceIcon } from "../components/instance-icon.slint";
+import { GroupHeader } from "../components/group-header.slint";
+import { LaunchButton } from "../components/launch-button.slint";
+import { IconButton } from "../components/icon-button.slint";
+import { ActionButton } from "../components/action-button.slint";
+import { TextButton } from "../components/text-button.slint";
+import { GlyphIcon } from "../components/icon.slint";
+import { Avatar } from "../components/avatar.slint";
+import { ScrollArea } from "../components/scroll-area.slint";
+
+export component LauncherView inherits Rectangle {
+    in property <[InstanceItem]> all-instances;
+    in property <[InstanceItem]> release-instances;
+    in property <[InstanceItem]> snapshot-instances;
+    in property <[InstanceItem]> other-instances;
+    in property <bool> list-view: false;
+    in property <bool> group-instances: true;
+    in-out property <bool> release-collapsed: false;
+    in-out property <bool> snapshot-collapsed: false;
+    in-out property <bool> other-collapsed: false;
+    in-out property <bool> all-collapsed: false;
+
+    in property <bool> has-selection: false;
+    in property <string> selected-name: "";
+    in property <string> selected-version: "";
+    in property <string> selected-type: "";
+    in property <string> selected-loader: "Vanilla";
+    in property <string> selected-status-text: "";
+    in property <string> selected-last-played-text: "";
+    in property <string> selected-playtime-text: "";
+    in property <int> selected-icon-variant: 0;
+
+    in property <bool> busy: false;
+    in property <bool> launching: false;
+    in property <bool> signed-in: false;
+    in property <string> account-name: "";
+    in property <string> account-status: "";
+
+    callback select-instance(name: string);
+    callback activate-instance(name: string);
+    callback navigate-instance(dx: int, dy: int);
+    callback context-menu(name: string, x: length, y: length);
+    callback launch-instance();
+    callback stop-launch();
+    callback launch-options-requested();
+    callback open-editor();
+    callback open-instance-folder();
+    callback export-instance();
+    callback duplicate-instance();
+    callback create-shortcut();
+    callback delete-instance();
+    callback open-create-dialog();
+    callback open-import-dialog();
+    callback toggle-account-menu();
+
+    background: Theme.bg-library;
+
+    HorizontalLayout {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        padding: 0px;
+        spacing: 0px;
+
+        // Left 70%: instance library with account selector pinned bottom-left.
+        Rectangle {
+            horizontal-stretch: 7;
+            min-width: 560px;
+            background: Theme.bg-library;
+
+            VerticalLayout {
+                x: 0;
+                y: 0;
+                width: 100%;
+                height: 100%;
+                padding: 0px;
+                spacing: 0px;
+
+                Rectangle {
+                    vertical-stretch: 1;
+                    min-height: 120px;
+                    background: transparent;
+
+                    ScrollArea {
+                        x: 0;
+                        y: 0;
+                        width: 100%;
+                        height: 100%;
+                        vertical-scrollbar-policy: ScrollBarPolicy.as-needed;
+                        horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+
+                        VerticalLayout {
+                            width: max(parent.width, 300px);
+                            padding-left: 26px;
+                            padding-right: 22px;
+                            padding-top: 12px;
+                            padding-bottom: 16px;
+                            spacing: 6px;
+                            alignment: start;
+
+                            if root.all-instances.length > 0 && !root.group-instances : VerticalLayout {
+                                spacing: 6px;
+                                alignment: start;
+                                vertical-stretch: 0;
+
+                                GroupHeader {
+                                    label: "All Instances";
+                                    count: root.all-instances.length;
+                                    expanded: !root.all-collapsed;
+                                    toggled => { root.all-collapsed = !root.all-collapsed; }
+                                }
+
+                                if !root.all-collapsed && root.list-view : VerticalLayout {
+                                    spacing: 4px;
+                                    for item in root.all-instances : InstanceListRow {
+                                        item: item;
+                                        selected => { root.select-instance(item.name); }
+                                        activated => { root.activate-instance(item.name); }
+                                        navigate(dx, dy) => { root.navigate-instance(dx, dy); }
+                                        context-menu(x, y) => { root.select-instance(item.name); root.context-menu(item.name, x, y); }
+                                    }
+                                }
+
+                                if !root.all-collapsed && !root.list-view : FlexboxLayout {
+                                    flex-wrap: wrap;
+                                    spacing: 4px;
+                                    vertical-stretch: 0;
+                                    for item in root.all-instances : InstanceTile {
+                                        item: item;
+                                        selected => { root.select-instance(item.name); }
+                                        activated => { root.activate-instance(item.name); }
+                                        navigate(dx, dy) => { root.navigate-instance(dx, dy); }
+                                        context-menu(x, y) => { root.select-instance(item.name); root.context-menu(item.name, x, y); }
+                                    }
+                                }
+                            }
+
+                            if root.all-instances.length > 0 && root.group-instances : VerticalLayout {
+                                spacing: 6px;
+                                alignment: start;
+                                vertical-stretch: 0;
+
+                                if root.release-instances.length > 0 : VerticalLayout {
+                                    spacing: 6px;
+                                    alignment: start;
+                                    vertical-stretch: 0;
+                                    GroupHeader {
+                                        label: "Release";
+                                        count: root.release-instances.length;
+                                        expanded: !root.release-collapsed;
+                                        toggled => { root.release-collapsed = !root.release-collapsed; }
+                                    }
+                                    if !root.release-collapsed && root.list-view : VerticalLayout {
+                                        spacing: 4px;
+                                        for item in root.release-instances : InstanceListRow {
+                                            item: item;
+                                            selected => { root.select-instance(item.name); }
+                                            activated => { root.activate-instance(item.name); }
+                                            navigate(dx, dy) => { root.navigate-instance(dx, dy); }
+                                            context-menu(x, y) => { root.select-instance(item.name); root.context-menu(item.name, x, y); }
+                                        }
+                                    }
+                                    if !root.release-collapsed && !root.list-view : FlexboxLayout {
+                                        flex-wrap: wrap;
+                                        spacing: 4px;
+                                        vertical-stretch: 0;
+                                        for item in root.release-instances : InstanceTile {
+                                            item: item;
+                                            selected => { root.select-instance(item.name); }
+                                            activated => { root.activate-instance(item.name); }
+                                            navigate(dx, dy) => { root.navigate-instance(dx, dy); }
+                                            context-menu(x, y) => { root.select-instance(item.name); root.context-menu(item.name, x, y); }
+                                        }
+                                    }
+                                }
+
+                                if root.snapshot-instances.length > 0 : VerticalLayout {
+                                    spacing: 6px;
+                                    alignment: start;
+                                    vertical-stretch: 0;
+                                    GroupHeader {
+                                        label: "Snapshots";
+                                        count: root.snapshot-instances.length;
+                                        expanded: !root.snapshot-collapsed;
+                                        toggled => { root.snapshot-collapsed = !root.snapshot-collapsed; }
+                                    }
+                                    if !root.snapshot-collapsed && root.list-view : VerticalLayout {
+                                        spacing: 4px;
+                                        for item in root.snapshot-instances : InstanceListRow {
+                                            item: item;
+                                            selected => { root.select-instance(item.name); }
+                                            activated => { root.activate-instance(item.name); }
+                                            navigate(dx, dy) => { root.navigate-instance(dx, dy); }
+                                            context-menu(x, y) => { root.select-instance(item.name); root.context-menu(item.name, x, y); }
+                                        }
+                                    }
+                                    if !root.snapshot-collapsed && !root.list-view : FlexboxLayout {
+                                        flex-wrap: wrap;
+                                        spacing: 4px;
+                                        vertical-stretch: 0;
+                                        for item in root.snapshot-instances : InstanceTile {
+                                            item: item;
+                                            selected => { root.select-instance(item.name); }
+                                            activated => { root.activate-instance(item.name); }
+                                            navigate(dx, dy) => { root.navigate-instance(dx, dy); }
+                                            context-menu(x, y) => { root.select-instance(item.name); root.context-menu(item.name, x, y); }
+                                        }
+                                    }
+                                }
+
+                                if root.other-instances.length > 0 : VerticalLayout {
+                                    spacing: 6px;
+                                    alignment: start;
+                                    vertical-stretch: 0;
+                                    GroupHeader {
+                                        label: "Other";
+                                        count: root.other-instances.length;
+                                        expanded: !root.other-collapsed;
+                                        toggled => { root.other-collapsed = !root.other-collapsed; }
+                                    }
+                                    if !root.other-collapsed && root.list-view : VerticalLayout {
+                                        spacing: 4px;
+                                        for item in root.other-instances : InstanceListRow {
+                                            item: item;
+                                            selected => { root.select-instance(item.name); }
+                                            activated => { root.activate-instance(item.name); }
+                                            navigate(dx, dy) => { root.navigate-instance(dx, dy); }
+                                            context-menu(x, y) => { root.select-instance(item.name); root.context-menu(item.name, x, y); }
+                                        }
+                                    }
+                                    if !root.other-collapsed && !root.list-view : FlexboxLayout {
+                                        flex-wrap: wrap;
+                                        spacing: 4px;
+                                        vertical-stretch: 0;
+                                        for item in root.other-instances : InstanceTile {
+                                            item: item;
+                                            selected => { root.select-instance(item.name); }
+                                            activated => { root.activate-instance(item.name); }
+                                            navigate(dx, dy) => { root.navigate-instance(dx, dy); }
+                                            context-menu(x, y) => { root.select-instance(item.name); root.context-menu(item.name, x, y); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if root.all-instances.length == 0 : VerticalLayout {
+                        x: 0;
+                        y: 0;
+                        width: 100%;
+                        height: 100%;
+                        alignment: center;
+                        spacing: 10px;
+
+                        Rectangle {
+                            width: 62px;
+                            height: 62px;
+                            border-radius: 17px;
+                            background: Theme.bg-elevated;
+                            border-width: 1px;
+                            border-color: Theme.border;
+
+                            GlyphIcon {
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                                size: 28px;
+                                name: "layers";
+                                tint: Theme.accent;
+                            }
+                        }
+
+                        Text {
+                            text: "No instances yet";
+                            color: Theme.text;
+                            font-size: 16px;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                        }
+
+                        Text {
+                            text: "Create a vanilla instance or import an existing Glyph directory.";
+                            color: Theme.text-muted;
+                            font-size: 11px;
+                            horizontal-alignment: center;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: center;
+
+                            TextButton {
+                                label: "Create Instance";
+                                icon: "plus";
+                                primary: true;
+                                min-button-width: 134px;
+                                clicked => { root.open-create-dialog(); }
+                            }
+
+                            TextButton {
+                                label: "Import Instance";
+                                icon: "download";
+                                min-button-width: 134px;
+                                clicked => { root.open-import-dialog(); }
+                            }
+                        }
+                    }
+                }
+
+                // Account selector pinned to the bottom-left corner.
+                Rectangle {
+                    height: 64px;
+                    background: Theme.bg-library;
+
+                    account-button := Rectangle {
+                        x: 18px;
+                        y: 10px;
+                        width: 198px;
+                        height: 42px;
+                        border-radius: 21px;
+                        border-width: 1px;
+                        border-color: account-touch.has-hover ? Theme.border-strong : Theme.border;
+                        background: account-touch.has-hover ? Theme.bg-elevated : Theme.bg-elevated.with-alpha(0.5);
+
+                        animate background { duration: 110ms; easing: ease-out; }
+                        animate border-color { duration: 110ms; easing: ease-out; }
+
+                        accessible-role: button;
+                        accessible-label: root.signed-in ? "Account menu, active account " + root.account-name : "Account menu, not signed in";
+                        accessible-description: root.account-status;
+                        accessible-action-default => { account-touch.clicked(); }
+                        forward-focus: account-focus;
+
+                        account-focus := FocusScope {
+                            x: 0;
+                            y: 0;
+                            width: 0;
+                            height: 0;
+                            key-pressed(event) => {
+                                if (event.text == Key.Space || event.text == Key.Return) {
+                                    root.toggle-account-menu();
+                                    return accept;
+                                }
+                                return reject;
+                            }
+                        }
+
+                        if account-focus.has-focus : Rectangle {
+                            width: 100%;
+                            height: 100%;
+                            border-radius: 21px;
+                            border-width: 1px;
+                            border-color: Theme.accent.with-alpha(0.75);
+                            background: transparent;
+                        }
+
+                        Avatar {
+                            x: 6px;
+                            y: (parent.height - self.height) / 2;
+                            avatar-size: 30px;
+                            muted: !root.signed-in;
+                        }
+
+                        Text {
+                            x: 45px;
+                            y: 0;
+                            width: parent.width - 78px;
+                            height: parent.height;
+                            text: root.signed-in ? root.account-name : "Not signed in";
+                            color: root.signed-in ? Theme.text : Theme.text-muted;
+                            font-size: 12px;
+                            font-weight: root.signed-in ? 600 : 500;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        if root.signed-in : Rectangle {
+                            x: 39px;
+                            y: parent.height - 10px;
+                            width: 7px;
+                            height: 7px;
+                            border-radius: 4px;
+                            background: root.account-status == "ready" ? Theme.accent : Theme.warning;
+                            border-width: 2px;
+                            border-color: Theme.bg-elevated;
+                        }
+
+                        GlyphIcon {
+                            x: parent.width - 28px;
+                            y: (parent.height - self.height) / 2;
+                            size: 13px;
+                            name: "chevron-right";
+                            tint: Theme.text-muted;
+                        }
+
+                        account-touch := TouchArea {
+                            width: 100%;
+                            height: 100%;
+                            mouse-cursor: pointer;
+                            clicked => {
+                                account-focus.focus();
+                                root.toggle-account-menu();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            width: 1px;
+            background: Theme.divider;
+        }
+
+        // Right 30%: selected instance panel.
+        Rectangle {
+            horizontal-stretch: 3;
+            min-width: 280px;
+            background: Theme.bg-panel;
+
+            if root.has-selection : VerticalLayout {
+                padding-left: 24px;
+                padding-right: 24px;
+                padding-top: 28px;
+                padding-bottom: 18px;
+                spacing: 0px;
+
+                HorizontalLayout {
+                    alignment: center;
+                    padding-bottom: 8px;
+
+                    InstanceIcon {
+                        icon-size: 96px;
+                        variant: root.selected-icon-variant;
+                    }
+                }
+
+                Text {
+                    text: root.selected-name;
+                    color: Theme.text;
+                    font-size: 19px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    overflow: elide;
+                }
+
+                Rectangle {
+                    height: 4px;
+                    background: transparent;
+                }
+
+                Text {
+                    text: "Minecraft " + root.selected-version + " · " + root.selected-loader + " · " + root.selected-type;
+                    color: Theme.text-muted;
+                    font-size: 10px;
+                    horizontal-alignment: center;
+                    overflow: elide;
+                }
+
+                HorizontalLayout {
+                    alignment: center;
+                    cross-axis-alignment: center;
+                    padding-top: 20px;
+                    padding-bottom: 22px;
+                    spacing: 14px;
+
+                    IconButton {
+                        icon: "ellipsis";
+                        label: "Launch Options";
+                        tooltip: "Launch options, quick play, and preview";
+                        button-size: 42px;
+                        icon-size: 18px;
+                        show-background: true;
+                        enabled: !root.launching;
+                        clicked => { root.launch-options-requested(); }
+                    }
+
+                    LaunchButton {
+                        button-size: 72px;
+                        label: root.launching ? "Launching " + root.selected-name : "Launch " + root.selected-name;
+                        tooltip: root.launching ? "Minecraft is running" : "Launch " + root.selected-name;
+                        enabled: !root.busy && !root.launching;
+                        running: false;
+                        clicked => { root.launch-instance(); }
+                    }
+
+                    if root.launching : IconButton {
+                        icon: "stop";
+                        label: "Stop Instance";
+                        tooltip: "Stop the running Minecraft process";
+                        button-size: 42px;
+                        icon-size: 17px;
+                        danger: true;
+                        show-background: true;
+                        clicked => { root.stop-launch(); }
+                    }
+
+                    if !root.launching : Rectangle {
+                        width: 42px;
+                        height: 42px;
+                        background: transparent;
+                    }
+                }
+
+                GridLayout {
+                    spacing-horizontal: 6px;
+                    spacing-vertical: 4px;
+                    width: parent.width;
+
+                    Row {
+                        ActionButton {
+                            icon: "pencil";
+                            label: "Edit";
+                            accessible-name: "Edit Instance";
+                            clicked => { root.open-editor(); }
+                        }
+                        ActionButton {
+                            icon: "folder-open";
+                            label: "Folder";
+                            accessible-name: "Open Instance Folder";
+                            clicked => { root.open-instance-folder(); }
+                        }
+                        ActionButton {
+                            icon: "export";
+                            label: "Export";
+                            accessible-name: "Export Instance";
+                            clicked => { root.export-instance(); }
+                        }
+                    }
+                    Row {
+                        ActionButton {
+                            icon: "duplicate";
+                            label: "Duplicate";
+                            accessible-name: "Duplicate Instance";
+                            clicked => { root.duplicate-instance(); }
+                        }
+                        ActionButton {
+                        icon: "shortcut";
+                        label: "Create Shortcut";
+                        accessible-name: "Create Shortcut";
+                            clicked => { root.create-shortcut(); }
+                        }
+                        ActionButton {
+                            icon: "trash";
+                            label: "Delete";
+                            accessible-name: "Delete Instance";
+                            danger: true;
+                            clicked => { root.delete-instance(); }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    vertical-stretch: 1;
+                    min-height: 14px;
+                    background: transparent;
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: Theme.divider;
+                }
+
+                VerticalLayout {
+                    padding-top: 12px;
+                    spacing: 4px;
+                    alignment: end;
+
+                    Text {
+                        text: "Minecraft " + root.selected-version;
+                        color: Theme.text;
+                        font-size: 11px;
+                        font-weight: 600;
+                        horizontal-alignment: right;
+                    }
+
+                    if root.selected-status-text != "" : Text {
+                        text: root.selected-status-text;
+                        color: Theme.text-muted;
+                        font-size: 10px;
+                        horizontal-alignment: right;
+                        wrap: word-wrap;
+                    }
+
+                    if root.selected-last-played-text != "" : Text {
+                        text: root.selected-last-played-text;
+                        color: Theme.text-muted;
+                        font-size: 10px;
+                        horizontal-alignment: right;
+                        wrap: word-wrap;
+                    }
+
+                    if root.selected-playtime-text != "" : Text {
+                        text: root.selected-playtime-text;
+                        color: Theme.text-muted;
+                        font-size: 10px;
+                        horizontal-alignment: right;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            if !root.has-selection : VerticalLayout {
+                x: 0;
+                y: 0;
+                width: 100%;
+                height: 100%;
+                alignment: center;
+                padding-left: 26px;
+                padding-right: 26px;
+                spacing: 9px;
+
+                GlyphIcon {
+                    size: 28px;
+                    name: "layers";
+                    tint: Theme.text-faint;
+                }
+
+                Text {
+                    text: "No instance selected";
+                    color: Theme.text-muted;
+                    font-size: 13px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                }
+
+                Text {
+                    text: "Select an instance from the library to launch, edit, or manage it.";
+                    color: Theme.text-faint;
+                    font-size: 10px;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}

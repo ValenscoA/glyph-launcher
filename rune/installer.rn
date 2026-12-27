@@ -28,6 +28,8 @@ pub async fn install_instance(data_dir, cfg, requested, instance_flag, java_flag
     let old_height = 0;
     let old_java_path = "";
     let old_java_major = 0;
+    let old_last_played = 0;
+    let old_playtime = 0;
     if fs::is_file(layout["metadata_path"]) {
         match fs::read_to_string(layout["metadata_path"]) {
             Ok(text) => match json::from_string(text) {
@@ -41,6 +43,12 @@ pub async fn install_instance(data_dir, cfg, requested, instance_flag, java_flag
                         }
                         if let Some(major) = util::opt_i64(old, "java_major") {
                             old_java_major = major;
+                        }
+                        if let Some(value) = util::opt_i64(old.clone(), "last_played_unix") {
+                            old_last_played = value;
+                        }
+                        if let Some(value) = util::opt_i64(old, "playtime_secs") {
+                            old_playtime = value;
                         }
                         match instance::settings_effective(old) {
                             Ok(settings) => {
@@ -119,6 +127,9 @@ pub async fn install_instance(data_dir, cfg, requested, instance_flag, java_flag
         "jvm_args": old_jvm_args,
         "window_width": old_width,
         "window_height": old_height,
+        "last_played_unix": old_last_played,
+        "playtime_secs": old_playtime,
+        "last_verified_unix": platform::now_unix(),
     };
     instance::save(data_dir, instance_name, instance_data)?;
     ui::status(`Installed '${instance_name}' (Minecraft ${version_id})`);
@@ -152,9 +163,19 @@ pub async fn verify_instance(data_dir, cfg, env, instance_name) {
     let version_id = util::req_str(info, "version_id")?;
     let version_json = manifest::load_version_for_instance(cfg.clone(), version_id).await?;
     util::check_cancelled()?;
-    let paths = metadata::data_paths(data_dir);
+    let paths = metadata::data_paths(data_dir.clone());
     let plans = metadata::build_full_plans(version_json, paths, util::platform_context(env), cfg)?;
     let summary = download::verify_downloads(plans["downloads"])?;
+    let complete = summary["verified"] == summary["total"];
+    let verified_unix = if complete { platform::now_unix() } else { 0 };
+    if complete {
+        let _ = instance::mark_verified(data_dir, instance_name.clone(), verified_unix)?;
+    }
     ui::status(`Verified ${summary["verified"]} / ${summary["total"]} managed file(s)`);
-    Ok(#{ "version_id": version_id, "summary": summary })
+    Ok(#{
+        "version_id": version_id,
+        "summary": summary,
+        "complete": complete,
+        "last_verified_unix": verified_unix,
+    })
 }

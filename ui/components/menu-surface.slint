@@ -1,0 +1,28 @@
+// Popup menu surface. GPL-3.0-only.
+import { Theme } from "../theme.slint";
+
+export component MenuSurface inherits Rectangle {
+    in property <string> title: "";
+    in property <length> surface-width: 214px;
+    in property <length> surface-height: 150px;
+
+    width: root.surface-width;
+    height: root.surface-height;
+    background: Theme.bg-elevated;
+    border-radius: 11px;
+    border-width: 1px;
+    border-color: Theme.border-strong;
+    drop-shadow-blur: 22px;
+    drop-shadow-color: #000000aa;
+    drop-shadow-offset-y: 8px;
+
+    VerticalLayout {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        padding: 5px;
+        spacing: 1px;
+        @children
+    }
+}

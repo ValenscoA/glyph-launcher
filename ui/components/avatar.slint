@@ -1,0 +1,25 @@
+// Original Glyph fallback avatar. GPL-3.0-only.
+import { Theme } from "../theme.slint";
+
+export component Avatar inherits Rectangle {
+    in property <length> avatar-size: 32px;
+    in property <bool> muted: false;
+
+    width: root.avatar-size;
+    height: root.avatar-size;
+    border-radius: root.avatar-size * 0.28;
+    border-width: 1px;
+    border-color: root.muted ? Theme.border : Theme.accent.with-alpha(0.35);
+    background: Theme.bg-elevated;
+    clip: true;
+    accessible-role: none;
+
+    Image {
+        width: 100%;
+        height: 100%;
+        source: @image-url("../assets/avatar-fallback.svg");
+        image-fit: contain;
+        opacity: root.muted ? 0.55 : 1;
+        accessible-role: none;
+    }
+}

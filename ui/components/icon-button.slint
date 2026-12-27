@@ -1,0 +1,96 @@
+// Reusable icon button with tooltip, focus ring, and accessible label. GPL-3.0-only.
+import { Theme } from "../theme.slint";
+import { GlyphIcon } from "icon.slint";
+
+export component IconButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <string> tooltip;
+    in property <length> button-size: 36px;
+    in property <length> icon-size: 18px;
+    in property <length> button-radius: 12px;
+    in property <color> icon-color: Theme.text-muted;
+    in property <color> hover-icon-color: Theme.text;
+    in property <bool> enabled: true;
+    in property <bool> active: false;
+    in property <bool> accent: false;
+    in property <bool> danger: false;
+    in property <bool> show-background: false;
+
+    callback clicked();
+
+    width: root.button-size;
+    height: root.button-size;
+    border-radius: root.button-radius;
+    border-width: root.active || root.show-background ? 1px : 0px;
+    border-color: root.active ? Theme.accent.with-alpha(0.42) : Theme.border;
+    background: !root.enabled ? transparent
+        : root.accent ? (touch.pressed ? Theme.accent-pressed : touch.has-hover ? Theme.accent-hover : Theme.accent)
+        : root.active ? Theme.accent.with-alpha(0.13)
+        : touch.pressed ? Theme.bg-pressed
+        : touch.has-hover ? Theme.bg-elevated-hover
+        : root.show-background ? Theme.bg-elevated
+        : transparent;
+
+    animate background { duration: 110ms; easing: ease-out; }
+    animate border-color { duration: 110ms; easing: ease-out; }
+
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { touch.clicked(); } }
+    forward-focus: focus-scope;
+
+    focus-scope := FocusScope {
+        x: 0;
+        y: 0;
+        width: 0;
+        height: 0;
+        key-pressed(event) => {
+            if (event.text == Key.Space || event.text == Key.Return) {
+                if (root.enabled) {
+                    root.clicked();
+                }
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    if focus-scope.has-focus && root.enabled : Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: root.button-radius;
+        border-width: 1px;
+        border-color: Theme.accent.with-alpha(0.8);
+        background: transparent;
+    }
+
+    GlyphIcon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        size: root.icon-size;
+        name: root.icon;
+        tint: !root.enabled ? Theme.text-faint
+            : root.accent ? Theme.text-on-accent
+            : root.danger ? (touch.has-hover ? Theme.danger-hover : Theme.danger)
+            : root.active ? Theme.accent
+            : touch.has-hover ? root.hover-icon-color
+            : root.icon-color;
+    }
+
+    touch := TouchArea {
+        width: 100%;
+        height: 100%;
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            focus-scope.focus();
+            root.clicked();
+        }
+    }
+
+    if root.tooltip != "" : Tooltip {
+        text: @markdown("\{root.tooltip}");
+    }
+}

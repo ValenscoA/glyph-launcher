@@ -1,0 +1,63 @@
+// Compact themed multi-line text area. GPL-3.0-only.
+import { Theme } from "../theme.slint";
+
+export component TextArea inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder: "";
+    in property <string> label: "";
+    in property <bool> read-only: false;
+    in property <bool> enabled: true;
+    in property <bool> monospace: true;
+    in property <length> area-height: 92px;
+
+    callback edited(value: string);
+
+    height: root.area-height;
+    min-width: 120px;
+    horizontal-stretch: 1;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: !root.enabled ? Theme.border.with-alpha(0.5)
+        : input.has-focus ? Theme.accent.with-alpha(0.7)
+        : Theme.border;
+    background: !root.enabled ? Theme.bg-input.with-alpha(0.6)
+        : input.has-focus ? Theme.bg-input-focus
+        : Theme.bg-input;
+
+    animate border-color { duration: 110ms; easing: ease-out; }
+
+    input := TextInput {
+        x: 10px;
+        y: 8px;
+        width: parent.width - 20px;
+        height: parent.height - 16px;
+        enabled: root.enabled;
+        read-only: root.read-only;
+        single-line: false;
+        wrap: word-wrap;
+        text <=> root.text;
+        color: root.enabled ? Theme.text : Theme.text-muted;
+        selection-background-color: Theme.accent;
+        selection-foreground-color: Theme.text-on-accent;
+        font-family: root.monospace ? Theme.font-mono : Theme.font-ui;
+        font-size: 12px;
+        vertical-alignment: top;
+        edited => {
+            root.edited(input.text);
+        }
+    }
+
+    if root.text == "" && root.placeholder != "" : Text {
+        x: 11px;
+        y: 9px;
+        width: parent.width - 22px;
+        height: parent.height - 18px;
+        text: root.placeholder;
+        color: Theme.text-faint;
+        font-size: 11px;
+        font-family: root.monospace ? Theme.font-mono : Theme.font-ui;
+        vertical-alignment: top;
+        wrap: word-wrap;
+        accessible-role: none;
+    }
+}
