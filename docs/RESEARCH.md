@@ -18,7 +18,7 @@ No PrismLauncher source code was copied. Findings below describe its architectur
 
 - Latest published stable: `rune 0.14.2` and `rune-modules 0.14.2` (crates.io, docs.rs, GitHub release tag `0.14.2`, commit `971350f`). `CHANGELOG.md` main branch lists `0.15.0` as unreleased; do not use unreleased APIs.
 - License: `MIT OR Apache-2.0` (`crates/rune-modules/Cargo.toml`).
-- Edition 2021; minimum Rust version `1.88` (Rune and `rune-modules` manifests). Glyph targets Rust `1.89` because `zip 9.10.1` requires `1.89` and the installed toolchain is `1.99.1`.
+- Edition 2021; minimum Rust version `1.88` (Rune and `rune-modules` manifests). Glyph targets Rust `1.95` since M3 because `slint 1.19.1` (`slint-build` and testing backend) requires 1.95; installed toolchain is `1.99.1`.
 - Core crates: `rune` (compiler, VM, runtime, std modules, CLI features), `rune-core`, `rune-alloc`, `rune-macros`, `rune-modules` (optional native modules).
 
 ### 2.2 Language and standard library capabilities verified
@@ -173,17 +173,17 @@ Reject for Glyph:
 - 5,404 objects, total uncompressed size 485,393,412 bytes (~463 MiB), largest object 11,284,337 bytes.
 - Object path convention: `assets/objects/<hash[0..2]>/<hash>`, URL base `https://resources.download.minecraft.net/<hash[0..2]>/<hash>`. Multiple names can reference the same hash, so Glyph deduplicates by destination path.
 
-## 5. GUI framework evaluation (future M3)
+## 5. GUI framework evaluation (M3 selected and implemented)
 
 Requirements: native Linux-first (X11/Wayland), Windows/macOS later, low overhead, no Electron/Qt, GPL-3.0-only compatible, scalable to launcher instance lists/log viewer/settings, and compatible with a Rune-owned command/state layer.
 
 | Framework | Version inspected | License | Model | Assessment |
 | --- | --- | --- | --- | --- |
-| Slint | `1.19.1` (`cargo info`, release v1.19.0 LICENSE) | `GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0` | Declarative `.slint` DSL compiled into Rust; native backends (Femtovg/software, accessibility in default features); MSRV 1.95. | **Chosen for M3.** GPL-3.0-only aligns with PrismLauncher and Glyph; compiled native UI, small runtime, supports desktop and future mobile/web; Rust view-model bridge can call Rune commands. Tradeoff: Rust host must map Rune values to Slint properties; Slint DSL adds a build step. |
+| Slint | `1.19.1` (`cargo info`, release v1.19.1 LICENSE) | `GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0` | Declarative `.slint` DSL compiled into Rust; finished native backends (winit, software/Femtovg, accessibility); MSRV 1.95. | **Chosen and implemented in M3.** GPL-3.0-only aligns with PrismLauncher and Glyph; selected minimal features `std`, `backend-winit`, `renderer-software`, `compat-1-2`; Rust bridge hosts worker Rune VM/JSON dispatch while Rune owns commands/state. Tradeoff: Rust host maps state to Slint properties; Slint DSL adds a build step and MSRV bump. |
 | Iced | `0.14.0` (`cargo info`) | `MIT` | Pure Rust Elm architecture (Message/update/view), `wgpu`/`tiny-skia` default features, MSRV 1.88. | Viable alternative, especially if MIT licensing of UI layer becomes a requirement. Tradeoff: more compile time and boilerplate for complex layouts; no declarative UI DSL; no Rune binding advantage over Slint. |
 | egui / GTK / Qt / Electron | not selected | — | Immediate mode / C bindings / heavy runtimes. | Rejected: Qt/Electron violate project constraints; GTK adds C/GObject stack; egui is less suited to accessible desktop chrome. |
 
-Decision: Slint is the planned native GUI for M3. The CLI remains the only UI in M1; no Slint dependency is added yet, so the current build stays small and headless. APIs must be re-verified against `slint 1.19.1` docs before M3 implementation.
+Decision: Slint `1.19.1` is implemented as the M3 native GUI (`ui/main.slint`, `src/gui.rs`, `build.rs`). The CLI remains available; the GUI uses a worker thread with a compiled Rune unit and Rune `gui::dispatch` JSON actions, and headless tests use `i-slint-backend-testing = =1.19.1` with debug info enabled in debug builds. Verified on Linux Hyprland/Wayland; Windows/macOS GUI execution remains unverified.
 
 ## 6. Rune vs. Rust boundary
 
@@ -206,7 +206,7 @@ Decision: Slint is the planned native GUI for M3. The CLI remains the only UI in
 | Auth session read (temporary PoC) | Rust (`glyph::auth`) | Reads `GLYPH_MINECRAFT_*` env into a tuple; never logs; future real auth flow in Rune. |
 | Logging and stderr bridge | Rust (`glyph::log`) | Host tracing subscriber; Rune lacks `eprintln!`. |
 | Regex matching | Rust (`glyph::util`) | No Rune regex module; used for legacy `os.version` rules and id validation. |
-| GUI (M3) | Rust host + Slint bridge; logic in Rune | Future work; Rust only renders and forwards commands/state. |
+| GUI (M3) | Rust host + Slint bridge (`src/gui.rs`, `ui/main.slint`); logic in Rune (`rune/gui.rn`, `launch_flow.rn`, `installer.rn`) | Implemented on Linux; Rust only hosts events, projects JSON state to Slint properties, and forwards callbacks; Rune owns all launcher actions/state and redaction requests. |
 | Extension sandbox (M6) | Rust host capability wrappers; extension logic in Rune | Future work; explicit permissions and separate VM. |
 
 ## 7. Security, limitations, and open risks
@@ -231,6 +231,12 @@ Decision: Slint is the planned native GUI for M3. The CLI remains the only UI in
 - XSTS error codes mapped from current wiki/Prism source: `2148916227` banned, `2148916229` guardian restriction, `2148916233` no Xbox account, `2148916234` ToS, `2148916235` region, `2148916236`/`2148916237` age/playtime, `2148916238` child/family, `2148916262` invalid request.
 - Keyring: `keyring 4.2.0` (stable; MIT OR Apache-2.0; Rust 1.88) `v1` feature uses Secret Service on Linux (zbus), Keychain on macOS, Credential Manager on Windows. A real Secret Service roundtrip passed on the development machine. Production stores only refresh token + Minecraft access token in the keyring; `accounts.json` stores non-secret metadata.
 
+## 7.2 M3 Slint and quick-play research (2026-12-27)
+
+- `slint 1.19.1` (crate metadata verified): MSRV `1.95`, license `GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0`; selected features `std`, `backend-winit`, `renderer-software`, `compat-1-2` avoid OpenGL/accessibility/system-tray overhead while supporting X11/Wayland via winit/softbuffer. `slint-build 1.19.1` compiles `.slint` in `build.rs`; `CompilerConfiguration::with_debug_info` enables testing metadata in debug builds. `slint::platform::set_platform` and `slint::run_event_loop` are available; the host uses a UI-thread event loop and a worker thread with a Tokio runtime, with UI updates delivered through a polled channel.
+- Headless testing: `i-slint-backend-testing = "=1.19.1"` provides `init_no_event_loop()` for unit-style smoke tests and `init_integration_test_with_mock_time()`/`init_integration_test_with_system_time()` for event-loop tests. `ElementHandle` accessibility queries and default actions require Slint compiler debug info (`with_debug_info` or `SLINT_EMIT_DEBUG_INFO=1`); labels/ids on std widgets provide a stable headless click surface.
+- Quick play (Minecraft 1.20+ metadata; current `26.4.1` and `1.20.4` verified live): `arguments.game` has rule-gated tokens `--quickPlayPath ${quickPlayPath}`, `--quickPlaySingleplayer ${quickPlaySingleplayer}`, `--quickPlayMultiplayer ${quickPlayMultiplayer}`, `--quickPlayRealms ${quickPlayRealms}` with features `has_quick_plays_support`, `is_quick_play_singleplayer`, `is_quick_play_multiplayer`, `is_quick_play_realms`. `--quickPlayPath` is relative to the run directory (`game_dir`), e.g. `quickplay.log`; `--quickPlaySingleplayer` receives the world folder name; `--quickPlayMultiplayer` receives `host[:port]`. PrismLauncher uses `--quickPlayMultiplayer` for quick-play versions and falls back to `--server`/`--port` when metadata lacks quick-play support (`MinecraftInstance.cpp` processMinecraftArgs). Glyph sets `has_quick_plays_support` plus the singleplayer/multiplayer feature, supplies `quickPlayPath = quickplay.log`, validates mutually exclusive `--server`/`--world`, and uses `--server`/`--port` fallback only for legacy metadata.
+
 ## 8. Primary sources
 
 - Rune repository at tag `0.14.2` (commit `971350fde49f3ee8ee05f0e8f4416919f298738c`):
@@ -243,5 +249,6 @@ Decision: Slint is the planned native GUI for M3. The CLI remains the only UI in
 - PrismLauncher at commit `40dc36e340238f6966c5f343d2ecd05712079fbc`: `COPYING.md`, `LICENSE`, `CMakeLists.txt`, `launcher/LaunchController.cpp`, `launcher/minecraft/MinecraftInstance.cpp`, `launcher/minecraft/LaunchProfile.cpp`, `launcher/minecraft/Library.cpp`, `launcher/minecraft/Library.h`, `launcher/minecraft/Rule.cpp`, `launcher/minecraft/MojangVersionFormat.cpp`, `launcher/minecraft/launch/ExtractNatives.cpp`, `launcher/minecraft/update/AssetUpdateTask.cpp`, `launcher/java/JavaUtils.cpp`, `launcher/java/JavaInstallList.cpp`, `launcher/java/JavaChecker.cpp`, `launcher/modplatform/`.
 - Minecraft metadata fetched live 2026-12-27: `version_manifest_v2.json`, `26.4.1.json`, asset index `36.json`, historical `1.21.11`, `1.21.1`, `1.20.6`, `1.20.1`, `1.12.2`.
 - Minecraft Wiki `Client.json` (raw wikitext, 2026-12-27): `default-user-jvm` description/history, `versionRange` `[min,max)` semantics, 1.19-pre1 native format change, quick-play feature flags.
-- GUI metadata: crates.io/docs.rs and upstream tags for `slint 1.19.1` and `iced 0.14.0`; Slint `v1.19.1` `Cargo.toml` license expression `GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0` and `LICENSE.md` (GPLv3/GPL-3.0-only, royalty-free 2.0 with embedded exclusion, commercial; Rust MSRV 1.95); Iced `0.14.0` `LICENSE` is MIT.
+- GUI metadata: crates.io/docs.rs and upstream tags for `slint 1.19.1` and `iced 0.14.0`; Slint `v1.19.1` `Cargo.toml` license expression `GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0` and `LICENSE.md` (GPLv3/GPL-3.0-only, royalty-free 2.0 with embedded exclusion, commercial; Rust MSRV 1.95); Iced `0.14.0` `LICENSE` is MIT. Slint `1.19.1` features/API verified from local crate source; testing backend README covers `init_no_event_loop` and `ElementHandle` debug-info requirement.
 - M2 authentication sources: Microsoft Learn `v2-oauth2-device-code.md` and `v2-oauth2-auth-code-flow.md` (MicrosoftDocs/entra-docs, fetched 2026-12-27); Minecraft Wiki `Microsoft_authentication` and `Mojang_API` wikitext (fetched 2026-12-27); Minecraft Help article `16254801392141`; PrismLauncher auth steps at commit `40dc36e340238f6966c5f343d2ecd05712079fbc`; `keyring 4.2.0` / `keyring-core 1.1.1` source; unauthenticated endpoint probes to `api.minecraftservices.com`.
+- M3 GUI/quick-play sources: crates.io/docs and source for `slint 1.19.1`, `slint-build 1.19.1`, `i-slint-backend-testing 1.19.1`; Slint source `internal/compiler/widgets/common/textedit-base.slint` (read-only TextEdit support); Minecraft Wiki Java Edition client command line arguments/Quick Play and snapshot 23w14a notes; live `26.4.1`/`1.20.4` metadata quick-play rule inspection; PrismLauncher `MinecraftInstance.cpp` quick-play/legacy fallback behavior; Slint testing backend README/ElementHandle API.

@@ -13,7 +13,7 @@ The project is pre-1.0 and the initial CLI proof of concept is the current miles
 - Do not move launcher logic into Rust because it is easier there. Before adding a native binding, check `rune` and `rune-modules` `0.14.2` upstream source and document the limitation in `docs/ARCHITECTURE.md` and `docs/RESEARCH.md`.
 - Native modules are transport/OS/security primitives. They must not contain version resolution, rule evaluation, dependency resolution, download scheduling, instance policy, or launch-argument policy.
 - Keep `rune/` as the source of truth for launcher behavior. `src/` must remain a thin host plus native primitives.
-- Do not introduce Qt, Electron, C++, or a second scripting language.
+- Do not introduce Qt, Electron, C++, or a second scripting language. Slint (`ui/main.slint` + `src/gui.rs`) is the only UI toolkit; the Slint shell may render state and forward events/commands, but must not own launcher policy or duplicate Rune command logic.
 - Do not replace Rune modules that already work. Current deliberate choices:
   - Use Rune `json`, `toml`, `time`, and `future` modules for parsing, scheduling/backoff, and async concurrency.
   - Use `glyph::fs` because `rune_modules::fs` only exposes `read_to_string`.
@@ -22,6 +22,8 @@ The project is pre-1.0 and the initial CLI proof of concept is the current miles
   - Use `glyph::process` because Rune's `process` module lacks `current_dir`, per-command environment control, timeout/output bounds, and auth-env stripping.
   - Use `glyph::crypto`, `glyph::archive`, and `glyph::util::regex_is_match` because Rune has no first-party equivalents. Archive extraction must reject traversal, symlinks, unsafe Windows names, duplicates, and overwrites.
   - Use `glyph::platform::java_candidates` only to enumerate OS-specific candidate executable paths; Rune probes and selects Java versions.
+- Use `glyph::ui` only for GUI event/progress/status/cancel bridging; use `glyph::process::run_streaming` only as generic streaming with redaction values and optional log output supplied by Rune. GUI launch logs must be redacted before they reach the event sink or log file; prepared real auth tokens/arguments must never enter Slint properties or JSON responses.
+- Use `glyph::fs::{copy_tree,read_tail,is_symlink}` only as generic filesystem primitives; instance CRUD/settings/quick-play/auth policy stays in Rune.
 - Keep the native API surface small and generic. New launcher-specific native functions need explicit justification and tests.
 
 ## Repository layout
@@ -85,7 +87,7 @@ The project is pre-1.0 and the initial CLI proof of concept is the current miles
 - Pin Rune and Rune modules to the verified `0.14.2` release (`=0.14.2`) and commit `Cargo.lock`.
 - Prefer existing dependencies already required by Rune (`reqwest 0.12`, `tokio`, `serde_json`) over adding parallel stacks. Avoid duplicate major versions where practical.
 - Use audited, maintained crates for cryptography, archive handling, and secret storage (`sha1` from RustCrypto for integrity only, `zip`, `keyring 4.2.0` MIT/Apache-2.0 for OS keyring). OAuth/XBL/XSTS/Minecraft protocol logic stays in Rune; native keyring code only persists/loads/deletes secrets.
-- Document compatibility requirements (`rust-version = "1.89"` in `Cargo.toml`; Rune `0.14.2` requires Rust 1.88).
+- Document compatibility requirements (`rust-version = "1.95"` in `Cargo.toml`; Rune `0.14.2` requires Rust 1.88; Slint `1.19.1` requires Rust 1.95).
 
 ## Verification expectations
 

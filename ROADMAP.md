@@ -50,14 +50,14 @@ Out of scope for M1: Microsoft OAuth flow, secure token storage, GUI, mod loader
 
 Acceptance status: all local tests pass; the final acceptance item (interactive sign-in with a real registered/approved Entra application followed by a real authenticated Minecraft launch) requires a human-provided client ID/account and has **not** been performed yet. Do not claim authenticated Minecraft launch works until that validation is done.
 
-## M3 - GUI and instance management
+## M3 - GUI and instance management (complete on Linux, 2026-12-27)
 
-- Add Slint native shell with a Rust view-model bridge; Rune remains the source of truth for commands/state.
-- Instance list, create/import/delete/copy, version picker, Java manager, settings editor, progress/log viewer, and task cancellation.
-- Wire launch console logs through the host without exposing tokens; add `--server`/`--world` quick play features.
-- Evaluate Slint on Linux first (X11/Wayland), then Windows/macOS.
+- Slint `1.19.1` shell (`ui/main.slint`, `src/gui.rs`) with a worker-thread Rune runtime reused across actions; Rune `gui::dispatch` (`rune/gui.rn`) is the single source of state queries and actions. Rust only hosts the window, projects JSON state to Slint properties, forwards callbacks, and polls redacted events.
+- Instance list/create/import/copy/delete with confirmation, cached/refreshable version picker with filtering, local Java discovery/probe and global/per-instance selection, per-instance and global settings editors, progress reporting, cancellation, and latest-log viewer.
+- Launch console logs stream through native `process::run_streaming` with token redaction before display or `<instance>/logs/latest.log`; quick play `--server`/`--world` is shared by CLI and GUI through `launch_flow.rn` and `launch.rn`, with legacy `--server`/`--port` fallback.
+- Linux Hyprland/Wayland window verified on the development display; headless Slint testing-backend smoke test exercises actual button/callback-to-Rune actions (copy, version filtering, instance/global settings, log viewer, deletion, cancellation callback) and Rune self-tests/CLI tests cover the backend. Windows/macOS GUI execution remains unverified.
 
-Acceptance: GUI smoke tests on the development platform; all actions call the same Rune command layer as the CLI; no duplicated launcher logic in the Rust UI layer.
+Acceptance status: GUI smoke tests pass on Linux and every action calls the same Rune dispatcher/command layer; no launcher policy is duplicated in Rust. Real authenticated Minecraft launch from the GUI remains pending the M2 interactive validation.
 
 ## M4 - Mod loaders and Java management
 

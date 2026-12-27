@@ -72,6 +72,7 @@ Non-goals for native M1: launcher policy, rule evaluation, metadata parsing, Jav
 - Version metadata cache is verified against the manifest SHA-1/id before use; `${auth_session}` is `token:<access_token>:<uuid>` (redacted in dry-run); legacy native extraction preserves modern `natives/`, swaps atomically via backup/restore, recovers interrupted swaps, and is re-run before real legacy launches.
 - `download_all` reports all successful files as verified; regression tests cover these changes (25 Rust unit, 8 CLI integration, 66 Rune checks at the M1 audit boundary).
 - M2 native additions: `glyph::keyring::{set_secret,get_secret,delete_secret,available}` (OS keyring via `keyring 4.2.0`; debug-only env-gated test backend), `glyph::platform::{random_uuid_v4,env_var,is_debug_build}`, `glyph::fs::set_private_permissions`, and `glyph::net::form_encode`. Authentication protocol/account logic remains in `rune/auth.rn` and `rune/accounts.rn`.
+- M3 native additions: `glyph::ui::{log,progress,status,cancel_requested,active}` event/cancel bridge; `glyph::fs::{copy_tree,read_tail,is_symlink}`; `glyph::process::run_streaming` (redaction values/log path supplied by Rune). `ui/main.slint` + `src/gui.rs` host Slint and call Rune `gui::dispatch`; policy remains in Rune.
 
 ### ADR-006: Data directory and on-disk layout
 
@@ -101,13 +102,13 @@ Layout (paths are derived in Rune from `data_dir` and canonicalized when writes 
     instance.json
     minecraft/            # game directory (--gameDir), cwd for launch
     natives/              # legacy native extraction + modern subdirs java/jna/lwjgl/netty
-    logs/                 # reserved for future log capture
+    logs/latest.log       # redacted GUI launch output; latest-log viewer reads a bounded tail
 ```
 
 - Configuration keys (TOML): `manifest_url`, `resource_base_url`, `download_concurrency` (1–64, default 16), `download_retries` (0–10, default 3), `http_timeout_secs` (1–300, default 30), `download_timeout_secs` (1–3600, default 300), `java_path` (default empty), `microsoft_client_id` (default empty; Entra app ID in GUID form), `jvm_args` (array of strings; if non-empty, replaces `default-user-jvm`), `verify_on_launch` (default true).
 - Instance names, version ids, asset index ids, logging ids are validated against `^[A-Za-z0-9._-]+$` and rejected if `.`/`..` or empty.
 - Artifact relative paths are validated for no leading `/`, no `\`, no `:`, no control bytes, and no empty/`.`/`..` components before joining under `libraries/`.
-- `instance.json` fields: `schema` (1), `name`, `version_id`, `version_type`, `main_class`, `assets_index_id`, `java_required`, `java_path`, `java_major`, `created_unix`. `created_unix` is preserved on reinstall.
+- `instance.json` fields: `schema` (1), `name`, `version_id`, `version_type`, `main_class`, `assets_index_id`, `java_required`, `java_path`, `java_major`, `created_unix`, `jvm_args`, `window_width`, `window_height`. `created_unix` and settings are preserved on reinstall. Per-instance non-empty `jvm_args` override global `jvm_args`; CLI `--java` > per-instance `java_path` > global config `java_path` > discovery.
 
 ### ADR-007: Rune module map and data flow
 
@@ -146,15 +147,18 @@ Module responsibilities:
 
 - `util.rn`: required/optional field accessors, type coercion, id/path validation, URL join, string helpers, byte formatting, separator join.
 - `config.rn`: defaults, load/merge/validate/save (`toml` module + `glyph::fs`).
-- `remote.rn`: Rune `http` fetch with `select` timeout and retries; JSON parse returning `(value, raw_text)`.
+- `remote.rn`: bounded native HTTP fetch with Rune-owned status/validate/retry/backoff; returns response text (Rune `http` was removed in the audit).
 - `rules.rn`: Mojang rule evaluation: non-empty rules start disallowed; matching `os` (`name`, `arch`, `version` regex, `versionRange` `[min,max)`) and `features` conditions; argument entry evaluation. Empty/absent rules allow.
 - `java.rn`: `release` file parsing (falls back to `java -version` via `run_captured`), version major parsing (`1.8.0_x`→8, `25.0.x`→25), deduped discovery, exact-major preference then smallest compatible major, highest major when no requirement; clear failure with detected majors.
 - `manifest.rn`: manifest cache/refresh, latest resolution, id validation, version metadata fetch with SHA-1 check, offline cached version loading.
 - `metadata.rn`: validate version metadata; resolve active libraries/classifiers; classpath order (libraries in metadata order, client jar last); download plan entries (`kind`, `url`, `path`, `sha1`, `size`); logging config; asset index object plan with dedup by hash path and resource base URL; base/asset download collection; legacy native jar list; instance metadata version validation.
 - `download.rn`: existing file check (size + SHA-1), bounded-concurrency batches using `future::join` over Rune Vec of futures, retries with backoff, progress logs, summary; full verify mode; native extraction to `natives/` (temp dir then replace).
-- `instance.rn`: name validation, path derivation, load/save/list.
-- `launch.rn`: token construction (redacted placeholders for dry-run), placeholder substitution with unresolved-placeholder error, `default-user-jvm`/custom `jvm_args`/logging arg/`arguments.jvm`/`arguments.game` or legacy `minecraftArguments` assembly, classpath join, natives subdir creation, spec object for redacted display and process launch, session validation, verification-before-launch policy.
-- `commands.rn`: command parsing and handlers; `selftest.rn`: pure Rune assertions.
+- `instance.rn`: name/metadata validation, path derivation, load/save/list, settings validation/update, copy/import/delete with staged copies and safe tree copying, latest-log path/tail read.
+- `installer.rn`: shared version resolve/plan/download/native-extract/Java-select/instance-save workflow used by CLI `install`/`instance create` and GUI; shared verify workflow.
+- `launch.rn`: token construction (redacted placeholders for dry-run), placeholder substitution, per-instance/global JVM args, `default-user-jvm`, logging, `arguments.jvm`/`arguments.game` or legacy `minecraftArguments`, quick-play validation/features/legacy server fallback, classpath join, natives subdirs, session validation.
+- `launch_flow.rn`: shared CLI/GUI launch preparation (verify, Java/auth resolution, instance resolution/window size, spec build, legacy natives repair) and GUI streaming execution with redaction options.
+- `gui.rn`: GUI state aggregation and JSON request/action dispatcher over the same Rune workflows; account state is non-secret metadata only.
+- `commands.rn`: CLI parsing/handlers, including `instance`, quick play, Java selection, and internal `gui-dispatch`; `selftest.rn`: pure Rune assertions.
 
 M2 additions: `rune/auth.rn` implements the Microsoft device-code/refresh/XBL/XSTS/Minecraft/ownership/profile protocol; `rune/accounts.rn` implements `accounts.json` metadata, selection/removal, keyring session storage, and launch-time refresh; `rune/commands.rn` adds `login`, `logout`, `accounts`/`account`, and resolves real launches through the active account or the temporary environment-session override. All application decisions remain in Rune; native modules only add keyring, environment/debug/UUID helpers, private file permissions, and form encoding (plus the generic bounded HTTP request).
 
@@ -224,6 +228,22 @@ sequenceDiagram
 - `glyph::process` strips all `GLYPH_MINECRAFT_*` names from child environments. Minecraft itself requires the access token in its `--accessToken` argument, so it is visible in the OS process table; Glyph never logs it and dry-run prints `<redacted>`. Legacy `auth_session` placeholder uses `token:<token>:<uuid>` (redacted in dry-run).
 - Known limitations: real interactive device-code sign-in with a registered/approved client and a real authenticated Minecraft launch remain unverified; OS keyring must be available (headless Linux needs Secret Service); keyring tokens are not encrypted by Glyph itself beyond OS keyring protection; keyring operations are synchronous in Rune calls (acceptable for CLI; move to blocking worker for GUI); no server-side token validation beyond API responses; access token expires/refresh handled locally.
 
+### ADR-012: M3 native Slint shell and Rune view-model protocol
+
+- **Source of truth:** Every launcher state query and action is implemented in Rune (`rune/gui.rn`, `rune/installer.rn`, `rune/launch_flow.rn`, existing `rune/instance.rn`/`rune/java.rn`/`rune/config.rn`). The Slint `.slint` file and Rust bridge perform presentation, model projection, input collection, and event polling only; they must not duplicate version resolution, instance policy, Java selection, download logic, argument construction, or authentication policy.
+- **Runtime reuse and worker isolation:** The GUI host compiles `rune/main.rn` once into a shared `Unit`/`Runtime` in a dedicated worker thread with a current-thread Tokio runtime. Each UI request invokes Rune `gui::dispatch` with `(data_dir, launcher_version, launcher_name, mc_os, mc_arch, os_version, request_json)` and receives a JSON response. The UI thread never executes Rune or blocking network/process work. Only one mutating/network task runs at a time; navigation and property projection remain responsive.
+- **Event and cancellation bridge:** Minimal native `glyph::ui` provides a process-wide per-task event sink (`log`, `progress`, `status`) and a cancellation flag. GUI launch uses native streaming process capture; line output is redacted against the session access token before it reaches the event sink or `logs/latest.log`. CLI invocations install no GUI sink, so UI events are no-ops and CLI behavior remains unchanged. Cancellation is cooperative in Rune loops plus immediate in native download/streaming loops; a cancelled task leaves no stored secrets and reports cancellation.
+- **Protocol:** Requests are JSON objects with an `action` plus action fields. Responses are JSON envelopes `{ "ok": bool, "error": string?, "message": string?, "state": object?, "result": object? }`. State contains only non-secret metadata (instances, config, cached manifest versions, Java candidates, redacted account metadata). Prepared real-launch command arguments and access tokens never enter JSON responses, logs, or Slint properties; dry-run/plan uses the existing redacted auth path. GUI login remains the CLI/device-code flow in M3; if no active account exists, real launch fails closed with instructions.
+- **Slint dependency:** `slint 1.19.1` (GPL-3.0-only option selected; MSRV 1.95), minimal features `std`, `backend-winit`, `renderer-software`, `compat-1-2`, compiled by `slint-build` from `ui/main.slint`. Headless tests use `i-slint-backend-testing = "=1.19.1"` and Slint compiler debug info in debug builds; debug info is disabled in release builds.
+
+### ADR-013: M3 instance management, settings, quick play, and logs
+
+- `rune/instance.rn` owns safe instance CRUD: `create` is the existing install pipeline; `copy` and `import` copy a Glyph instance directory (metadata + game/natives/logs) through native `fs::copy_tree` with symlink/special-file rejection, size/entry limits, temp-directory staging, metadata name rewrite, and atomic rename; `delete` validates/loads the instance before removing it. PrismLauncher/modpack import remains M5.
+- Instance metadata adds `jvm_args` (array), `window_width`/`window_height` (0/0 or both 1-10000), preserving existing `java_path`/`java_major`. Per-instance non-empty `jvm_args` override global config args; per-instance `java_path` overrides global config Java, with CLI/GUI `--java` still highest priority. Global settings remain in `config.toml` and are edited through Rune `config::update` validation.
+- Java manager in M3 lists/probes discovered or custom runtimes and selects global or per-instance Java. Automatic JDK download remains M4.
+- Quick play is implemented in `launch::build_spec` via metadata feature rules (`has_quick_plays_support`, `is_quick_play_multiplayer`, `is_quick_play_singleplayer`) with `--quickPlayPath quickplay.log` relative to the game directory. `--server`/`--world` are mutually exclusive and validated; legacy versions without quick-play rules fall back to `--server`/`--port` for server joins and reject world quick play. CLI `launch`/`plan` and GUI launch/plan share the same `launch_flow::prepare` path.
+- GUI launch streams stdout/stderr through native `process::run_streaming`, emitting redacted lines to the Slint log viewer and appending them to `<instance>/logs/latest.log`; `fs::read_tail` bounds log loading. CLI launch retains inherited stdio; both use the same Rune launch preparation and auth resolution.
+
 ### ADR-009: Logging and error handling
 
 - Host tracing goes to stderr with timestamp and level; filter from `GLYPH_LOG` then `RUST_LOG`, default `info`. Rune logs via `glyph::log::{debug,info,warn,error}`.
@@ -254,28 +274,29 @@ sequenceDiagram
 > Post-M1 audit status: C-1 and H-1..H-7 in `docs/AUDIT-M1.md` are fixed with regression tests. Java 8/17/21/25 live metadata/plan/process compatibility was verified; actual authenticated game launch remains unverified. See `docs/AUDIT-M1.md` for medium/low residual findings and licensing evidence.
 
 - Microsoft/Minecraft authentication, OS keyring storage, multiple accounts, selection, refresh, ownership/profile verification, and `login`/`logout`/`accounts` commands are implemented in M2 and fixture-tested; interactive sign-in and real authenticated launch remain unverified. The temporary `GLYPH_MINECRAFT_*` env-session override remains for automation.
-- No GUI; Slint integration is M3.
+- M3 Slint GUI and instance management are implemented and exercised on Linux (headless testing backend and a real Hyprland/Wayland window); Windows/macOS GUI execution is not yet verified. Slint `1.19.1` raises the workspace MSRV to Rust `1.95`.
 - No mod loader install, version inheritance (`inheritsFrom` is rejected), mod platforms, modpacks, PrismLauncher import, or extension sandbox in M1.
 - M2 authentication, keyring storage, and account management are implemented in `rune/auth.rn`, `rune/accounts.rn`, and `src/native/keyring.rs`; see ADR-008 and `docs/AUDIT-M1.md`. Interactive sign-in and real authenticated Minecraft launch still require a registered/approved client and human credentials.
 - Legacy `virtual`/`map_to_resources` asset indexes are rejected; legacy argument/classifier parsing and native extraction are verified live with Minecraft `1.12.2` on Temurin 8.
 - No embedded Rune script bundle; runtime lookup requires `rune/` on disk.
 - Java auto-download is deferred to M4; Java detection only discovers local runtimes.
-- Windows/macOS paths are implemented by inspection, not executed in M1/M2; Linux authentication requires a running Secret Service provider for OS keyring access.
+- Windows/macOS paths and GUI are implemented by inspection, not executed; Linux authentication requires a running Secret Service provider for OS keyring access.
 - `GLYPH_MINECRAFT_*` session loading is a temporary M1 interface and not secure long-term storage.
 
 ## 4. Verification record (2026-12-27, Linux x86_64)
 
-Checks run after the final M2 code edits (debug build unless noted; `rustc/cargo 1.99.1`, Linux x86_64):
+Checks run after the final M3 code edits (debug build unless noted; `rustc/cargo 1.99.1`, Linux x86_64):
 
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo check --release`: pass.
-- `cargo test`: 30 native unit tests and 10 offline CLI integration tests pass.
-  - Native unit tests cover M1 audit primitives plus `glyph::keyring` validation, debug test backend, and a real OS keyring roundtrip on this machine (skipped gracefully only when no OS backend is present), `getrandom` v4 UUID format, and private file permissions.
-  - CLI integration tests cover M1 install/verify/plan/tamper/launch scenarios, audit regression tests, and M2 mocked device-code login (`authorization_pending` polling, declined authorization, missing profile failure, fallback `/authentication/login_with_xbox`), XBL/XSTS/Minecraft exchanges, entitlement/profile checks, multiple accounts/select/logout, no-token-leak assertions, redacted stored-account plan, refresh-on-launch with token rotation, and `invalid_grant` marking `needs_reauth`.
-- `glyph self-test`: 96 checks passed (M1 rules/metadata/launch/config plus M2 device/token/Xbox/Minecraft parsing, XSTS error mapping, XUID capture, form encoding, profile validation, and account store operations).
+- `cargo test`: 37 Rust unit tests (native primitives, audit fixes, OS keyring, headless GUI smoke test) and 12 offline CLI integration tests pass.
+  - Native/unit tests cover M1 audit primitives, keyring/OS roundtrip, `getrandom` UUIDs, private permissions, copy-tree/tail/symlink primitives, streaming redaction, local streaming cancellation, UI event bridge, and the headless Slint smoke test (button-driven Copy, version filtering, preview-launch log events, instance/global settings, log loading, delete, cancellation callback).
+  - CLI integration tests cover install/verify/plan/tamper/launch, audit regressions, M2 mocked auth/accounts/refresh, M3 instance CRUD/settings, quick-play server/world/conflict, Java set/auto, and `gui-dispatch` state/refresh/create/config/probe/plan/launch/log-redaction actions.
+- `glyph self-test`: 109 checks passed (M1 rules/metadata/launch/config, M2 protocol/account store, M3 quick-play/legacy fallback/instance copy-import-delete-settings/config update).
+- GUI on Linux: headless Slint testing-backend smoke test passes; a real `glyph gui --data-dir <path>` window opened on Hyprland/Wayland (no stderr) and was visually inspected from captured screenshots (theme palette, layout, Instances tab, sidebar/list/import state).
 - Live Mojang metadata/install/verify/plan matrix (2026-12-27): `1.12.2` on Temurin 8 (`1327/1327`), `1.20.4` on Temurin 17 (`3845/3845`), `1.21.1` on OpenJDK 21 (`3949/3949`), `26.4.1` on OpenJDK 25 (`5474/5474`); `process-test` exited 0 for all four; `glyph manifest --refresh` and replay install used the bounded native transport successfully. Current `26.4.1` plan includes `default-user-jvm` flags, logging, natives paths, classpath, main class, and redacted session placeholders.
 - M2 authentication endpoints were verified against current Microsoft Learn device-code documentation, Microsoft/Azure docs, current Minecraft Wiki documentation (2026-12-27), the Minecraft Java Edition API approval article, and PrismLauncher current source; unauthenticated live probes confirmed `/launcher/login` expects `xtoken`, `/authentication/login_with_xbox` expects `identityToken`, and both `/authentication/login_with_xbox`, `/entitlements/license`, `/entitlements/mcstore`, and `/minecraft/profile` respond on `api.minecraftservices.com`.
 
 Not verified and explicitly deferred:
 
 - Interactive device-code sign-in with a real registered/approved Entra application and a real authenticated Minecraft launch/in-game login. No client ID or Minecraft account credentials were provided; the flow is verified against a local fixture server and the real OS keyring path was exercised separately. Do not claim authenticated Minecraft launch works until a human completes this step.
-- Windows/macOS execution; `inheritsFrom` loaders/Forge/Fabric/NeoForge/Quilt; GUI; mod platforms/modpacks; extension sandbox; legacy `virtual`/`map_to_resources` asset indexes; legacy M1 env-session override remains temporary.
+- Windows/macOS execution and GUI; `inheritsFrom` loaders/Forge/Fabric/NeoForge/Quilt; mod platforms/modpacks; extension sandbox; legacy `virtual`/`map_to_resources` asset indexes; legacy M1 env-session override remains temporary.
