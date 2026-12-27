@@ -1,4 +1,4 @@
-// Sidebar navigation item. GPL-3.0-only.
+// Sidebar navigation item with clear active and focus states. GPL-3.0-only.
 import { Theme } from "../theme.slint";
 import { GlyphIcon } from "icon.slint";
 
@@ -12,14 +12,17 @@ export component NavItem inherits Rectangle {
 
     callback clicked();
 
-    height: 34px;
-    border-radius: 8px;
-    background: root.active ? Theme.bg-elevated
-        : touch.has-hover && !root.disabled ? Theme.bg-elevated.with-alpha(0.55)
+    height: 36px;
+    border-radius: Theme.radius-sm;
+    border-width: 1px;
+    border-color: root.active ? Theme.accent.with-alpha(0.22) : transparent;
+    background: root.active ? Theme.accent.with-alpha(0.12)
+        : touch.has_hover && !root.disabled ? Theme.bg-elevated.with-alpha(0.65)
         : transparent;
-    opacity: root.disabled ? 0.42 : 1;
+    opacity: root.disabled ? 0.38 : 1;
 
-    animate background { duration: 110ms; easing: ease-out; }
+    animate background { duration: 140ms; easing: ease-out; }
+    animate border-color { duration: 140ms; easing: ease-out; }
 
     accessible-role: button;
     accessible-label: root.label + (root.disabled ? " (unavailable)" : "");
@@ -45,47 +48,66 @@ export component NavItem inherits Rectangle {
         }
     }
 
+    if root.active : Rectangle {
+        x: 0;
+        y: 10px;
+        width: 3px;
+        height: parent.height - 20px;
+        border-radius: 2px;
+        background: Theme.accent;
+    }
+
     GlyphIcon {
-        x: 11px;
+        x: 13px;
         y: (parent.height - self.height) / 2;
-        size: 16px;
+        size: 18px;
         name: root.icon;
-        tint: root.active ? Theme.accent : touch.has-hover && !root.disabled ? Theme.text : Theme.text-muted;
+        tint: root.active ? Theme.accent : touch.has_hover && !root.disabled ? Theme.text : Theme.text-muted;
     }
 
     Text {
         accessible-role: none;
-        x: 37px;
+        x: 42px;
         y: 0;
-        width: parent.width - (root.badge != "" ? 82px : 46px);
+        width: parent.width - (root.badge != "" ? 106px : 52px);
         height: parent.height;
         text: root.label;
         color: root.active ? Theme.text : Theme.text-muted;
-        font-size: 12px;
+        font-size: Theme.font-size-body;
         font-weight: root.active ? 600 : 500;
         vertical-alignment: center;
         overflow: elide;
     }
 
-    if root.badge != "" : Text {
+    if root.badge != "" : Rectangle {
         accessible-role: none;
-        x: parent.width - 59px;
-        y: 0;
-        width: 50px;
-        height: parent.height;
-        text: root.badge;
-        color: Theme.text-faint;
-        font-size: 8px;
-        vertical-alignment: center;
-        horizontal-alignment: right;
+        x: parent.width - 60px;
+        y: (parent.height - self.height) / 2;
+        width: 54px;
+        height: 20px;
+        border-radius: 6px;
+        background: Theme.bg-capsule;
+
+        Text {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            text: root.badge;
+            color: Theme.text-muted;
+            font-size: 10px;
+            font-weight: 500;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
     }
 
     if focus-scope.has-focus && !root.disabled : Rectangle {
         width: 100%;
         height: 100%;
-        border-radius: 8px;
+        border-radius: Theme.radius-sm;
         border-width: 1px;
-        border-color: Theme.accent.with-alpha(0.65);
+        border-color: Theme.accent.with-alpha(0.8);
         background: transparent;
     }
 

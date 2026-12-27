@@ -1,41 +1,75 @@
-// Glyph theme tokens. Original implementation; GPL-3.0-only.
+// Glyph M3.2 design tokens. Original implementation; GPL-3.0-only.
+// Follow-system theme reads Slint's platform color scheme; unknown schemes fall back to dark.
+import { Palette } from "std-widgets.slint";
+
 export global Theme {
-    out property <color> bg-window: #17191b;
-    out property <color> bg-toolbar: #1c1f21;
-    out property <color> bg-library: #191c1e;
-    out property <color> bg-panel: #1f2325;
-    out property <color> bg-editor: #1a1d1f;
-    out property <color> bg-sidebar: #171a1c;
-    out property <color> bg-elevated: #24292b;
-    out property <color> bg-elevated-hover: #2a3032;
-    out property <color> bg-pressed: #303739;
-    out property <color> bg-input: #1d2224;
-    out property <color> bg-input-focus: #212729;
-    out property <color> bg-overlay: #0a0c0d;
-    out property <color> border: #2c3234;
-    out property <color> border-strong: #3a4245;
-    out property <color> divider: #292e30;
-    out property <color> text: #f1f3f4;
-    out property <color> text-muted: #9aa2a5;
-    out property <color> text-faint: #6c7578;
-    out property <color> text-on-accent: #10150c;
-    out property <color> accent: #92e358;
-    out property <color> accent-hover: #a6ee75;
-    out property <color> accent-pressed: #7bca44;
-    out property <color> danger: #ff6262;
-    out property <color> danger-hover: #ff7b7b;
-    out property <color> warning: #f2b95f;
-    out property <color> info: #7db8ff;
+    in-out property <string> mode: "dark";
+    out property <bool> dark: mode == "dark" ? true : mode == "light" ? false : (Palette.color-scheme == ColorScheme.light ? false : true);
+    in-out property <bool> translucent: false;
+
+    in-out property <color> accent: #92e358;
+    out property <color> accent-hover: dark ? accent.mix(#ffffff, 0.12) : accent.mix(#000000, 0.08);
+    out property <color> accent-pressed: accent.mix(#000000, 0.16);
+    in-out property <color> text-on-accent: #10170c;
+
+    // Window and surfaces. Translucent variants keep readable alpha on capable compositors.
+    out property <color> window-backdrop: translucent ? transparent : (dark ? #1c1c1e : #f2f2f4);
+    out property <color> bg-window: translucent ? (dark ? #1c1c1e80 : #f2f2f480) : (dark ? #1c1c1e : #f2f2f4);
+    out property <color> bg-toolbar: translucent ? (dark ? #202022c4 : #f7f7f9c4) : (dark ? #202022 : #f7f7f9);
+    out property <color> bg-library: translucent ? (dark ? #1e1e20bd : #f5f5f7bd) : (dark ? #1e1e20 : #f5f5f7);
+    out property <color> bg-panel: translucent ? (dark ? #252527c7 : #ffffffc7) : (dark ? #252527 : #ffffff);
+    out property <color> bg-editor: translucent ? (dark ? #1e1e20bd : #f7f7f9bd) : (dark ? #1e1e20 : #f7f7f9);
+    out property <color> bg-sidebar: translucent ? (dark ? #19191bc2 : #efeff2c2) : (dark ? #19191b : #efeff2);
+    out property <color> bg-elevated: translucent ? (dark ? #303033e0 : #ffffffe6) : (dark ? #303033 : #ffffff);
+    out property <color> bg-elevated-hover: dark ? #38383d : #e8e8ed;
+    out property <color> bg-pressed: dark ? #424247 : #dcdce3;
+    out property <color> bg-capsule: dark ? #27272a : #e9e9ee;
+    out property <color> bg-input: dark ? #202023 : #ffffff;
+    out property <color> bg-input-focus: dark ? #2a2a2e : #ffffff;
+    out property <color> bg-overlay: #09090a;
+    out property <color> bg-card: dark ? #252527 : #ffffff;
+    out property <color> border: dark ? #3a3a40 : #d8d8df;
+    out property <color> border-strong: dark ? #50505a : #bebec8;
+    out property <color> divider: dark ? #333338 : #e2e2e8;
+    out property <color> text: dark ? #f2f2f2 : #1c1c1e;
+    out property <color> text-muted: dark ? #a1a1aa : #5f5f6a;
+    out property <color> text-faint: dark ? #74747e : #8a8a95;
+    out property <color> danger: dark ? #f07178 : #c93a43;
+    out property <color> danger-hover: dark ? #ff858c : #a72d35;
+    out property <color> warning: dark ? #f2c14e : #a96a00;
+    out property <color> info: dark ? #7db8ff : #2563eb;
     out property <color> close: #ff5f57;
     out property <color> minimize: #febc2e;
     out property <color> maximize: #28c840;
+    out property <color> shadow: dark ? #000000b8 : #00000030;
+    out property <color> watermark: dark ? #f2f2f20d : #1c1c1e0d;
 
-    out property <length> radius-xl: 14px;
-    out property <length> radius-lg: 11px;
-    out property <length> radius-md: 8px;
-    out property <length> radius-sm: 6px;
-    out property <length> header-height: 48px;
-    out property <length> sidebar-width: 190px;
+    // Radii: 8, 12, 16, 20.
+    out property <length> radius-sm: 8px;
+    out property <length> radius-md: 12px;
+    out property <length> radius-lg: 16px;
+    out property <length> radius-xl: 20px;
+
+    // Spacing scale: 4, 8, 12, 16, 24, 32.
+    out property <length> space-1: 4px;
+    out property <length> space-2: 8px;
+    out property <length> space-3: 12px;
+    out property <length> space-4: 16px;
+    out property <length> space-5: 24px;
+    out property <length> space-6: 32px;
+
+    out property <length> header-height: 56px;
+    out property <length> sidebar-width: 232px;
+
+    // Typography hierarchy.
+    out property <length> font-size-caption: 12px;
+    out property <length> font-size-body: 13px;
+    out property <length> font-size-ui: 14px;
+    out property <length> font-size-heading: 16px;
+    out property <length> font-size-section: 15px;
+    out property <length> font-size-dialog: 18px;
+    out property <length> font-size-selected: 22px;
+    out property <length> font-size-log: 13px;
     out property <string> font-ui: "Adwaita Sans";
     out property <string> font-mono: "Cascadia Code";
 }

@@ -6,9 +6,9 @@ export component IconButton inherits Rectangle {
     in property <string> icon;
     in property <string> label;
     in property <string> tooltip;
-    in property <length> button-size: 36px;
-    in property <length> icon-size: 18px;
-    in property <length> button-radius: 12px;
+    in property <length> button-size: 40px;
+    in property <length> icon-size: 20px;
+    in property <length> button-radius: Theme.radius-md;
     in property <color> icon-color: Theme.text-muted;
     in property <color> hover-icon-color: Theme.text;
     in property <bool> enabled: true;
@@ -22,18 +22,24 @@ export component IconButton inherits Rectangle {
     width: root.button-size;
     height: root.button-size;
     border-radius: root.button-radius;
-    border-width: root.active || root.show-background ? 1px : 0px;
-    border-color: root.active ? Theme.accent.with-alpha(0.42) : Theme.border;
+    border-width: root.active || root.show-background || root.accent ? 1px : 0px;
+    border-color: root.accent ? transparent
+        : root.active ? Theme.accent.with-alpha(0.48)
+        : root.show-background ? Theme.border
+        : transparent;
     background: !root.enabled ? transparent
         : root.accent ? (touch.pressed ? Theme.accent-pressed : touch.has-hover ? Theme.accent-hover : Theme.accent)
-        : root.active ? Theme.accent.with-alpha(0.13)
+        : root.active ? Theme.accent.with-alpha(0.16)
         : touch.pressed ? Theme.bg-pressed
         : touch.has-hover ? Theme.bg-elevated-hover
         : root.show-background ? Theme.bg-elevated
         : transparent;
+    drop-shadow-blur: root.accent && root.enabled ? 12px : 0px;
+    drop-shadow-color: Theme.accent.with-alpha(root.accent && root.enabled ? 0.28 : 0.0);
+    drop-shadow-offset-y: root.accent && root.enabled ? 4px : 0px;
 
-    animate background { duration: 110ms; easing: ease-out; }
-    animate border-color { duration: 110ms; easing: ease-out; }
+    animate background { duration: 140ms; easing: ease-out; }
+    animate border-color { duration: 140ms; easing: ease-out; }
 
     accessible-role: button;
     accessible-label: root.label;
@@ -62,7 +68,7 @@ export component IconButton inherits Rectangle {
         height: 100%;
         border-radius: root.button-radius;
         border-width: 1px;
-        border-color: Theme.accent.with-alpha(0.8);
+        border-color: Theme.accent.with-alpha(0.9);
         background: transparent;
     }
 

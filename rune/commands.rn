@@ -647,10 +647,19 @@ async fn cmd_instance_settings(args, env) {
     let width = 0;
     let height = 0;
     let clear_size = false;
+    let icon_flag = "";
     let i = 0;
     while i < args.len() {
         let arg = args[i];
-        if arg == "--java" {
+        if arg == "--icon" {
+            i += 1;
+            if i >= args.len() {
+                return Err("--icon requires a value");
+            }
+            icon_flag = args[i];
+        } else if arg.starts_with("--icon=") {
+            icon_flag = arg[7..];
+        } else if arg == "--java" {
             i += 1;
             if i >= args.len() {
                 return Err("--java requires a path");
@@ -702,7 +711,7 @@ async fn cmd_instance_settings(args, env) {
         i += 1;
     }
     if name == "" {
-        return Err("usage: glyph instance settings <name> [--java <path> | --auto-java] [--jvm-arg VALUE ... | --clear-jvm-args] [--width N --height N | --clear-size]");
+        return Err("usage: glyph instance settings <name> [--java <path> | --auto-java] [--jvm-arg VALUE ... | --clear-jvm-args] [--width N --height N | --clear-size] [--icon NAME]");
     }
     if java_flag != "" && auto_java {
         return Err("--java and --auto-java cannot be combined");
@@ -751,7 +760,11 @@ async fn cmd_instance_settings(args, env) {
         final_width = width;
         final_height = height;
     }
-    let updated = instance::set_settings(data_dir, name, java_path, java_major, jvm_args.clone(), final_width, final_height)?;
+    let final_icon = settings["icon"];
+    if icon_flag != "" {
+        final_icon = icon_flag;
+    }
+    let updated = instance::set_settings(data_dir, name, java_path, java_major, jvm_args.clone(), final_width, final_height, final_icon)?;
     println!("Instance '{}' settings:", name);
     let java_display = "automatic discovery";
     if updated["java_path"] != "" {
@@ -764,6 +777,7 @@ async fn cmd_instance_settings(args, env) {
         println!("  JVM args: {}", util::join_with_separator(updated["jvm_args"], " "));
     }
     println!("  Window: {}x{}", updated["window_width"], updated["window_height"]);
+    println!("  Icon: {}", updated["icon"]);
     Ok(0)
 }
 
@@ -997,7 +1011,8 @@ async fn cmd_login(args, env) {
     let profile_id = util::req_str(profile, "id")?;
     let profile_name = util::req_str(profile, "name")?;
     let owned = chain["owned_minecraft"];
-    let _stored = accounts::save_authenticated(data_dir, store, client_id, chain)?;
+    let _stored = accounts::save_authenticated(data_dir.clone(), store, client_id, chain)?;
+    let _cached = accounts::cache_account_avatars(data_dir, false).await;
     if owned == true {
         println!("Minecraft ownership: verified");
     } else {

@@ -535,6 +535,32 @@ fn auth_response(status: u16, value: Value) -> (u16, String) {
     (status, value.to_string())
 }
 
+fn test_skin_png() -> Vec<u8> {
+    let mut image = image::RgbaImage::from_pixel(64, 64, image::Rgba([0, 0, 0, 0]));
+    for y in 8..16u32 {
+        for x in 8..16u32 {
+            let color = if y < 11 {
+                [0x3b, 0x2a, 0x1e, 0xff]
+            } else if (x == 10 || x == 13) && (11..=12).contains(&y) {
+                [0x5f, 0x8a, 0x3f, 0xff]
+            } else if y >= 14 {
+                [0x7a, 0x4a, 0x36, 0xff]
+            } else {
+                [0xd4, 0x9a, 0x6a, 0xff]
+            };
+            image.put_pixel(x, y, image::Rgba(color));
+        }
+    }
+    for x in 40..48u32 {
+        image.put_pixel(x, 8, image::Rgba([0x92, 0xe3, 0x58, 0xff]));
+    }
+    let mut cursor = Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(image)
+        .write_to(&mut cursor, image::ImageFormat::Png)
+        .unwrap();
+    cursor.into_inner()
+}
+
 fn handle_auth_connection(
     mut stream: TcpStream,
     state: &Arc<Mutex<AuthMockState>>,
@@ -597,6 +623,18 @@ fn handle_auth_connection(
             }
         })
         .unwrap_or_default();
+
+    if method == "GET" && path == "/skin.png" {
+        let body = test_skin_png();
+        let header = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        let _ = stream.write_all(header.as_bytes());
+        let _ = stream.write_all(&body);
+        let _ = stream.flush();
+        return;
+    }
 
     let (status, response_body) = if method == "POST" && path == "/devicecode" {
         if !body.contains("client_id=00001111-aaaa-2222-bbbb-3333cccc4444")
@@ -762,7 +800,16 @@ fn handle_auth_connection(
             } else {
                 auth_response(
                     200,
-                    json!({"id": guard.profile_id, "name": guard.profile_name}),
+                    json!({
+                        "id": guard.profile_id,
+                        "name": guard.profile_name,
+                        "skins": [{
+                            "id": "1111111111111111111111111111111111111111",
+                            "state": "ACTIVE",
+                            "url": format!("{base_url}/skin.png"),
+                            "variant": "CLASSIC"
+                        }]
+                    }),
                 )
             }
         } else {
@@ -1225,7 +1272,49 @@ fn auth_login_accounts_selection_and_logout() {
     let accounts_text = fs::read_to_string(data_dir.join("accounts.json")).unwrap();
     assert!(accounts_text.contains("AuthPlayer"));
     assert!(accounts_text.contains("0123456789abcdef0123456789abcdef"));
+    assert!(accounts_text.contains("skin_url"));
+    assert!(accounts_text.contains("skin.png"));
     assert_no_secrets(&accounts_text, "accounts.json");
+    let cached_avatar = data_dir.join("cache/avatars/0123456789abcdef0123456789abcdef.png");
+    assert!(
+        cached_avatar.is_file(),
+        "login should cache the profile skin"
+    );
+    assert_eq!(fs::read(&cached_avatar).unwrap(), test_skin_png());
+    let state = run_glyph(
+        &data_dir,
+        &jdk,
+        &["gui-dispatch", &json!({"action": "state"}).to_string()],
+        &auth_env,
+    );
+    assert_success(&state, "auth account gui state");
+    let state_text = String::from_utf8_lossy(&state.stdout);
+    assert_no_secrets(&state_text, "auth account gui state");
+    let state_json: Value = serde_json::from_slice(&state.stdout).unwrap();
+    assert_eq!(
+        state_json["state"]["account"]["accounts"][0]["has_skin"],
+        true
+    );
+    assert!(state_json["state"]["account"]["accounts"][0]["avatar"]
+        .as_str()
+        .unwrap_or("")
+        .ends_with("0123456789abcdef0123456789abcdef.png"));
+    let avatar_request = json!({"action": "avatar_cache", "refresh": true}).to_string();
+    let avatar_output = run_glyph(
+        &data_dir,
+        &jdk,
+        &["gui-dispatch", &avatar_request],
+        &auth_env,
+    );
+    assert_success(&avatar_output, "gui dispatch avatar cache");
+    let avatar_json: Value = serde_json::from_slice(&avatar_output.stdout).unwrap();
+    assert_eq!(avatar_json["ok"], true);
+    assert_eq!(avatar_json["result"]["cached"], json!(1));
+    assert_eq!(avatar_json["result"]["failed"], json!(0));
+    assert!(avatar_json["state"]["account"]["avatar"]
+        .as_str()
+        .unwrap_or("")
+        .ends_with("0123456789abcdef0123456789abcdef.png"));
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -1626,7 +1715,11 @@ fn gui_dispatch_plan_and_launch_redacts_logs() {
             "verify_on_launch": false,
             "download_concurrency": 8,
             "ui_instance_view": "list",
-            "ui_group_instances": false
+            "ui_group_instances": false,
+            "ui_theme": "light",
+            "ui_accent": "#64b5ff",
+            "ui_watermark": false,
+            "ui_transparency": true
         }
     })
     .to_string();
@@ -1636,6 +1729,10 @@ fn gui_dispatch_plan_and_launch_redacts_logs() {
     assert_eq!(config_json["ok"], true);
     assert_eq!(config_json["state"]["config"]["ui_instance_view"], "list");
     assert_eq!(config_json["state"]["config"]["ui_group_instances"], false);
+    assert_eq!(config_json["state"]["config"]["ui_theme"], "light");
+    assert_eq!(config_json["state"]["config"]["ui_accent"], "#64b5ff");
+    assert_eq!(config_json["state"]["config"]["ui_watermark"], false);
+    assert_eq!(config_json["state"]["config"]["ui_transparency"], true);
     let config_text = fs::read_to_string(data_dir.join("config.toml")).unwrap();
     assert!(
         config_text.contains("verify_on_launch = false"),
@@ -1653,6 +1750,47 @@ fn gui_dispatch_plan_and_launch_redacts_logs() {
         config_text.contains("ui_group_instances = false"),
         "config: {config_text}"
     );
+    assert!(
+        config_text.contains("ui_theme = \"light\""),
+        "config: {config_text}"
+    );
+    assert!(
+        config_text.contains("ui_accent = \"#64b5ff\""),
+        "config: {config_text}"
+    );
+    assert!(
+        config_text.contains("ui_watermark = false"),
+        "config: {config_text}"
+    );
+    assert!(
+        config_text.contains("ui_transparency = true"),
+        "config: {config_text}"
+    );
+
+    let icon_request = json!({
+        "action": "instance_settings",
+        "name": "fixture",
+        "icon": "snapshot"
+    })
+    .to_string();
+    let icon_output = run_glyph(&data_dir, &jdk, &["gui-dispatch", &icon_request], &[]);
+    assert_success(&icon_output, "gui dispatch instance icon");
+    let icon_json: Value = serde_json::from_slice(&icon_output.stdout).unwrap();
+    assert_eq!(icon_json["ok"], true);
+    assert_eq!(icon_json["state"]["instances"][0]["icon"], "snapshot");
+    let bad_icon_request = json!({
+        "action": "instance_settings",
+        "name": "fixture",
+        "icon": "neon"
+    })
+    .to_string();
+    let bad_icon_output = run_glyph(&data_dir, &jdk, &["gui-dispatch", &bad_icon_request], &[]);
+    let bad_icon_json: Value = serde_json::from_slice(&bad_icon_output.stdout).unwrap();
+    assert_eq!(bad_icon_json["ok"], false);
+    assert!(bad_icon_json["error"]
+        .as_str()
+        .unwrap_or("")
+        .contains("instance icon"));
 
     let bad_url_request = json!({"action": "open_url", "url": "file:///etc/passwd"}).to_string();
     let bad_url_output = run_glyph(&data_dir, &jdk, &["gui-dispatch", &bad_url_request], &[]);
@@ -1836,6 +1974,8 @@ fn instance_management_settings_quick_play_and_java_manager() {
             "1280",
             "--height",
             "720",
+            "--icon",
+            "modded",
         ],
         &[],
     );
@@ -1853,6 +1993,10 @@ fn instance_management_settings_quick_play_and_java_manager() {
         settings_out.contains("major 17"),
         "settings output: {settings_out}"
     );
+    assert!(
+        settings_out.contains("Icon: modded"),
+        "settings output: {settings_out}"
+    );
 
     let metadata_path = data_dir.join("instances/fixture/instance.json");
     let metadata: Value =
@@ -1862,6 +2006,15 @@ fn instance_management_settings_quick_play_and_java_manager() {
     assert_eq!(metadata["java_major"], json!(17));
     assert_eq!(metadata["window_width"], json!(1280));
     assert_eq!(metadata["window_height"], json!(720));
+    assert_eq!(metadata["icon"], json!("modded"));
+    let bad_icon = run_glyph(
+        &data_dir,
+        &jdk,
+        &["instance", "settings", "fixture", "--icon", "neon"],
+        &[],
+    );
+    assert_eq!(bad_icon.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&bad_icon.stderr).contains("instance icon"));
 
     let plan = run_glyph(&data_dir, &jdk, &["plan", "fixture"], &[]);
     assert_success(&plan, "plan with instance settings");

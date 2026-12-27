@@ -1537,8 +1537,10 @@ name = "glyph"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "chrono",
  "getrandom 0.4.4",
  "i-slint-backend-testing",
+ "image",
  "keyring",
  "regex",
  "reqwest",

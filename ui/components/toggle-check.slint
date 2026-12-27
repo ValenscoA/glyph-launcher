@@ -1,4 +1,4 @@
-// Checkbox toggle matching Glyph's compact launcher UI. GPL-3.0-only.
+// Checkbox toggle matching Glyph's refined launcher UI. GPL-3.0-only.
 import { Theme } from "../theme.slint";
 import { GlyphIcon } from "icon.slint";
 
@@ -9,8 +9,8 @@ export component ToggleCheck inherits Rectangle {
     in property <bool> accent: true;
     callback toggled(bool);
 
-    height: 24px;
-    width: root.box-size + 7px + label-text.preferred-width;
+    height: 28px;
+    width: root.box-size + 9px + label-text.preferred-width;
     background: transparent;
 
     accessible-role: checkbox;
@@ -43,43 +43,41 @@ export component ToggleCheck inherits Rectangle {
         }
     }
 
-    property <length> box-size: 15px;
+    property <length> box-size: 17px;
 
     Rectangle {
         x: 0;
         y: (parent.height - self.height) / 2;
         width: root.box-size;
         height: root.box-size;
-        border-radius: 4px;
+        border-radius: 5px;
         border-width: 1px;
         border-color: !root.enabled ? Theme.border
             : root.checked ? Theme.accent
-            : focus-scope.has-focus ? Theme.accent.with-alpha(0.75)
+            : focus-scope.has-focus ? Theme.accent.with-alpha(0.85)
             : Theme.border-strong;
         background: root.checked ? (root.enabled ? Theme.accent : Theme.text-faint) : Theme.bg-input;
 
-        animate background { duration: 100ms; easing: ease-out; }
-        animate border-color { duration: 100ms; easing: ease-out; }
+        animate background { duration: 120ms; easing: ease-out; }
+        animate border-color { duration: 120ms; easing: ease-out; }
 
         if root.checked : GlyphIcon {
-            x: 1px;
-            y: 1px;
-            width: parent.width - 2px;
-            height: parent.height - 2px;
+            x: 1.5px;
+            y: 1.5px;
+            size: root.box-size - 3px;
             name: "check";
-            size: root.box-size - 4px;
             tint: Theme.text-on-accent;
         }
     }
 
     label-text := Text {
         accessible-role: none;
-        x: root.box-size + 7px;
+        x: root.box-size + 9px;
         y: 0;
         height: parent.height;
         text: root.label;
         color: root.enabled ? Theme.text : Theme.text-faint;
-        font-size: 12px;
+        font-size: Theme.font-size-body;
         vertical-alignment: center;
         overflow: elide;
     }
@@ -97,13 +95,13 @@ export component ToggleCheck inherits Rectangle {
     }
 
     if focus-scope.has-focus && root.enabled : Rectangle {
-        x: -4px;
+        x: -5px;
         y: -2px;
-        width: parent.width + 8px;
+        width: parent.width + 10px;
         height: parent.height + 4px;
-        border-radius: 6px;
+        border-radius: Theme.radius-sm;
         border-width: 1px;
-        border-color: Theme.accent.with-alpha(0.45);
-        background: transparent;
+        border-color: Theme.accent.with-alpha(0.55);
+        background: Theme.accent.with-alpha(0.06);
     }
 }

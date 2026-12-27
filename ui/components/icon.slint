@@ -3,7 +3,7 @@ import { Theme } from "../theme.slint";
 
 export component GlyphIcon inherits Rectangle {
     in property <string> name: "";
-    in property <length> size: 18px;
+    in property <length> size: 20px;
     in property <color> tint: Theme.text;
 
     width: root.size;
@@ -59,4 +59,7 @@ export component GlyphIcon inherits Rectangle {
     Image { visible: root.name == "info"; width: 100%; height: 100%; source: @image-url("../assets/icons/info.svg"); colorize: root.tint; accessible-role: none; }
     Image { visible: root.name == "arrow-left"; width: 100%; height: 100%; source: @image-url("../assets/icons/arrow-left.svg"); colorize: root.tint; accessible-role: none; }
     Image { visible: root.name == "external"; width: 100%; height: 100%; source: @image-url("../assets/icons/external.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "sun"; width: 100%; height: 100%; source: @image-url("../assets/icons/sun.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "moon"; width: 100%; height: 100%; source: @image-url("../assets/icons/moon.svg"); colorize: root.tint; accessible-role: none; }
+    Image { visible: root.name == "monitor"; width: 100%; height: 100%; source: @image-url("../assets/icons/monitor.svg"); colorize: root.tint; accessible-role: none; }
 }

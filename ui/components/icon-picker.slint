@@ -1,0 +1,166 @@
+// Instance icon chooser for auto and curated per-instance variants. GPL-3.0-only.
+import { Theme } from "../theme.slint";
+import { InstanceIcon } from "instance-icon.slint";
+import { GlyphIcon } from "icon.slint";
+
+component IconChoice inherits Rectangle {
+    in property <string> label;
+    in property <int> variant: 0;
+    in property <bool> selected: false;
+    in property <bool> automatic: false;
+
+    callback clicked();
+
+    width: 60px;
+    height: 76px;
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: root.selected ? Theme.accent.with-alpha(0.85)
+        : touch.has_hover ? Theme.border-strong
+        : Theme.border;
+    background: root.selected ? Theme.accent.with-alpha(0.12)
+        : touch.has_hover ? Theme.bg-elevated-hover
+        : Theme.bg-elevated.with-alpha(0.55);
+
+    animate background { duration: 140ms; easing: ease-out; }
+    animate border-color { duration: 140ms; easing: ease-out; }
+
+    accessible-role: button;
+    accessible-label: "Select " + root.label + " icon";
+    accessible-action-default => { touch.clicked(); }
+    forward-focus: focus-scope;
+
+    focus-scope := FocusScope {
+        x: 0;
+        y: 0;
+        width: 0;
+        height: 0;
+        key-pressed(event) => {
+            if (event.text == Key.Space || event.text == Key.Return) {
+                touch.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    if focus-scope.has-focus : Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: Theme.radius-md;
+        border-width: 1px;
+        border-color: Theme.accent.with-alpha(0.9);
+        background: transparent;
+    }
+
+    VerticalLayout {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        padding-top: 6px;
+        padding-bottom: 4px;
+        spacing: 2px;
+        alignment: center;
+        cross-axis-alignment: center;
+
+        InstanceIcon {
+            icon-size: 36px;
+            variant: root.variant;
+        }
+
+        Text {
+            accessible-role: none;
+            text: root.label;
+            color: root.selected ? Theme.text : Theme.text-muted;
+            font-size: 11px;
+            font-weight: root.selected ? 600 : 500;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    if root.automatic : Rectangle {
+        x: parent.width - 22px;
+        y: 5px;
+        width: 17px;
+        height: 17px;
+        border-radius: 9px;
+        background: Theme.accent;
+
+        Text {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            text: "A";
+            color: Theme.text-on-accent;
+            font-size: 10px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    if root.selected && !root.automatic : Rectangle {
+        x: parent.width - 22px;
+        y: 5px;
+        width: 17px;
+        height: 17px;
+        border-radius: 9px;
+        background: Theme.accent;
+
+        GlyphIcon {
+            x: 1.5px;
+            y: 1.5px;
+            size: 14px;
+            name: "check";
+            tint: Theme.text-on-accent;
+        }
+    }
+
+    touch := TouchArea {
+        width: 100%;
+        height: 100%;
+        mouse-cursor: pointer;
+        clicked => {
+            focus-scope.focus();
+            root.clicked();
+        }
+    }
+}
+
+export component IconPicker inherits Rectangle {
+    in-out property <string> selected: "auto";
+    in property <int> automatic-variant: 0;
+
+    height: 158px;
+    background: transparent;
+
+    FlexboxLayout {
+        x: (parent.width - 324px) / 2;
+        y: 0;
+        width: 324px;
+        height: 100%;
+        flex-wrap: wrap;
+        spacing: 6px;
+        alignment: start;
+
+        IconChoice {
+            label: "Auto";
+            variant: root.automatic-variant;
+            selected: root.selected == "" || root.selected == "auto";
+            automatic: true;
+            clicked => { root.selected = "auto"; }
+        }
+        IconChoice { label: "Release"; variant: 0; selected: root.selected == "release"; clicked => { root.selected = "release"; } }
+        IconChoice { label: "Snapshot"; variant: 1; selected: root.selected == "snapshot"; clicked => { root.selected = "snapshot"; } }
+        IconChoice { label: "Modded"; variant: 2; selected: root.selected == "modded"; clicked => { root.selected = "modded"; } }
+        IconChoice { label: "Legacy"; variant: 3; selected: root.selected == "legacy"; clicked => { root.selected = "legacy"; } }
+        IconChoice { label: "Lime"; variant: 4; selected: root.selected == "lime"; clicked => { root.selected = "lime"; } }
+        IconChoice { label: "Ice"; variant: 5; selected: root.selected == "ice"; clicked => { root.selected = "ice"; } }
+        IconChoice { label: "Ember"; variant: 6; selected: root.selected == "ember"; clicked => { root.selected = "ember"; } }
+        IconChoice { label: "Violet"; variant: 7; selected: root.selected == "violet"; clicked => { root.selected = "violet"; } }
+        IconChoice { label: "Gold"; variant: 8; selected: root.selected == "gold"; clicked => { root.selected = "gold"; } }
+    }
+}

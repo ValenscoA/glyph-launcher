@@ -26,6 +26,7 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 pub fn module() -> Result<Module, ContextError> {
     let mut m = Module::with_crate_item("glyph", ["net"])?;
     m.function("download", download).build()?;
+    m.function("cache_asset", cache_asset).build()?;
     m.function("request", request).build()?;
     m.function("form_encode", form_encode).build()?;
     Ok(m)
@@ -80,6 +81,122 @@ async fn download(
         let _ = tokio::fs::remove_file(&tmp).await;
     }
     result
+}
+
+async fn cache_asset(
+    url: String,
+    destination: String,
+    max_bytes: i64,
+    timeout_secs: i64,
+) -> io::Result<i64> {
+    if !(url.starts_with("https://") || url.starts_with("http://"))
+        || url.bytes().any(|byte| byte < 32 || byte == 127)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "asset URL must be HTTP(S) without control characters",
+        ));
+    }
+    if !(1..=16 * 1024 * 1024).contains(&max_bytes) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "asset size limit must be between 1 and 16777216 bytes",
+        ));
+    }
+    let destination = PathBuf::from(destination);
+    if let Some(parent) = destination.parent() {
+        if !parent.as_os_str().is_empty() {
+            tokio::fs::create_dir_all(parent).await?;
+        }
+    }
+    let (tmp, file) = create_temp_file(&destination).await?;
+    let result = cache_asset_to(
+        &url,
+        &tmp,
+        file,
+        &destination,
+        max_bytes,
+        Duration::from_secs(timeout_secs.clamp(1, 60) as u64),
+    )
+    .await;
+    if result.is_err() {
+        let _ = tokio::fs::remove_file(&tmp).await;
+    }
+    result
+}
+
+async fn cache_asset_to(
+    url: &str,
+    tmp: &Path,
+    file: tokio::fs::File,
+    destination: &Path,
+    max_bytes: i64,
+    timeout: Duration,
+) -> io::Result<i64> {
+    if crate::native::ui::should_cancel() {
+        return Err(io::Error::new(
+            io::ErrorKind::Interrupted,
+            "download cancelled",
+        ));
+    }
+    let mut response = client()?
+        .get(url)
+        .header(ACCEPT_ENCODING, "identity")
+        .timeout(timeout)
+        .send()
+        .await
+        .map_err(|error| io::Error::other(format!("request failed for {url}: {error}")))?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(io::Error::other(format!("HTTP {status} for {url}")));
+    }
+    if let Some(length) = response.content_length() {
+        if length > max_bytes as u64 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("asset for {url} exceeds the {max_bytes}-byte limit"),
+            ));
+        }
+    }
+    let mut writer = tokio::io::BufWriter::with_capacity(64 * 1024, file);
+    let mut total: i64 = 0;
+    let transfer = async {
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|error| io::Error::other(format!("download failed for {url}: {error}")))?
+        {
+            if crate::native::ui::should_cancel() {
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "download cancelled",
+                ));
+            }
+            total = total
+                .checked_add(chunk.len() as i64)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "asset too large"))?;
+            if total > max_bytes {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("asset for {url} exceeds the {max_bytes}-byte limit"),
+                ));
+            }
+            writer.write_all(&chunk).await?;
+        }
+        writer.flush().await?;
+        Ok(())
+    }
+    .await;
+    drop(writer);
+    transfer?;
+    if total == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("asset for {url} was empty"),
+        ));
+    }
+    replace_file(tmp, destination).await?;
+    Ok(total)
 }
 
 async fn download_to(
@@ -571,6 +688,63 @@ mod tests {
         .expect_err("HTTP error must fail");
         assert_eq!(error.kind(), io::ErrorKind::Other);
         assert!(!destination.exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn caches_bounded_public_assets_and_rejects_bad_inputs() {
+        let root = temp_dir("cache-asset");
+        let destination = root.join("avatar.png");
+        let url = serve_once(http_response("200 OK", b"skin-bytes")).await;
+        let written = cache_asset(
+            url.clone(),
+            destination.to_string_lossy().into_owned(),
+            64,
+            10,
+        )
+        .await
+        .unwrap();
+        assert_eq!(written, 10);
+        assert_eq!(std::fs::read(&destination).unwrap(), b"skin-bytes");
+
+        let invalid_scheme = cache_asset(
+            "file:///etc/passwd".to_string(),
+            root.join("invalid.png").to_string_lossy().into_owned(),
+            64,
+            10,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(invalid_scheme.kind(), io::ErrorKind::InvalidInput);
+        let invalid_limit = cache_asset(url, destination.to_string_lossy().into_owned(), 0, 10)
+            .await
+            .unwrap_err();
+        assert_eq!(invalid_limit.kind(), io::ErrorKind::InvalidInput);
+
+        let too_large = root.join("too-large.png");
+        let url = serve_once(http_response("200 OK", b"0123456789")).await;
+        let error = cache_asset(url, too_large.to_string_lossy().into_owned(), 4, 10)
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(!too_large.exists());
+
+        let missing = root.join("missing.png");
+        let url = serve_once(http_response("404 Not Found", b"missing")).await;
+        let error = cache_asset(url, missing.to_string_lossy().into_owned(), 64, 10)
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::Other);
+        assert!(!missing.exists());
+
+        let empty = root.join("empty.png");
+        let url = serve_once(http_response("200 OK", b"")).await;
+        let error = cache_asset(url, empty.to_string_lossy().into_owned(), 64, 10)
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(!empty.exists());
+
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

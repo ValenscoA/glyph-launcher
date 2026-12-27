@@ -1,23 +1,64 @@
-// Original Glyph fallback avatar. GPL-3.0-only.
+// Original Glyph avatar: cached Minecraft skin head or polished fallback. GPL-3.0-only.
 import { Theme } from "../theme.slint";
 
 export component Avatar inherits Rectangle {
-    in property <length> avatar-size: 32px;
+    in property <length> avatar-size: 36px;
     in property <bool> muted: false;
+    in property <image> avatar-image;
+    in property <bool> has-avatar: false;
+    in property <int> fallback-variant: 0;
 
     width: root.avatar-size;
     height: root.avatar-size;
-    border-radius: root.avatar-size * 0.28;
+    border-radius: root.avatar-size * 0.30;
     border-width: 1px;
-    border-color: root.muted ? Theme.border : Theme.accent.with-alpha(0.35);
+    border-color: root.muted ? Theme.border : Theme.accent.with-alpha(0.45);
     background: Theme.bg-elevated;
     clip: true;
     accessible-role: none;
 
-    Image {
+    if root.has-avatar : Image {
+        width: 100%;
+        height: 100%;
+        source: root.avatar-image;
+        image-fit: cover;
+        image-rendering: pixelated;
+        opacity: root.muted ? 0.62 : 1;
+        accessible-role: none;
+    }
+
+    if !root.has-avatar : Image {
         width: 100%;
         height: 100%;
         source: @image-url("../assets/avatar-fallback.svg");
+        visible: Math.mod(root.fallback-variant, 4) == 0;
+        image-fit: contain;
+        opacity: root.muted ? 0.55 : 1;
+        accessible-role: none;
+    }
+    if !root.has-avatar : Image {
+        width: 100%;
+        height: 100%;
+        source: @image-url("../assets/avatar-fallback-1.svg");
+        visible: Math.mod(root.fallback-variant, 4) == 1;
+        image-fit: contain;
+        opacity: root.muted ? 0.55 : 1;
+        accessible-role: none;
+    }
+    if !root.has-avatar : Image {
+        width: 100%;
+        height: 100%;
+        source: @image-url("../assets/avatar-fallback-2.svg");
+        visible: Math.mod(root.fallback-variant, 4) == 2;
+        image-fit: contain;
+        opacity: root.muted ? 0.55 : 1;
+        accessible-role: none;
+    }
+    if !root.has-avatar : Image {
+        width: 100%;
+        height: 100%;
+        source: @image-url("../assets/avatar-fallback-3.svg");
+        visible: Math.mod(root.fallback-variant, 4) == 3;
         image-fit: contain;
         opacity: root.muted ? 0.55 : 1;
         accessible-role: none;

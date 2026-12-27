@@ -9,7 +9,9 @@ repository = "https://github.com/glyph-launcher/glyph"
 
 [dependencies]
 anyhow = "1"
+chrono = { version = "0.4.46", default-features = false, features = ["clock", "std"] }
 getrandom = "0.4.4"
+image = { version = "0.25.10", default-features = false, features = ["png"] }
 keyring = { version = "4.2.0", default-features = false, features = ["v1"] }
 regex = "1"
 reqwest = { version = "0.12.8", default-features = false, features = ["rustls-tls"] }

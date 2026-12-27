@@ -10,9 +10,13 @@ export component InstanceIcon inherits Rectangle {
     background: transparent;
     accessible-role: none;
 
-    Image { visible: Math.mod(root.variant, 5) == 0; width: 100%; height: 100%; source: @image-url("../assets/instance-lime.svg"); image-fit: contain; accessible-role: none; }
-    Image { visible: Math.mod(root.variant, 5) == 1; width: 100%; height: 100%; source: @image-url("../assets/instance-ice.svg"); image-fit: contain; accessible-role: none; }
-    Image { visible: Math.mod(root.variant, 5) == 2; width: 100%; height: 100%; source: @image-url("../assets/instance-ember.svg"); image-fit: contain; accessible-role: none; }
-    Image { visible: Math.mod(root.variant, 5) == 3; width: 100%; height: 100%; source: @image-url("../assets/instance-violet.svg"); image-fit: contain; accessible-role: none; }
-    Image { visible: Math.mod(root.variant, 5) == 4; width: 100%; height: 100%; source: @image-url("../assets/instance-gold.svg"); image-fit: contain; accessible-role: none; }
+    Image { visible: Math.mod(root.variant, 9) == 0; width: 100%; height: 100%; source: @image-url("../assets/instance-release.svg"); image-fit: contain; accessible-role: none; }
+    Image { visible: Math.mod(root.variant, 9) == 1; width: 100%; height: 100%; source: @image-url("../assets/instance-snapshot.svg"); image-fit: contain; accessible-role: none; }
+    Image { visible: Math.mod(root.variant, 9) == 2; width: 100%; height: 100%; source: @image-url("../assets/instance-modded.svg"); image-fit: contain; accessible-role: none; }
+    Image { visible: Math.mod(root.variant, 9) == 3; width: 100%; height: 100%; source: @image-url("../assets/instance-legacy.svg"); image-fit: contain; accessible-role: none; }
+    Image { visible: Math.mod(root.variant, 9) == 4; width: 100%; height: 100%; source: @image-url("../assets/instance-lime.svg"); image-fit: contain; accessible-role: none; }
+    Image { visible: Math.mod(root.variant, 9) == 5; width: 100%; height: 100%; source: @image-url("../assets/instance-ice.svg"); image-fit: contain; accessible-role: none; }
+    Image { visible: Math.mod(root.variant, 9) == 6; width: 100%; height: 100%; source: @image-url("../assets/instance-ember.svg"); image-fit: contain; accessible-role: none; }
+    Image { visible: Math.mod(root.variant, 9) == 7; width: 100%; height: 100%; source: @image-url("../assets/instance-violet.svg"); image-fit: contain; accessible-role: none; }
+    Image { visible: Math.mod(root.variant, 9) == 8; width: 100%; height: 100%; source: @image-url("../assets/instance-gold.svg"); image-fit: contain; accessible-role: none; }
 }

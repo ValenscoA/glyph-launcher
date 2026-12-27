@@ -13,16 +13,16 @@ export component MenuItem inherits Rectangle {
 
     callback clicked();
 
-    min-width: 176px;
-    height: 32px;
+    min-width: 200px;
+    height: 36px;
     horizontal-stretch: 1;
-    border-radius: 7px;
+    border-radius: Theme.radius-sm;
     background: !root.enabled ? transparent
         : touch.pressed ? Theme.bg-pressed
         : touch.has-hover ? (root.danger ? Theme.danger.with-alpha(0.16) : Theme.bg-elevated-hover)
-        : root.active ? Theme.accent.with-alpha(0.1)
+        : root.active ? Theme.accent.with-alpha(0.11)
         : transparent;
-    animate background { duration: 90ms; easing: ease-out; }
+    animate background { duration: 110ms; easing: ease-out; }
 
     accessible-role: button;
     accessible-label: root.label;
@@ -55,37 +55,48 @@ export component MenuItem inherits Rectangle {
     }
 
     if root.icon != "" : GlyphIcon {
-        x: 9px;
+        x: 10px;
         y: (parent.height - self.height) / 2;
-        size: 15px;
+        size: 17px;
         name: root.icon;
         tint: !root.enabled ? Theme.text-faint : root.danger ? Theme.danger : root.active ? Theme.accent : Theme.text-muted;
     }
 
     Text {
         accessible-role: none;
-        x: root.icon != "" ? 32px : 10px;
+        x: root.icon != "" ? 37px : 12px;
         y: 0;
-        width: parent.width - self.x - (root.shortcut != "" ? 56px : 10px);
+        width: parent.width - self.x - (root.shortcut != "" ? 66px : 12px);
         height: parent.height;
         text: root.label;
         color: !root.enabled ? Theme.text-faint : root.danger ? Theme.danger : Theme.text;
-        font-size: 12px;
+        font-size: Theme.font-size-body;
         vertical-alignment: center;
         overflow: elide;
     }
 
     if root.shortcut != "" : Text {
         accessible-role: none;
-        x: parent.width - self.width - 10px;
+        x: parent.width - self.width - 12px;
         y: 0;
         width: self.preferred-width;
         height: parent.height;
         text: root.shortcut;
         color: Theme.text-faint;
-        font-size: 10px;
+        font-size: 11px;
         vertical-alignment: center;
         horizontal-alignment: right;
+    }
+
+    if focus-scope.has-focus && root.enabled : Rectangle {
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: parent.height - 2px;
+        border-radius: Theme.radius-sm;
+        border-width: 1px;
+        border-color: Theme.accent.with-alpha(0.55);
+        background: transparent;
     }
 
     touch := TouchArea {

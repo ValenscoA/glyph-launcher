@@ -24,6 +24,7 @@ export component LauncherView inherits Rectangle {
     in-out property <bool> snapshot-collapsed: false;
     in-out property <bool> other-collapsed: false;
     in-out property <bool> all-collapsed: false;
+    in property <bool> show-watermark: true;
 
     in property <bool> has-selection: false;
     in property <string> selected-name: "";
@@ -40,6 +41,9 @@ export component LauncherView inherits Rectangle {
     in property <bool> signed-in: false;
     in property <string> account-name: "";
     in property <string> account-status: "";
+    in property <image> account-avatar;
+    in property <bool> account-has-avatar: false;
+    in property <int> account-avatar-variant: 0;
 
     callback select-instance(name: string);
     callback activate-instance(name: string);
@@ -73,6 +77,20 @@ export component LauncherView inherits Rectangle {
             horizontal-stretch: 7;
             min-width: 560px;
             background: Theme.bg-library;
+            clip: true;
+
+            // Low-opacity original Glyph watermark, non-interactive and optional.
+            if root.show-watermark : Image {
+                x: parent.width - self.width + 60px;
+                y: parent.height - self.height + 24px;
+                width: 380px;
+                height: 380px;
+                source: @image-url("../assets/glyph-watermark.svg");
+                colorize: Theme.text;
+                opacity: Theme.dark ? 0.032 : 0.045;
+                image-fit: contain;
+                accessible-role: none;
+            }
 
             VerticalLayout {
                 x: 0;
@@ -97,15 +115,15 @@ export component LauncherView inherits Rectangle {
 
                         VerticalLayout {
                             width: max(parent.width, 300px);
-                            padding-left: 26px;
-                            padding-right: 22px;
-                            padding-top: 12px;
-                            padding-bottom: 16px;
-                            spacing: 6px;
+                            padding-left: 30px;
+                            padding-right: 24px;
+                            padding-top: 22px;
+                            padding-bottom: 24px;
+                            spacing: 14px;
                             alignment: start;
 
                             if root.all-instances.length > 0 && !root.group-instances : VerticalLayout {
-                                spacing: 6px;
+                                spacing: 8px;
                                 alignment: start;
                                 vertical-stretch: 0;
 
@@ -117,7 +135,7 @@ export component LauncherView inherits Rectangle {
                                 }
 
                                 if !root.all-collapsed && root.list-view : VerticalLayout {
-                                    spacing: 4px;
+                                    spacing: 6px;
                                     for item in root.all-instances : InstanceListRow {
                                         item: item;
                                         selected => { root.select-instance(item.name); }
@@ -129,7 +147,7 @@ export component LauncherView inherits Rectangle {
 
                                 if !root.all-collapsed && !root.list-view : FlexboxLayout {
                                     flex-wrap: wrap;
-                                    spacing: 4px;
+                                    spacing: 8px;
                                     vertical-stretch: 0;
                                     for item in root.all-instances : InstanceTile {
                                         item: item;
@@ -142,12 +160,12 @@ export component LauncherView inherits Rectangle {
                             }
 
                             if root.all-instances.length > 0 && root.group-instances : VerticalLayout {
-                                spacing: 6px;
+                                spacing: 20px;
                                 alignment: start;
                                 vertical-stretch: 0;
 
                                 if root.release-instances.length > 0 : VerticalLayout {
-                                    spacing: 6px;
+                                    spacing: 8px;
                                     alignment: start;
                                     vertical-stretch: 0;
                                     GroupHeader {
@@ -157,7 +175,7 @@ export component LauncherView inherits Rectangle {
                                         toggled => { root.release-collapsed = !root.release-collapsed; }
                                     }
                                     if !root.release-collapsed && root.list-view : VerticalLayout {
-                                        spacing: 4px;
+                                        spacing: 6px;
                                         for item in root.release-instances : InstanceListRow {
                                             item: item;
                                             selected => { root.select-instance(item.name); }
@@ -168,7 +186,7 @@ export component LauncherView inherits Rectangle {
                                     }
                                     if !root.release-collapsed && !root.list-view : FlexboxLayout {
                                         flex-wrap: wrap;
-                                        spacing: 4px;
+                                        spacing: 8px;
                                         vertical-stretch: 0;
                                         for item in root.release-instances : InstanceTile {
                                             item: item;
@@ -181,7 +199,7 @@ export component LauncherView inherits Rectangle {
                                 }
 
                                 if root.snapshot-instances.length > 0 : VerticalLayout {
-                                    spacing: 6px;
+                                    spacing: 8px;
                                     alignment: start;
                                     vertical-stretch: 0;
                                     GroupHeader {
@@ -191,7 +209,7 @@ export component LauncherView inherits Rectangle {
                                         toggled => { root.snapshot-collapsed = !root.snapshot-collapsed; }
                                     }
                                     if !root.snapshot-collapsed && root.list-view : VerticalLayout {
-                                        spacing: 4px;
+                                        spacing: 6px;
                                         for item in root.snapshot-instances : InstanceListRow {
                                             item: item;
                                             selected => { root.select-instance(item.name); }
@@ -202,7 +220,7 @@ export component LauncherView inherits Rectangle {
                                     }
                                     if !root.snapshot-collapsed && !root.list-view : FlexboxLayout {
                                         flex-wrap: wrap;
-                                        spacing: 4px;
+                                        spacing: 8px;
                                         vertical-stretch: 0;
                                         for item in root.snapshot-instances : InstanceTile {
                                             item: item;
@@ -215,7 +233,7 @@ export component LauncherView inherits Rectangle {
                                 }
 
                                 if root.other-instances.length > 0 : VerticalLayout {
-                                    spacing: 6px;
+                                    spacing: 8px;
                                     alignment: start;
                                     vertical-stretch: 0;
                                     GroupHeader {
@@ -225,7 +243,7 @@ export component LauncherView inherits Rectangle {
                                         toggled => { root.other-collapsed = !root.other-collapsed; }
                                     }
                                     if !root.other-collapsed && root.list-view : VerticalLayout {
-                                        spacing: 4px;
+                                        spacing: 6px;
                                         for item in root.other-instances : InstanceListRow {
                                             item: item;
                                             selected => { root.select-instance(item.name); }
@@ -236,7 +254,7 @@ export component LauncherView inherits Rectangle {
                                     }
                                     if !root.other-collapsed && !root.list-view : FlexboxLayout {
                                         flex-wrap: wrap;
-                                        spacing: 4px;
+                                        spacing: 8px;
                                         vertical-stretch: 0;
                                         for item in root.other-instances : InstanceTile {
                                             item: item;
@@ -257,12 +275,12 @@ export component LauncherView inherits Rectangle {
                         width: 100%;
                         height: 100%;
                         alignment: center;
-                        spacing: 10px;
+                        spacing: 12px;
 
                         Rectangle {
-                            width: 62px;
-                            height: 62px;
-                            border-radius: 17px;
+                            width: 78px;
+                            height: 78px;
+                            border-radius: Theme.radius-xl;
                             background: Theme.bg-elevated;
                             border-width: 1px;
                             border-color: Theme.border;
@@ -270,7 +288,7 @@ export component LauncherView inherits Rectangle {
                             GlyphIcon {
                                 x: (parent.width - self.width) / 2;
                                 y: (parent.height - self.height) / 2;
-                                size: 28px;
+                                size: 34px;
                                 name: "layers";
                                 tint: Theme.accent;
                             }
@@ -279,34 +297,35 @@ export component LauncherView inherits Rectangle {
                         Text {
                             text: "No instances yet";
                             color: Theme.text;
-                            font-size: 16px;
-                            font-weight: 600;
+                            font-size: Theme.font-size-selected;
+                            font-weight: 700;
                             horizontal-alignment: center;
                         }
 
                         Text {
                             text: "Create a vanilla instance or import an existing Glyph directory.";
                             color: Theme.text-muted;
-                            font-size: 11px;
+                            font-size: Theme.font-size-body;
                             horizontal-alignment: center;
                         }
 
                         HorizontalLayout {
-                            spacing: 8px;
+                            spacing: 10px;
                             alignment: center;
+                            padding-top: 4px;
 
                             TextButton {
                                 label: "Create Instance";
                                 icon: "plus";
                                 primary: true;
-                                min-button-width: 134px;
+                                min-button-width: 148px;
                                 clicked => { root.open-create-dialog(); }
                             }
 
                             TextButton {
                                 label: "Import Instance";
                                 icon: "download";
-                                min-button-width: 134px;
+                                min-button-width: 148px;
                                 clicked => { root.open-import-dialog(); }
                             }
                         }
@@ -315,21 +334,32 @@ export component LauncherView inherits Rectangle {
 
                 // Account selector pinned to the bottom-left corner.
                 Rectangle {
-                    height: 64px;
+                    height: 82px;
                     background: Theme.bg-library;
 
+                    Rectangle {
+                        x: 0;
+                        y: 0;
+                        width: 100%;
+                        height: 1px;
+                        background: Theme.divider;
+                    }
+
                     account-button := Rectangle {
-                        x: 18px;
-                        y: 10px;
-                        width: 198px;
-                        height: 42px;
-                        border-radius: 21px;
+                        x: 20px;
+                        y: 12px;
+                        width: 280px;
+                        height: 54px;
+                        border-radius: Theme.radius-lg;
                         border-width: 1px;
                         border-color: account-touch.has-hover ? Theme.border-strong : Theme.border;
-                        background: account-touch.has-hover ? Theme.bg-elevated : Theme.bg-elevated.with-alpha(0.5);
+                        background: account-touch.has-hover ? Theme.bg-elevated : Theme.bg-elevated.with-alpha(0.78);
+                        drop-shadow-blur: 16px;
+                        drop-shadow-color: Theme.shadow;
+                        drop-shadow-offset-y: 4px;
 
-                        animate background { duration: 110ms; easing: ease-out; }
-                        animate border-color { duration: 110ms; easing: ease-out; }
+                        animate background { duration: 140ms; easing: ease-out; }
+                        animate border-color { duration: 140ms; easing: ease-out; }
 
                         accessible-role: button;
                         accessible-label: root.signed-in ? "Account menu, active account " + root.account-name : "Account menu, not signed in";
@@ -354,49 +384,64 @@ export component LauncherView inherits Rectangle {
                         if account-focus.has-focus : Rectangle {
                             width: 100%;
                             height: 100%;
-                            border-radius: 21px;
+                            border-radius: Theme.radius-lg;
                             border-width: 1px;
-                            border-color: Theme.accent.with-alpha(0.75);
+                            border-color: Theme.accent.with-alpha(0.85);
                             background: transparent;
                         }
 
                         Avatar {
-                            x: 6px;
+                            x: 9px;
                             y: (parent.height - self.height) / 2;
-                            avatar-size: 30px;
+                            avatar-size: 36px;
                             muted: !root.signed-in;
-                        }
-
-                        Text {
-                            x: 45px;
-                            y: 0;
-                            width: parent.width - 78px;
-                            height: parent.height;
-                            text: root.signed-in ? root.account-name : "Not signed in";
-                            color: root.signed-in ? Theme.text : Theme.text-muted;
-                            font-size: 12px;
-                            font-weight: root.signed-in ? 600 : 500;
-                            vertical-alignment: center;
-                            overflow: elide;
+                            avatar-image: root.account-avatar;
+                            has-avatar: root.account-has-avatar;
+                            fallback-variant: root.account-avatar-variant;
                         }
 
                         if root.signed-in : Rectangle {
-                            x: 39px;
-                            y: parent.height - 10px;
-                            width: 7px;
-                            height: 7px;
-                            border-radius: 4px;
+                            x: 36px;
+                            y: parent.height - 14px;
+                            width: 10px;
+                            height: 10px;
+                            border-radius: 5px;
                             background: root.account-status == "ready" ? Theme.accent : Theme.warning;
                             border-width: 2px;
                             border-color: Theme.bg-elevated;
                         }
 
+                        Text {
+                            x: 56px;
+                            y: 8px;
+                            width: parent.width - 92px;
+                            height: 19px;
+                            text: root.signed-in ? root.account-name : "Not signed in";
+                            color: root.signed-in ? Theme.text : Theme.text-muted;
+                            font-size: Theme.font-size-ui;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        Text {
+                            x: 56px;
+                            y: 28px;
+                            width: parent.width - 92px;
+                            height: 17px;
+                            text: root.signed-in ? root.account-status : "Sign in with Microsoft";
+                            color: Theme.text-muted;
+                            font-size: 11px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+
                         GlyphIcon {
-                            x: parent.width - 28px;
+                            x: parent.width - 30px;
                             y: (parent.height - self.height) / 2;
-                            size: 13px;
+                            size: 15px;
                             name: "chevron-right";
-                            tint: Theme.text-muted;
+                            tint: account-touch.has-hover ? Theme.text : Theme.text-faint;
                         }
 
                         account-touch := TouchArea {
@@ -421,68 +466,78 @@ export component LauncherView inherits Rectangle {
         // Right 30%: selected instance panel.
         Rectangle {
             horizontal-stretch: 3;
-            min-width: 280px;
+            min-width: 300px;
             background: Theme.bg-panel;
 
             if root.has-selection : VerticalLayout {
-                padding-left: 24px;
-                padding-right: 24px;
-                padding-top: 28px;
-                padding-bottom: 18px;
+                padding-left: 20px;
+                padding-right: 20px;
+                padding-top: 18px;
+                padding-bottom: 16px;
                 spacing: 0px;
 
-                HorizontalLayout {
-                    alignment: center;
-                    padding-bottom: 8px;
+                // Layered hero surface around the instance artwork.
+                Rectangle {
+                    border-radius: Theme.radius-xl;
+                    background: Theme.bg-elevated.with-alpha(Theme.dark ? 0.42 : 0.72);
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    drop-shadow-blur: 18px;
+                    drop-shadow-color: Theme.shadow;
+                    drop-shadow-offset-y: 6px;
 
-                    InstanceIcon {
-                        icon-size: 96px;
-                        variant: root.selected-icon-variant;
+                    VerticalLayout {
+                        padding-left: 14px;
+                        padding-right: 14px;
+                        padding-top: 10px;
+                        padding-bottom: 12px;
+                        spacing: 3px;
+                        alignment: center;
+
+                        InstanceIcon {
+                            icon-size: 96px;
+                            variant: root.selected-icon-variant;
+                        }
+
+                        Text {
+                            text: root.selected-name;
+                            color: Theme.text;
+                            font-size: Theme.font-size-selected;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            overflow: elide;
+                        }
+
+                        Text {
+                            text: "Minecraft " + root.selected-version + " · " + root.selected-loader + " · " + root.selected-type;
+                            color: Theme.text-muted;
+                            font-size: Theme.font-size-caption;
+                            horizontal-alignment: center;
+                            overflow: elide;
+                        }
                     }
                 }
 
-                Text {
-                    text: root.selected-name;
-                    color: Theme.text;
-                    font-size: 19px;
-                    font-weight: 700;
-                    horizontal-alignment: center;
-                    overflow: elide;
-                }
-
-                Rectangle {
-                    height: 4px;
-                    background: transparent;
-                }
-
-                Text {
-                    text: "Minecraft " + root.selected-version + " · " + root.selected-loader + " · " + root.selected-type;
-                    color: Theme.text-muted;
-                    font-size: 10px;
-                    horizontal-alignment: center;
-                    overflow: elide;
-                }
-
                 HorizontalLayout {
+                    height: 94px;
                     alignment: center;
                     cross-axis-alignment: center;
-                    padding-top: 20px;
-                    padding-bottom: 22px;
-                    spacing: 14px;
+                    spacing: 16px;
 
                     IconButton {
                         icon: "ellipsis";
                         label: "Launch Options";
                         tooltip: "Launch options, quick play, and preview";
-                        button-size: 42px;
-                        icon-size: 18px;
+                        button-size: 46px;
+                        icon-size: 21px;
+                        button-radius: 23px;
                         show-background: true;
                         enabled: !root.launching;
                         clicked => { root.launch-options-requested(); }
                     }
 
                     LaunchButton {
-                        button-size: 72px;
+                        button-size: 76px;
                         label: root.launching ? "Launching " + root.selected-name : "Launch " + root.selected-name;
                         tooltip: root.launching ? "Minecraft is running" : "Launch " + root.selected-name;
                         enabled: !root.busy && !root.launching;
@@ -494,23 +549,24 @@ export component LauncherView inherits Rectangle {
                         icon: "stop";
                         label: "Stop Instance";
                         tooltip: "Stop the running Minecraft process";
-                        button-size: 42px;
-                        icon-size: 17px;
+                        button-size: 46px;
+                        icon-size: 20px;
+                        button-radius: 23px;
                         danger: true;
                         show-background: true;
                         clicked => { root.stop-launch(); }
                     }
 
                     if !root.launching : Rectangle {
-                        width: 42px;
-                        height: 42px;
+                        width: 46px;
+                        height: 46px;
                         background: transparent;
                     }
                 }
 
                 GridLayout {
                     spacing-horizontal: 6px;
-                    spacing-vertical: 4px;
+                    spacing-vertical: 6px;
                     width: parent.width;
 
                     Row {
@@ -541,9 +597,9 @@ export component LauncherView inherits Rectangle {
                             clicked => { root.duplicate-instance(); }
                         }
                         ActionButton {
-                        icon: "shortcut";
-                        label: "Create Shortcut";
-                        accessible-name: "Create Shortcut";
+                            icon: "shortcut";
+                            label: "Create Shortcut";
+                            accessible-name: "Create Shortcut";
                             clicked => { root.create-shortcut(); }
                         }
                         ActionButton {
@@ -558,7 +614,7 @@ export component LauncherView inherits Rectangle {
 
                 Rectangle {
                     vertical-stretch: 1;
-                    min-height: 14px;
+                    min-height: 6px;
                     background: transparent;
                 }
 
@@ -568,22 +624,22 @@ export component LauncherView inherits Rectangle {
                 }
 
                 VerticalLayout {
-                    padding-top: 12px;
+                    padding-top: 10px;
                     spacing: 4px;
                     alignment: end;
 
                     Text {
                         text: "Minecraft " + root.selected-version;
                         color: Theme.text;
-                        font-size: 11px;
-                        font-weight: 600;
+                        font-size: Theme.font-size-body;
+                        font-weight: 700;
                         horizontal-alignment: right;
                     }
 
                     if root.selected-status-text != "" : Text {
                         text: root.selected-status-text;
                         color: Theme.text-muted;
-                        font-size: 10px;
+                        font-size: Theme.font-size-caption;
                         horizontal-alignment: right;
                         wrap: word-wrap;
                     }
@@ -591,7 +647,7 @@ export component LauncherView inherits Rectangle {
                     if root.selected-last-played-text != "" : Text {
                         text: root.selected-last-played-text;
                         color: Theme.text-muted;
-                        font-size: 10px;
+                        font-size: Theme.font-size-caption;
                         horizontal-alignment: right;
                         wrap: word-wrap;
                     }
@@ -599,7 +655,7 @@ export component LauncherView inherits Rectangle {
                     if root.selected-playtime-text != "" : Text {
                         text: root.selected-playtime-text;
                         color: Theme.text-muted;
-                        font-size: 10px;
+                        font-size: Theme.font-size-caption;
                         horizontal-alignment: right;
                         wrap: word-wrap;
                     }
@@ -612,28 +668,39 @@ export component LauncherView inherits Rectangle {
                 width: 100%;
                 height: 100%;
                 alignment: center;
-                padding-left: 26px;
-                padding-right: 26px;
-                spacing: 9px;
+                padding-left: 28px;
+                padding-right: 28px;
+                spacing: 12px;
 
-                GlyphIcon {
-                    size: 28px;
-                    name: "layers";
-                    tint: Theme.text-faint;
+                Rectangle {
+                    width: 68px;
+                    height: 68px;
+                    border-radius: Theme.radius-xl;
+                    background: Theme.bg-elevated.with-alpha(0.55);
+                    border-width: 1px;
+                    border-color: Theme.border;
+
+                    GlyphIcon {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        size: 30px;
+                        name: "layers";
+                        tint: Theme.text-faint;
+                    }
                 }
 
                 Text {
                     text: "No instance selected";
-                    color: Theme.text-muted;
-                    font-size: 13px;
+                    color: Theme.text;
+                    font-size: Theme.font-size-heading;
                     font-weight: 600;
                     horizontal-alignment: center;
                 }
 
                 Text {
                     text: "Select an instance from the library to launch, edit, or manage it.";
-                    color: Theme.text-faint;
-                    font-size: 10px;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-size-body;
                     horizontal-alignment: center;
                     wrap: word-wrap;
                 }

@@ -640,7 +640,64 @@ pub fn parse_profile(text) {
         }
         index += 1;
     }
-    Ok(#{ "id": normalized, "name": name })
+    let skin_url = "";
+    let skin_variant = "";
+    if let Some(skins) = data.get("skins") {
+        if skins is Vec {
+            let skin_index = 0;
+            while skin_index < skins.len() {
+                let skin = skins[skin_index];
+                if skin is Object {
+                    let url = match util::opt_str(skin.clone(), "url") {
+                        Some(value) => value,
+                        None => "",
+                    };
+                    let valid_url = (url.starts_with("https://") || url.starts_with("http://")) && url.len() <= 2048;
+                    let clean = valid_url;
+                    if clean {
+                        let url_bytes = url.as_bytes();
+                        let url_index = 0;
+                        while url_index < url_bytes.len() {
+                            if url_bytes[url_index] < 32 || url_bytes[url_index] == 127 {
+                                clean = false;
+                                break;
+                            }
+                            url_index += 1;
+                        }
+                    }
+                    if clean {
+                        let state = match util::opt_str(skin.clone(), "state") {
+                            Some(value) => value,
+                            None => "",
+                        };
+                        let variant = match util::opt_str(skin, "variant") {
+                            Some(value) => value.to_uppercase(),
+                            None => "",
+                        };
+                        let take = state == "ACTIVE" || skin_url == "";
+                        if take {
+                            skin_url = url;
+                            if variant == "SLIM" || variant == "CLASSIC" {
+                                skin_variant = variant;
+                            } else {
+                                skin_variant = "";
+                            }
+                            if state == "ACTIVE" {
+                                break;
+                            }
+                        }
+                    }
+                }
+                skin_index += 1;
+            }
+        }
+    }
+    Ok(#{
+        "id": normalized,
+        "name": name,
+        "skin_url": skin_url,
+        "skin_variant": skin_variant,
+    })
 }
 
 pub async fn fetch_profile(endpoints, mc_access_token) {

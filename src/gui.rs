@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
@@ -19,8 +19,8 @@ use crate::native::ui::{self as native_ui, UiEvent};
 slint::include_modules!();
 
 const MAX_LOG_CHARS: usize = 200_000;
-const LOG_CHAR_WIDTH: f32 = 7.0;
-const LOG_VIEW_PADDING: f32 = 34.0;
+const LOG_CHAR_WIDTH: f32 = 7.8;
+const LOG_VIEW_PADDING: f32 = 42.0;
 
 #[derive(Clone, Debug)]
 struct InstanceRecord {
@@ -37,6 +37,7 @@ struct InstanceRecord {
     jvm_args: Vec<String>,
     window_width: i32,
     window_height: i32,
+    icon: String,
     icon_variant: i32,
     last_played_unix: i64,
     playtime_secs: i64,
@@ -66,6 +67,97 @@ struct AccountRecord {
     active: bool,
     status: String,
     owned_minecraft: bool,
+    avatar_path: String,
+}
+
+fn load_avatar_head(path: &str) -> Option<slint::Image> {
+    if path.is_empty() {
+        return None;
+    }
+    let skin = image::open(Path::new(path)).ok()?.to_rgba8();
+    if skin.width() < 16 || skin.height() < 16 {
+        return None;
+    }
+    let has_overlay = skin.width() >= 48 && skin.height() >= 24;
+    let mut buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(64, 64);
+    let pixels = buffer.make_mut_slice();
+    for y in 0..8u32 {
+        for x in 0..8u32 {
+            let base = skin.get_pixel(8 + x, 8 + y);
+            let mut rgba = [base.0[0], base.0[1], base.0[2], base.0[3]];
+            if has_overlay {
+                let overlay = skin.get_pixel(40 + x, 8 + y);
+                let top_a = overlay.0[3] as u32;
+                if top_a > 0 {
+                    let base_a = rgba[3] as u32;
+                    let inv = 255 - top_a;
+                    let out_a = top_a + (base_a * inv) / 255;
+                    for (channel, value) in rgba.iter_mut().take(3).enumerate() {
+                        let blended = (overlay.0[channel] as u32 * top_a
+                            + *value as u32 * base_a * inv / 255)
+                            / out_a;
+                        *value = blended.min(255) as u8;
+                    }
+                    rgba[3] = out_a.min(255) as u8;
+                }
+            }
+            for sy in 0..8u32 {
+                for sx in 0..8u32 {
+                    let index = ((y * 8 + sy) * 64 + (x * 8 + sx)) as usize;
+                    pixels[index] = slint::Rgba8Pixel {
+                        r: rgba[0],
+                        g: rgba[1],
+                        b: rgba[2],
+                        a: rgba[3],
+                    };
+                }
+            }
+        }
+    }
+    Some(slint::Image::from_rgba8(buffer))
+}
+
+fn avatar_fallback_variant(name: &str, uuid: &str) -> i32 {
+    let hash = format!("{name}:{uuid}")
+        .bytes()
+        .fold(2_166_136_261u32, |acc, byte| {
+            (acc ^ byte as u32).wrapping_mul(16_777_619)
+        });
+    (hash % 4) as i32
+}
+
+fn parse_hex_color(value: &str) -> Option<slint::Color> {
+    let bytes = value.as_bytes();
+    if bytes.len() != 7 || bytes[0] != b'#' {
+        return None;
+    }
+    let parse = |range: std::ops::Range<usize>| {
+        std::str::from_utf8(&bytes[range])
+            .ok()
+            .and_then(|part| u8::from_str_radix(part, 16).ok())
+    };
+    Some(slint::Color::from_rgb_u8(
+        parse(1..3)?,
+        parse(3..5)?,
+        parse(5..7)?,
+    ))
+}
+
+fn apply_appearance(ui: &MainWindow) {
+    let theme = ui.global::<Theme>();
+    theme.set_mode(ui.get_theme_mode().to_string().into());
+    if let Some(accent) = parse_hex_color(&ui.get_accent_color()) {
+        let luminance = 0.299 * accent.red() as f32
+            + 0.587 * accent.green() as f32
+            + 0.114 * accent.blue() as f32;
+        theme.set_accent(accent);
+        theme.set_text_on_accent(if luminance > 150.0 {
+            slint::Color::from_rgb_u8(0x10, 0x17, 0x0c)
+        } else {
+            slint::Color::from_rgb_u8(0xf8, 0xf8, 0xf5)
+        });
+    }
+    theme.set_translucent(ui.get_transparency_enabled());
 }
 
 #[derive(Clone, Debug)]
@@ -214,6 +306,7 @@ impl GuiApp {
             .into(),
         );
         app.ui.set_status_text("Loading launcher state...".into());
+        apply_appearance(&app.ui);
         send_action(&app.ui, &app.shared, json!({"action": "state"}), "state");
         Ok(app)
     }
@@ -604,6 +697,11 @@ fn handle_action_success(
         "ui_prefs" => {
             ui.set_status_text("Ready".into());
         }
+        "avatar_cache" => {
+            if let Some(message) = message {
+                ui.set_status_text(message.into());
+            }
+        }
         "verify" => {
             if let Some(summary) = value.get("result").and_then(|result| result.get("summary")) {
                 let verified = summary.get("verified").and_then(Value::as_i64).unwrap_or(0);
@@ -697,45 +795,32 @@ fn display_platform(platform: &str) -> &str {
     }
 }
 
-fn icon_variant(name: &str, version_type: &str) -> i32 {
-    let base = if version_type == "snapshot" {
-        1i32
-    } else if version_type == "release" {
-        0
-    } else {
-        2
-    };
-    let hash = name.bytes().fold(2_166_136_261u32, |acc, byte| {
-        (acc ^ byte as u32).wrapping_mul(16_777_619)
-    });
-    (base + (hash % 5) as i32).rem_euclid(5)
-}
-
-fn civil_from_days(days: i64) -> (i64, u32, u32) {
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let year = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    (if month <= 2 { year + 1 } else { year }, month, day)
+fn resolve_icon_variant(version_type: &str, loader: &str, icon: &str) -> i32 {
+    match icon {
+        "release" => 0,
+        "snapshot" => 1,
+        "modded" => 2,
+        "legacy" => 3,
+        "lime" => 4,
+        "ice" => 5,
+        "ember" => 6,
+        "violet" => 7,
+        "gold" => 8,
+        _ if !loader.is_empty() && loader != "Vanilla" => 2,
+        _ if version_type == "snapshot" => 1,
+        _ if version_type == "release" => 0,
+        _ => 3,
+    }
 }
 
 fn format_timestamp(unix: i64) -> String {
-    let days = unix.div_euclid(86_400);
-    let secs = unix.rem_euclid(86_400);
-    let (year, month, day) = civil_from_days(days);
-    format!(
-        "{:04}-{:02}-{:02} {:02}:{:02} UTC",
-        year,
-        month,
-        day,
-        secs / 3_600,
-        (secs % 3_600) / 60
-    )
+    match chrono::DateTime::from_timestamp(unix, 0) {
+        Some(stamp) => stamp
+            .with_timezone(&chrono::Local)
+            .format("%b %-d, %Y · %H:%M")
+            .to_string(),
+        None => "Unknown time".to_string(),
+    }
 }
 
 fn status_text_for(record: &InstanceRecord) -> String {
@@ -754,20 +839,36 @@ fn last_played_text_for(record: &InstanceRecord) -> String {
     }
 }
 
+fn format_playtime_duration(secs: i64) -> String {
+    let days = secs / 86_400;
+    let hours = (secs % 86_400) / 3_600;
+    let minutes = (secs % 3_600) / 60;
+    let seconds = secs % 60;
+    if days > 0 {
+        if hours > 0 {
+            format!("{days}d {hours}h {minutes}m")
+        } else if minutes > 0 {
+            format!("{days}d {minutes}m")
+        } else {
+            format!("{days}d")
+        }
+    } else if hours > 0 {
+        format!("{hours}h {minutes}m")
+    } else if minutes > 0 {
+        format!("{minutes}m")
+    } else {
+        format!("{seconds}s")
+    }
+}
+
 fn playtime_text_for(record: &InstanceRecord) -> String {
     if record.playtime_secs <= 0 {
         return "No playtime recorded".to_string();
     }
-    let hours = record.playtime_secs / 3_600;
-    let minutes = (record.playtime_secs % 3_600) / 60;
-    let seconds = record.playtime_secs % 60;
-    if hours > 0 {
-        format!("Total playtime: {hours}h {minutes}m")
-    } else if minutes > 0 {
-        format!("Total playtime: {minutes}m")
-    } else {
-        format!("Total playtime: {seconds}s")
-    }
+    format!(
+        "Total playtime: {}",
+        format_playtime_duration(record.playtime_secs)
+    )
 }
 
 fn severity_for_line(line: &str) -> i32 {
@@ -975,6 +1076,7 @@ fn apply_selected_instance(
             ui.set_selected_last_played_text(last_played_text_for(&record).into());
             ui.set_selected_playtime_text(playtime_text_for(&record).into());
             ui.set_selected_icon_variant(record.icon_variant);
+            ui.set_instance_icon(record.icon.clone().into());
             ui.set_instance_java_path(record.java_path.clone().into());
             ui.set_instance_jvm_args(record.jvm_args.join("\n").into());
             ui.set_instance_window_width(record.window_width.to_string().into());
@@ -999,6 +1101,7 @@ fn apply_selected_instance(
             ui.set_selected_last_played_text("".into());
             ui.set_selected_playtime_text("".into());
             ui.set_selected_icon_variant(0);
+            ui.set_instance_icon("auto".into());
             ui.set_instance_java_path("".into());
             ui.set_instance_jvm_args("".into());
             ui.set_instance_window_width("0".into());
@@ -1033,6 +1136,15 @@ fn apply_state(ui: &MainWindow, state: &Rc<RefCell<AppState>>, value: &Value) {
                     .unwrap_or_default();
                 let name = value_string(item, "name");
                 let version_type = value_string(item, "version_type");
+                let loader = match value_string(item, "loader").as_str() {
+                    "" => "Vanilla".to_string(),
+                    loader => loader.to_string(),
+                };
+                let icon = match value_string(item, "icon").as_str() {
+                    "" => "auto".to_string(),
+                    icon => icon.to_string(),
+                };
+                let icon_variant = resolve_icon_variant(&version_type, &loader, &icon);
                 let group = match value_string(item, "group").as_str() {
                     "Release" => "Release".to_string(),
                     "Snapshots" => "Snapshots".to_string(),
@@ -1042,15 +1154,11 @@ fn apply_state(ui: &MainWindow, state: &Rc<RefCell<AppState>>, value: &Value) {
                     _ => "Other".to_string(),
                 };
                 st.instances.push(InstanceRecord {
-                    icon_variant: icon_variant(&name, &version_type),
                     name,
                     version_id: value_string(item, "version_id"),
                     version_type,
                     group,
-                    loader: match value_string(item, "loader").as_str() {
-                        "" => "Vanilla".to_string(),
-                        loader => loader.to_string(),
-                    },
+                    loader,
                     main_class: value_string(item, "main_class"),
                     assets_index_id: value_string(item, "assets_index_id"),
                     java_required: value_i32(item, "java_required"),
@@ -1059,6 +1167,8 @@ fn apply_state(ui: &MainWindow, state: &Rc<RefCell<AppState>>, value: &Value) {
                     jvm_args,
                     window_width: value_i32(item, "window_width"),
                     window_height: value_i32(item, "window_height"),
+                    icon,
+                    icon_variant,
                     last_played_unix: value_i64(item, "last_played_unix"),
                     playtime_secs: value_i64(item, "playtime_secs"),
                     last_verified_unix: value_i64(item, "last_verified_unix"),
@@ -1104,6 +1214,7 @@ fn apply_state(ui: &MainWindow, state: &Rc<RefCell<AppState>>, value: &Value) {
                             .get("owned_minecraft")
                             .and_then(Value::as_bool)
                             .unwrap_or(false),
+                        avatar_path: value_string(item, "avatar"),
                     });
                 }
             }
@@ -1169,15 +1280,37 @@ fn apply_state(ui: &MainWindow, state: &Rc<RefCell<AppState>>, value: &Value) {
         .borrow()
         .accounts
         .iter()
-        .map(|account| AccountItem {
-            uuid: account.uuid.clone().into(),
-            name: account.name.clone().into(),
-            active: account.active,
-            status: account.status.clone().into(),
-            owned_minecraft: account.owned_minecraft,
+        .map(|account| {
+            let head = load_avatar_head(&account.avatar_path);
+            AccountItem {
+                uuid: account.uuid.clone().into(),
+                name: account.name.clone().into(),
+                active: account.active,
+                status: account.status.clone().into(),
+                owned_minecraft: account.owned_minecraft,
+                avatar: head.clone().unwrap_or_default(),
+                has_avatar: head.is_some(),
+                avatar_variant: avatar_fallback_variant(&account.name, &account.uuid),
+            }
         })
         .collect();
     ui.set_accounts(ModelRc::new(VecModel::from(account_items)));
+    if let Some(active) = state
+        .borrow()
+        .accounts
+        .iter()
+        .find(|account| account.active)
+        .cloned()
+    {
+        let head = load_avatar_head(&active.avatar_path);
+        ui.set_account_avatar(head.clone().unwrap_or_default());
+        ui.set_account_has_avatar(head.is_some());
+        ui.set_account_avatar_variant(avatar_fallback_variant(&active.name, &active.uuid));
+    } else {
+        ui.set_account_avatar(slint::Image::default());
+        ui.set_account_has_avatar(false);
+        ui.set_account_avatar_variant(0);
+    }
 
     if let Some(config) = config_values {
         ui.set_config_manifest_url(value_string(&config, "manifest_url").into());
@@ -1240,7 +1373,32 @@ fn apply_state(ui: &MainWindow, state: &Rc<RefCell<AppState>>, value: &Value) {
                 .and_then(Value::as_bool)
                 .unwrap_or(true),
         );
+        let theme_mode = match value_string(&config, "ui_theme").as_str() {
+            "light" => "light",
+            "system" => "system",
+            _ => "dark",
+        };
+        ui.set_theme_mode(theme_mode.into());
+        let accent = value_string(&config, "ui_accent");
+        ui.set_accent_color(if parse_hex_color(&accent).is_some() {
+            accent.into()
+        } else {
+            "#92e358".into()
+        });
+        ui.set_watermark_enabled(
+            config
+                .get("ui_watermark")
+                .and_then(Value::as_bool)
+                .unwrap_or(true),
+        );
+        ui.set_transparency_enabled(
+            config
+                .get("ui_transparency")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        );
     }
+    apply_appearance(ui);
 
     let java_items: Vec<JavaItem> = state
         .borrow()
@@ -1749,6 +1907,7 @@ fn wire_callbacks(ui: &MainWindow, state: &Rc<RefCell<AppState>>, shared: &Arc<S
                         "jvm_args": jvm_args,
                         "window_width": width,
                         "window_height": height,
+                        "icon": ui.get_instance_icon().to_string(),
                     }),
                     "instance_settings",
                 );
@@ -1793,6 +1952,10 @@ fn wire_callbacks(ui: &MainWindow, state: &Rc<RefCell<AppState>>, shared: &Arc<S
                     "verify_on_launch": ui.get_config_verify_on_launch(),
                     "ui_instance_view": if ui.get_list_view() { "list" } else { "grid" },
                     "ui_group_instances": ui.get_group_instances(),
+                    "ui_theme": ui.get_theme_mode().to_string(),
+                    "ui_accent": ui.get_accent_color().to_string(),
+                    "ui_watermark": ui.get_watermark_enabled(),
+                    "ui_transparency": ui.get_transparency_enabled(),
                 });
                 send_action(
                     &ui,
@@ -2063,6 +2226,28 @@ fn wire_callbacks(ui: &MainWindow, state: &Rc<RefCell<AppState>>, shared: &Arc<S
     }
     {
         let weak = ui.as_weak();
+        ui.on_appearance_changed(move || {
+            if let Some(ui) = weak.upgrade() {
+                apply_appearance(&ui);
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        ui.on_refresh_avatars(move || {
+            if let Some(ui) = weak.upgrade() {
+                send_action(
+                    &ui,
+                    &shared,
+                    json!({"action": "avatar_cache", "refresh": true}),
+                    "avatar_cache",
+                );
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
         ui.on_open_login_url(move || {
             if let Some(ui) = weak.upgrade() {
                 let url = ui.get_login_uri().to_string();
@@ -2159,14 +2344,56 @@ mod tests {
 
     #[test]
     fn formats_timestamps_and_wraps_log_lines() {
-        assert_eq!(format_timestamp(0), "1970-01-01 00:00 UTC");
-        assert_eq!(format_timestamp(1_800_000_000), "2027-01-15 08:00 UTC");
+        let expected = chrono::DateTime::from_timestamp(1_800_000_000, 0)
+            .unwrap()
+            .with_timezone(&chrono::Local)
+            .format("%b %-d, %Y · %H:%M")
+            .to_string();
+        assert_eq!(format_timestamp(1_800_000_000), expected);
+        assert!(!format_timestamp(0).contains("UTC"));
         assert_eq!(wrap_log_line("short", 10), vec!["short"]);
         assert_eq!(
             wrap_log_line("alpha beta gamma", 10),
             vec!["alpha beta", "gamma"]
         );
         assert_eq!(wrap_log_line("abcdefghijk", 5), vec!["abcde", "fghij", "k"]);
+        assert_eq!(format_playtime_duration(42), "42s");
+        assert_eq!(format_playtime_duration(3_725), "1h 2m");
+        assert_eq!(format_playtime_duration(93_784), "1d 2h 3m");
+    }
+
+    #[test]
+    fn resolves_icons_colors_and_avatar_heads() {
+        assert_eq!(resolve_icon_variant("release", "Vanilla", "auto"), 0);
+        assert_eq!(resolve_icon_variant("snapshot", "Vanilla", "auto"), 1);
+        assert_eq!(resolve_icon_variant("release", "Fabric", "auto"), 2);
+        assert_eq!(resolve_icon_variant("old_beta", "Vanilla", "auto"), 3);
+        assert_eq!(resolve_icon_variant("release", "Vanilla", "modded"), 2);
+        assert_eq!(resolve_icon_variant("release", "Vanilla", "gold"), 8);
+        assert_eq!(
+            parse_hex_color("#92e358"),
+            Some(slint::Color::from_rgb_u8(0x92, 0xe3, 0x58))
+        );
+        assert!(parse_hex_color("92e358").is_none());
+        assert!(parse_hex_color("#xyzxyz").is_none());
+
+        let temp = TestDir::new("avatar");
+        let skin_path = temp.0.join("skin.png");
+        let mut image = image::RgbaImage::from_pixel(64, 64, image::Rgba([0, 0, 0, 0]));
+        for y in 8..16u32 {
+            for x in 8..16u32 {
+                image.put_pixel(x, y, image::Rgba([0xd4, 0x9a, 0x6a, 0xff]));
+            }
+        }
+        for x in 40..48u32 {
+            image.put_pixel(x, 8, image::Rgba([0x92, 0xe3, 0x58, 0xff]));
+        }
+        image.save(&skin_path).unwrap();
+        assert!(load_avatar_head(skin_path.to_str().unwrap()).is_some());
+        assert!(load_avatar_head("").is_none());
+        let invalid = temp.0.join("invalid.png");
+        fs::write(&invalid, b"not an image").unwrap();
+        assert!(load_avatar_head(invalid.to_str().unwrap()).is_none());
     }
 
     #[test]
@@ -2270,6 +2497,9 @@ mod tests {
         let rune_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("rune");
         let host = HostInfo::detect(Some(data_dir.clone()));
         let app = GuiApp::new(rune_dir, host).expect("create GUI app");
+        app.ui
+            .window()
+            .set_size(slint::LogicalSize::new(1000.0, 900.0));
         wait_for_idle(&app);
 
         assert_eq!(app.ui.get_all_instances().row_count(), 1);
@@ -2287,6 +2517,11 @@ mod tests {
         assert_eq!(app.ui.get_status_text(), "Ready");
         assert!(!app.ui.get_signed_in());
         assert!(app.ui.get_account_name().to_string().is_empty());
+        assert!(!app.ui.get_account_has_avatar());
+        assert!(app.ui.get_watermark_enabled());
+        assert!(!app.ui.get_transparency_enabled());
+        assert_eq!(app.ui.get_theme_mode(), "dark");
+        assert_eq!(app.ui.get_accent_color(), "#92e358");
         assert_eq!(
             app.ui.get_config_manifest_url(),
             "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
@@ -2422,6 +2657,8 @@ mod tests {
         wait_for_idle(&app);
         assert_eq!(app.ui.get_current_view(), 1);
         click_accessible(&app.ui, "Settings");
+        click_accessible(&app.ui, "Select Modded icon");
+        assert_eq!(app.ui.get_instance_icon(), "modded");
         app.ui.set_instance_jvm_args("-Xmx2G".into());
         app.ui.set_instance_window_width("1024".into());
         app.ui.set_instance_window_height("768".into());
@@ -2433,6 +2670,8 @@ mod tests {
         assert_eq!(metadata["jvm_args"], json!(["-Xmx2G"]));
         assert_eq!(metadata["window_width"], json!(1024));
         assert_eq!(metadata["window_height"], json!(768));
+        assert_eq!(metadata["icon"], json!("modded"));
+        assert_eq!(app.ui.get_selected_icon_variant(), 2);
 
         // Loading latest.log through the editor log section.
         fs::create_dir_all(instance_dir.join("logs")).unwrap();
@@ -2461,11 +2700,62 @@ mod tests {
         assert_eq!(app.ui.get_current_view(), 2);
         click_accessible(&app.ui, "Appearance");
         click_accessible(&app.ui, "Group instances by version type");
+        click_accessible(&app.ui, "System");
+        assert_eq!(app.ui.get_theme_mode(), "system");
+        assert_eq!(app.ui.global::<Theme>().get_mode(), "system");
+        click_accessible(&app.ui, "Light");
+        click_accessible(&app.ui, "Sky accent");
+        click_accessible(&app.ui, "Show library watermark");
+        click_accessible(&app.ui, "Translucent window background (where supported)");
+        assert_eq!(app.ui.get_theme_mode(), "light");
+        assert_eq!(app.ui.get_accent_color(), "#64b5ff");
+        assert_eq!(app.ui.global::<Theme>().get_mode(), "light");
         click_accessible(&app.ui, "Save Changes");
         wait_for_idle(&app);
         assert!(!app.ui.get_group_instances());
+        assert!(!app.ui.get_watermark_enabled());
+        assert!(app.ui.get_transparency_enabled());
         let config_text = fs::read_to_string(data_dir.join("config.toml")).unwrap();
         assert!(config_text.contains("ui_group_instances = false"));
+        assert!(
+            config_text.contains("ui_theme = \"light\""),
+            "config: {config_text}"
+        );
+        assert!(
+            config_text.contains("ui_accent = \"#64b5ff\""),
+            "config: {config_text}"
+        );
+        assert!(
+            config_text.contains("ui_watermark = false"),
+            "config: {config_text}"
+        );
+        assert!(
+            config_text.contains("ui_transparency = true"),
+            "config: {config_text}"
+        );
+        click_accessible(&app.ui, "Dark");
+        click_accessible(&app.ui, "Lime accent");
+        click_accessible(&app.ui, "Show library watermark");
+        click_accessible(&app.ui, "Translucent window background (where supported)");
+        click_accessible(&app.ui, "Save Changes");
+        wait_for_idle(&app);
+        let config_text = fs::read_to_string(data_dir.join("config.toml")).unwrap();
+        assert!(
+            config_text.contains("ui_theme = \"dark\""),
+            "config: {config_text}"
+        );
+        assert!(
+            config_text.contains("ui_accent = \"#92e358\""),
+            "config: {config_text}"
+        );
+        assert!(
+            config_text.contains("ui_watermark = true"),
+            "config: {config_text}"
+        );
+        assert!(
+            config_text.contains("ui_transparency = false"),
+            "config: {config_text}"
+        );
         click_accessible(&app.ui, "Downloads");
         app.ui.set_config_concurrency("8".into());
         click_accessible(&app.ui, "Save Changes");
@@ -2520,12 +2810,29 @@ mod tests {
             serde_json::to_vec(&accounts_json).unwrap(),
         )
         .unwrap();
+        let avatar_dir = data_dir.join("cache/avatars");
+        fs::create_dir_all(&avatar_dir).unwrap();
+        let mut avatar = image::RgbaImage::new(64, 64);
+        for y in 8..16u32 {
+            for x in 8..16u32 {
+                avatar.put_pixel(x, y, image::Rgba([0xe0, 0x8a, 0xf0, 0xff]));
+            }
+        }
+        avatar
+            .save(avatar_dir.join("11111111111111111111111111111111.png"))
+            .unwrap();
         click_accessible(&app.ui, "General");
         click_accessible(&app.ui, "Refresh State");
         wait_for_idle(&app);
         assert!(app.ui.get_signed_in());
         assert_eq!(app.ui.get_account_name(), "Alpha");
+        assert!(app.ui.get_account_has_avatar());
+        assert!(app.ui.get_accounts().row_data(0).unwrap().has_avatar);
+        assert!(!app.ui.get_accounts().row_data(1).unwrap().has_avatar);
         click_accessible(&app.ui, "Accounts");
+        click_accessible(&app.ui, "Refresh Avatars");
+        wait_for_idle(&app);
+        assert!(app.ui.get_status_text().contains("Cached"));
         click_accessible(&app.ui, "Use");
         wait_for_idle(&app);
         assert_eq!(app.ui.get_account_name(), "Beta");

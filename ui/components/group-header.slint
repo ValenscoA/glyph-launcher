@@ -9,7 +9,7 @@ export component GroupHeader inherits Rectangle {
 
     callback toggled();
 
-    height: 30px;
+    height: 36px;
     background: transparent;
     accessible-role: button;
     accessible-label: root.label + " group, " + root.count + " instances";
@@ -34,34 +34,44 @@ export component GroupHeader inherits Rectangle {
     GlyphIcon {
         x: 2px;
         y: (parent.height - self.height) / 2;
-        size: 13px;
+        size: 15px;
         name: root.expanded ? "chevron-down" : "chevron-right";
-        tint: touch.has-hover ? Theme.text : Theme.text-muted;
+        tint: touch.has_hover ? Theme.text : Theme.text-muted;
     }
 
     Text {
-        x: 23px;
+        x: 26px;
         y: 0;
         height: parent.height;
-        width: parent.width - 58px;
+        width: parent.width - 76px;
         text: root.label;
-        color: touch.has-hover ? Theme.text : Theme.text-muted;
-        font-size: 11px;
-        font-weight: 600;
+        color: touch.has_hover ? Theme.text : Theme.text-muted;
+        font-size: Theme.font-size-caption;
+        font-weight: 700;
         vertical-alignment: center;
         overflow: elide;
     }
 
-    Text {
-        x: parent.width - 32px;
-        y: 0;
-        width: 28px;
-        height: parent.height;
-        text: root.count;
-        color: Theme.text-faint;
-        font-size: 10px;
-        vertical-alignment: center;
-        horizontal-alignment: right;
+    Rectangle {
+        x: parent.width - 40px;
+        y: (parent.height - self.height) / 2;
+        width: 36px;
+        height: 22px;
+        border-radius: Theme.radius-sm;
+        background: Theme.bg-capsule;
+
+        Text {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            text: root.count;
+            color: Theme.text-muted;
+            font-size: Theme.font-size-caption;
+            font-weight: 600;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
     }
 
     touch := TouchArea {
@@ -72,5 +82,16 @@ export component GroupHeader inherits Rectangle {
             focus-scope.focus();
             root.toggled();
         }
+    }
+
+    if focus-scope.has-focus : Rectangle {
+        x: -4px;
+        y: 4px;
+        width: parent.width + 8px;
+        height: parent.height - 8px;
+        border-radius: Theme.radius-sm;
+        border-width: 1px;
+        border-color: Theme.accent.with-alpha(0.6);
+        background: transparent;
     }
 }

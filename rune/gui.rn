@@ -65,12 +65,19 @@ fn account_state(data_dir) {
             Some(value) => value,
             None => false,
         };
+        let avatar = accounts::cached_avatar(data_dir.clone(), uuid.clone())?;
+        let has_skin = match util::opt_str(entry.clone(), "skin_url") {
+            Some(value) => value != "",
+            None => false,
+        };
         summaries.push(#{
             "uuid": uuid,
             "name": name,
             "active": uuid == active,
             "status": account_label(entry.clone()),
             "owned_minecraft": owned,
+            "avatar": avatar,
+            "has_skin": has_skin,
         });
     }
     account["accounts"] = summaries;
@@ -78,6 +85,7 @@ fn account_state(data_dir) {
         account["signed_in"] = true;
         account["name"] = util::req_str(active_account.clone(), "name")?;
         account["uuid"] = util::req_str(active_account.clone(), "uuid")?;
+        account["avatar"] = accounts::cached_avatar(data_dir.clone(), account["uuid"])?;
         account["status"] = account_label(active_account.clone());
         account["owned_minecraft"] = match util::opt_bool(active_account, "owned_minecraft") {
             Some(value) => value,
@@ -142,6 +150,7 @@ fn instance_summary(info) {
         "jvm_args": settings["jvm_args"],
         "window_width": settings["window_width"],
         "window_height": settings["window_height"],
+        "icon": settings["icon"],
         "created_unix": created,
         "last_played_unix": last_played,
         "playtime_secs": playtime,
@@ -164,6 +173,10 @@ fn config_state(cfg) {
         "verify_on_launch": cfg["verify_on_launch"],
         "ui_instance_view": cfg["ui_instance_view"],
         "ui_group_instances": cfg["ui_group_instances"],
+        "ui_theme": cfg["ui_theme"],
+        "ui_accent": cfg["ui_accent"],
+        "ui_watermark": cfg["ui_watermark"],
+        "ui_transparency": cfg["ui_transparency"],
     })
 }
 
@@ -343,7 +356,7 @@ async fn action_instance_java(env, request) {
         final_java_path = selected["path"];
         final_java_major = selected["major"];
     }
-    let _updated = instance::set_settings(data_dir, name, final_java_path, final_java_major, settings["jvm_args"], settings["window_width"], settings["window_height"])?;
+    let _updated = instance::set_settings(data_dir, name, final_java_path, final_java_major, settings["jvm_args"], settings["window_width"], settings["window_height"], settings["icon"])?;
     let state = build_state(env).await?;
     Ok(#{ "state": state, "message": `Updated Java for '${name}'` })
 }
@@ -368,16 +381,21 @@ async fn action_instance_settings(env, request) {
         Some(value) => value,
         None => 0,
     };
-    let height = match util::opt_i64(request, "window_height") {
+    let height = match util::opt_i64(request.clone(), "window_height") {
         Some(value) => value,
         None => 0,
     };
     let data_dir = config::prepare_data_dir(env["data_dir"])?;
     let cfg = config::load(data_dir.clone())?;
-    let info = instance::load(data_dir.clone(), name)?;
+    let info = instance::load(data_dir.clone(), name.clone())?;
     let required_java = match util::opt_i64(info, "java_required") {
         Some(value) => value,
         None => 0,
+    };
+    let existing_settings = instance::settings_effective(info)?;
+    let icon = match util::opt_str(request.clone(), "icon") {
+        Some(value) => value,
+        None => existing_settings["icon"],
     };
     let final_java_path = "";
     let final_java_major = 0;
@@ -386,7 +404,7 @@ async fn action_instance_settings(env, request) {
         final_java_path = selected["path"];
         final_java_major = selected["major"];
     }
-    let _updated = instance::set_settings(data_dir, name, final_java_path, final_java_major, jvm_args, width, height)?;
+    let _updated = instance::set_settings(data_dir, name, final_java_path, final_java_major, jvm_args, width, height, icon)?;
     let state = build_state(env).await?;
     Ok(#{ "state": state, "message": `Saved settings for '${name}'` })
 }
@@ -537,7 +555,11 @@ async fn action_account_login(env) {
     let profile_id = util::req_str(profile, "id")?;
     let owned = chain["owned_minecraft"];
     let store = accounts::load_store(data_dir.clone())?;
-    let _saved = accounts::save_authenticated(data_dir, store, client_id, chain)?;
+    let _saved = accounts::save_authenticated(data_dir.clone(), store, client_id, chain)?;
+    match accounts::cache_account_avatars(data_dir, false).await {
+        Ok(_) => {}
+        Err(error) => log::warn(`could not cache account avatar: ${error}`),
+    }
     let state = build_state(env).await?;
     let message = if owned == true {
         `Signed in as ${profile_name} (${profile_id})`
@@ -545,6 +567,24 @@ async fn action_account_login(env) {
         `Signed in as ${profile_name} (${profile_id}); no Minecraft Java entitlement detected`
     };
     Ok(#{ "state": state, "message": message })
+}
+
+async fn action_avatar_cache(env, request) {
+    let data_dir = config::prepare_data_dir(env["data_dir"])?;
+    let refresh = match util::opt_bool(request, "refresh") {
+        Some(value) => value,
+        None => false,
+    };
+    let outcome = accounts::cache_account_avatars(data_dir, refresh).await?;
+    let cached = outcome["cached"];
+    let failed = outcome["failed"];
+    let state = build_state(env).await?;
+    let message = if failed > 0 {
+        `Cached ${cached} account avatar(s); ${failed} failed`
+    } else {
+        `Cached ${cached} account avatar(s)`
+    };
+    Ok(#{ "state": state, "result": outcome, "message": message })
 }
 
 async fn action_verify(env, request) {
@@ -688,6 +728,7 @@ pub async fn dispatch(data_dir_arg, launcher_version, launcher_name, mc_os, mc_a
         "account_select" => action_account_select(env.clone(), request.clone()).await,
         "account_logout" => action_account_logout(env.clone(), request.clone()).await,
         "account_login" => action_account_login(env.clone()).await,
+        "avatar_cache" => action_avatar_cache(env.clone(), request.clone()).await,
         "config_update" => action_config_update(env.clone(), request.clone()).await,
         "verify" => action_verify(env.clone(), request.clone()).await,
         "logs" => action_logs(env.clone(), request.clone()),

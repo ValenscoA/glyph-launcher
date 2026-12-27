@@ -28,6 +28,8 @@ pub async fn install_instance(data_dir, cfg, requested, instance_flag, java_flag
     let old_height = 0;
     let old_java_path = "";
     let old_java_major = 0;
+    let old_icon = "auto";
+    let old_loader = "Vanilla";
     let old_last_played = 0;
     let old_playtime = 0;
     if fs::is_file(layout["metadata_path"]) {
@@ -57,6 +59,8 @@ pub async fn install_instance(data_dir, cfg, requested, instance_flag, java_flag
                                 }
                                 old_width = settings["window_width"];
                                 old_height = settings["window_height"];
+                                old_icon = settings["icon"];
+                                old_loader = settings["loader"];
                             }
                             Err(_) => {}
                         }
@@ -127,6 +131,8 @@ pub async fn install_instance(data_dir, cfg, requested, instance_flag, java_flag
         "jvm_args": old_jvm_args,
         "window_width": old_width,
         "window_height": old_height,
+        "icon": old_icon,
+        "loader": old_loader,
         "last_played_unix": old_last_played,
         "playtime_secs": old_playtime,
         "last_verified_unix": platform::now_unix(),

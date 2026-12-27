@@ -10,6 +10,8 @@ import { TextArea } from "../components/text-area.slint";
 import { ToggleCheck } from "../components/toggle-check.slint";
 import { Avatar } from "../components/avatar.slint";
 import { ScrollArea } from "../components/scroll-area.slint";
+import { OptionTile } from "../components/option-tile.slint";
+import { AccentSwatch } from "../components/accent-swatch.slint";
 
 export component SettingsView inherits Rectangle {
     in-out property <string> section: "general";
@@ -26,6 +28,10 @@ export component SettingsView inherits Rectangle {
     in-out property <bool> config-verify-on-launch: true;
     in-out property <bool> list-view: false;
     in-out property <bool> group-instances: true;
+    in-out property <string> theme-mode: "dark";
+    in-out property <string> accent-color: "#92e358";
+    in-out property <bool> watermark-enabled: true;
+    in-out property <bool> transparency-enabled: false;
 
     in property <string> data-dir-text: "";
     in property <string> app-version: "";
@@ -50,6 +56,8 @@ export component SettingsView inherits Rectangle {
     callback add-account();
     callback account-select(uuid: string);
     callback account-logout(uuid: string);
+    callback appearance-changed();
+    callback refresh-avatars();
 
     background: Theme.bg-editor;
 
@@ -62,15 +70,15 @@ export component SettingsView inherits Rectangle {
         spacing: 0px;
 
         Rectangle {
-            width: 190px;
+            width: Theme.sidebar-width;
             background: Theme.bg-sidebar;
 
             VerticalLayout {
-                padding-left: 8px;
-                padding-right: 8px;
-                padding-top: 12px;
+                padding-left: 12px;
+                padding-right: 12px;
+                padding-top: 16px;
                 padding-bottom: 12px;
-                spacing: 3px;
+                spacing: 4px;
 
                 NavItem {
                     label: "General";
@@ -118,30 +126,30 @@ export component SettingsView inherits Rectangle {
                 Rectangle { vertical-stretch: 1; background: transparent; }
 
                 Rectangle {
-                    height: 54px;
-                    border-radius: 9px;
-                    background: Theme.bg-elevated.with-alpha(0.5);
+                    height: 62px;
+                    border-radius: Theme.radius-md;
+                    background: Theme.bg-elevated.with-alpha(0.55);
                     border-width: 1px;
                     border-color: Theme.border;
 
                     VerticalLayout {
-                        padding-left: 10px;
-                        padding-right: 10px;
-                        padding-top: 8px;
-                        padding-bottom: 8px;
-                        spacing: 2px;
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        padding-top: 9px;
+                        padding-bottom: 9px;
+                        spacing: 3px;
                         alignment: center;
 
                         Text {
                             text: "Glyph " + root.app-version;
                             color: Theme.text;
-                            font-size: 11px;
+                            font-size: Theme.font-size-body;
                             font-weight: 600;
                         }
                         Text {
                             text: "Rune-first launcher";
-                            color: Theme.text-faint;
-                            font-size: 9px;
+                            color: Theme.text-muted;
+                            font-size: 12px;
                         }
                     }
                 }
@@ -169,13 +177,14 @@ export component SettingsView inherits Rectangle {
                 spacing: 0px;
 
                 Rectangle {
-                    height: 68px;
+                    height: 72px;
                     background: Theme.bg-editor;
 
                     HorizontalLayout {
-                        padding-left: 24px;
-                        padding-right: 18px;
-                        spacing: 10px;
+                        padding-left: 28px;
+                        padding-right: 20px;
+                        spacing: 12px;
+                        cross-axis-alignment: center;
 
                         VerticalLayout {
                             spacing: 2px;
@@ -185,19 +194,19 @@ export component SettingsView inherits Rectangle {
                             Text {
                                 text: "Settings";
                                 color: Theme.text;
-                                font-size: 16px;
+                                font-size: 20px;
                                 font-weight: 700;
                             }
                             Text {
                                 text: root.section == "general" ? "General"
-                                    : root.section == "appearance" ? "Appearance"
+                                    : root.section == "appearance" ? "Appearance and personalization"
                                     : root.section == "java" ? "Java runtimes"
                                     : root.section == "minecraft" ? "Minecraft and metadata"
                                     : root.section == "accounts" ? "Microsoft accounts"
                                     : root.section == "downloads" ? "Downloads and network"
                                     : "Advanced";
                                 color: Theme.text-muted;
-                                font-size: 10px;
+                                font-size: Theme.font-size-caption;
                             }
                         }
 
@@ -205,8 +214,8 @@ export component SettingsView inherits Rectangle {
                             label: "Save Changes";
                             icon: "save";
                             primary: true;
-                            button-height: 32px;
-                            min-button-width: 132px;
+                            button-height: 40px;
+                            min-button-width: 148px;
                             enabled: !root.busy;
                             tooltip: "Persist all global settings";
                             clicked => { root.save-requested(); }
@@ -216,8 +225,9 @@ export component SettingsView inherits Rectangle {
                             icon: "close";
                             label: "Close Settings";
                             tooltip: "Back to library";
-                            button-size: 32px;
-                            icon-size: 15px;
+                            button-size: 36px;
+                            icon-size: 18px;
+                            button-radius: 18px;
                             show-background: true;
                             clicked => { root.close-requested(); }
                         }
@@ -235,10 +245,10 @@ export component SettingsView inherits Rectangle {
                 // General
                 if root.section == "general" : VerticalLayout {
                     vertical-stretch: 1;
-                    padding-left: 26px;
-                    padding-right: 26px;
-                    padding-top: 22px;
-                    padding-bottom: 22px;
+                    padding-left: 30px;
+                    padding-right: 32px;
+                    padding-top: 24px;
+                    padding-bottom: 24px;
 
                     ScrollArea {
                         vertical-stretch: 1;
@@ -246,15 +256,15 @@ export component SettingsView inherits Rectangle {
                         horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
 
                         VerticalLayout {
-                            width: max(parent.width, 380px);
+                            width: min(parent.width, 760px);
                             padding-right: 12px;
                             spacing: 14px;
                             alignment: start;
 
-                            Text { text: "Launcher"; color: Theme.text; font-size: 13px; font-weight: 600; }
+                            Text { text: "Launcher"; color: Theme.text; font-size: 15px; font-weight: 600; }
 
                             Rectangle {
-                                border-radius: 10px;
+                                border-radius: Theme.radius-lg;
                                 background: Theme.bg-panel;
                                 border-width: 1px;
                                 border-color: Theme.border;
@@ -267,7 +277,7 @@ export component SettingsView inherits Rectangle {
                                     spacing: 10px;
                                     alignment: start;
 
-                                    Text { text: "Data Directory"; color: Theme.text-muted; font-size: 10px; }
+                                    Text { text: "Data Directory"; color: Theme.text-muted; font-size: 12px; }
 
                                     TextField {
                                         label: "Data directory";
@@ -307,15 +317,15 @@ export component SettingsView inherits Rectangle {
                                     HorizontalLayout {
                                         spacing: 10px;
 
-                                        Text { text: "Platform"; color: Theme.text-muted; font-size: 11px; horizontal-stretch: 1; vertical-alignment: center; }
-                                        Text { text: root.platform-text; color: Theme.text; font-size: 11px; vertical-alignment: center; }
+                                        Text { text: "Platform"; color: Theme.text-muted; font-size: 12px; horizontal-stretch: 1; vertical-alignment: center; }
+                                        Text { text: root.platform-text; color: Theme.text; font-size: 12px; vertical-alignment: center; }
                                     }
 
                                     HorizontalLayout {
                                         spacing: 10px;
 
-                                        Text { text: "Application version"; color: Theme.text-muted; font-size: 11px; horizontal-stretch: 1; vertical-alignment: center; }
-                                        Text { text: root.app-version; color: Theme.text; font-size: 11px; vertical-alignment: center; }
+                                        Text { text: "Application version"; color: Theme.text-muted; font-size: 12px; horizontal-stretch: 1; vertical-alignment: center; }
+                                        Text { text: root.app-version; color: Theme.text; font-size: 12px; vertical-alignment: center; }
                                     }
                                 }
                             }
@@ -326,10 +336,10 @@ export component SettingsView inherits Rectangle {
                 // Appearance
                 if root.section == "appearance" : VerticalLayout {
                     vertical-stretch: 1;
-                    padding-left: 26px;
-                    padding-right: 26px;
-                    padding-top: 22px;
-                    padding-bottom: 22px;
+                    padding-left: 30px;
+                    padding-right: 32px;
+                    padding-top: 24px;
+                    padding-bottom: 24px;
 
                     ScrollArea {
                         vertical-stretch: 1;
@@ -337,65 +347,211 @@ export component SettingsView inherits Rectangle {
                         horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
 
                         VerticalLayout {
-                            width: max(parent.width, 380px);
+                            width: min(parent.width, 760px);
                             padding-right: 12px;
-                            spacing: 14px;
+                            spacing: 24px;
                             alignment: start;
 
-                            Text { text: "Instance Library"; color: Theme.text; font-size: 13px; font-weight: 600; }
+                            VerticalLayout {
+                                spacing: 8px;
+                                alignment: start;
 
-                            Rectangle {
-                                border-radius: 10px;
-                                background: Theme.bg-panel;
-                                border-width: 1px;
-                                border-color: Theme.border;
+                                Text { text: "Theme"; color: Theme.text; font-size: Theme.font-size-section; font-weight: 600; }
+                                Text {
+                                    text: "Choose a fixed scheme or follow the desktop appearance when the platform reports it. Unknown system schemes fall back to dark.";
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-size-caption;
+                                    wrap: word-wrap;
+                                }
 
-                                VerticalLayout {
-                                    padding-left: 16px;
-                                    padding-right: 16px;
-                                    padding-top: 14px;
-                                    padding-bottom: 16px;
-                                    spacing: 12px;
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    alignment: start;
 
-                                    Text {
-                                        text: "Choose how instances are displayed in the main library.";
-                                        color: Theme.text-muted;
-                                        font-size: 10px;
-                                        wrap: word-wrap;
+                                    OptionTile {
+                                        label: "Dark";
+                                        icon: "moon";
+                                        selected: root.theme-mode == "dark";
+                                        clicked => { root.theme-mode = "dark"; root.appearance-changed(); }
                                     }
+                                    OptionTile {
+                                        label: "Light";
+                                        icon: "sun";
+                                        selected: root.theme-mode == "light";
+                                        clicked => { root.theme-mode = "light"; root.appearance-changed(); }
+                                    }
+                                    OptionTile {
+                                        label: "System";
+                                        icon: "monitor";
+                                        selected: root.theme-mode == "system";
+                                        clicked => { root.theme-mode = "system"; root.appearance-changed(); }
+                                    }
+                                }
+                            }
 
-                                    HorizontalLayout {
+                            VerticalLayout {
+                                spacing: 8px;
+                                alignment: start;
+
+                                Text { text: "Accent Color"; color: Theme.text; font-size: Theme.font-size-section; font-weight: 600; }
+                                Text {
+                                    text: "Pick the highlight used for primary actions, focus rings, and selection states.";
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-size-caption;
+                                    wrap: word-wrap;
+                                }
+
+                                Rectangle {
+                                    border-radius: Theme.radius-lg;
+                                    background: Theme.bg-panel;
+                                    border-width: 1px;
+                                    border-color: Theme.border;
+
+                                    VerticalLayout {
+                                        padding-left: 18px;
+                                        padding-right: 18px;
+                                        padding-top: 16px;
+                                        padding-bottom: 14px;
+                                        spacing: 12px;
+                                        alignment: start;
+
+                                        HorizontalLayout {
+                                            spacing: 10px;
+                                            alignment: start;
+
+                                            AccentSwatch { label: "Lime accent"; swatch-color: #92e358; selected: root.accent-color == "#92e358"; clicked => { root.accent-color = "#92e358"; root.appearance-changed(); } }
+                                            AccentSwatch { label: "Mint accent"; swatch-color: #5ed6c0; selected: root.accent-color == "#5ed6c0"; clicked => { root.accent-color = "#5ed6c0"; root.appearance-changed(); } }
+                                            AccentSwatch { label: "Sky accent"; swatch-color: #64b5ff; selected: root.accent-color == "#64b5ff"; clicked => { root.accent-color = "#64b5ff"; root.appearance-changed(); } }
+                                            AccentSwatch { label: "Amber accent"; swatch-color: #f0b85c; selected: root.accent-color == "#f0b85c"; clicked => { root.accent-color = "#f0b85c"; root.appearance-changed(); } }
+                                            AccentSwatch { label: "Violet accent"; swatch-color: #b18cff; selected: root.accent-color == "#b18cff"; clicked => { root.accent-color = "#b18cff"; root.appearance-changed(); } }
+                                            AccentSwatch { label: "Rose accent"; swatch-color: #ff7f96; selected: root.accent-color == "#ff7f96"; clicked => { root.accent-color = "#ff7f96"; root.appearance-changed(); } }
+                                        }
+
+                                        Text {
+                                            text: "Current accent: " + root.accent-color;
+                                            color: Theme.text-faint;
+                                            font-size: 12px;
+                                            font-family: Theme.font-mono;
+                                        }
+                                    }
+                                }
+                            }
+
+                            VerticalLayout {
+                                spacing: 8px;
+                                alignment: start;
+
+                                Text { text: "Background & Effects"; color: Theme.text; font-size: Theme.font-size-section; font-weight: 600; }
+                                Text {
+                                    text: "Personalize the library backdrop and window surface without sacrificing legibility.";
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-size-caption;
+                                    wrap: word-wrap;
+                                }
+
+                                Rectangle {
+                                    border-radius: Theme.radius-lg;
+                                    background: Theme.bg-panel;
+                                    border-width: 1px;
+                                    border-color: Theme.border;
+
+                                    VerticalLayout {
+                                        padding-left: 18px;
+                                        padding-right: 18px;
+                                        padding-top: 15px;
+                                        padding-bottom: 16px;
                                         spacing: 8px;
+                                        alignment: start;
 
-                                        TextButton {
-                                            label: "Grid";
-                                            icon: "grid";
-                                            primary: !root.list-view;
-                                            min-button-width: 110px;
-                                            clicked => { root.list-view = false; }
+                                        ToggleCheck {
+                                            label: "Show library watermark";
+                                            checked <=> root.watermark-enabled;
+                                            toggled(v) => { root.appearance-changed(); }
+                                        }
+                                        Text {
+                                            text: "Draw a subtle original Glyph mark behind the instance library. It never intercepts input.";
+                                            color: Theme.text-faint;
+                                            font-size: Theme.font-size-caption;
+                                            wrap: word-wrap;
                                         }
 
-                                        TextButton {
-                                            label: "List";
-                                            icon: "list";
-                                            primary: root.list-view;
-                                            min-button-width: 110px;
-                                            clicked => { root.list-view = true; }
+                                        Rectangle { height: 1px; background: Theme.divider; }
+
+                                        ToggleCheck {
+                                            label: "Translucent window background (where supported)";
+                                            checked <=> root.transparency-enabled;
+                                            toggled(v) => { root.appearance-changed(); }
+                                        }
+                                        Text {
+                                            text: "Uses compositor-supported alpha surfaces on Wayland and macOS when available. Unsupported compositors keep the opaque fallback; no screen capture or fake blur is used.";
+                                            color: Theme.text-faint;
+                                            font-size: Theme.font-size-caption;
+                                            wrap: word-wrap;
                                         }
                                     }
+                                }
+                            }
 
-                                    Rectangle { height: 1px; background: Theme.divider; }
+                            VerticalLayout {
+                                spacing: 8px;
+                                alignment: start;
 
-                                    ToggleCheck {
-                                        label: "Group instances by version type";
-                                        checked <=> root.group-instances;
-                                    }
+                                Text { text: "Instance Library"; color: Theme.text; font-size: Theme.font-size-section; font-weight: 600; }
 
-                                    Text {
-                                        text: "Groups can also be collapsed directly from their headers in the library.";
-                                        color: Theme.text-faint;
-                                        font-size: 10px;
-                                        wrap: word-wrap;
+                                Rectangle {
+                                    border-radius: Theme.radius-lg;
+                                    background: Theme.bg-panel;
+                                    border-width: 1px;
+                                    border-color: Theme.border;
+
+                                    VerticalLayout {
+                                        padding-left: 18px;
+                                        padding-right: 18px;
+                                        padding-top: 15px;
+                                        padding-bottom: 16px;
+                                        spacing: 12px;
+                                        alignment: start;
+
+                                        Text {
+                                            text: "Choose how instances are displayed in the main library.";
+                                            color: Theme.text-muted;
+                                            font-size: Theme.font-size-caption;
+                                            wrap: word-wrap;
+                                        }
+
+                                        HorizontalLayout {
+                                            spacing: 10px;
+
+                                            TextButton {
+                                                label: "Grid";
+                                                icon: "grid";
+                                                primary: !root.list-view;
+                                                min-button-width: 122px;
+                                                clicked => { root.list-view = false; }
+                                            }
+
+                                            TextButton {
+                                                label: "List";
+                                                icon: "list";
+                                                primary: root.list-view;
+                                                min-button-width: 122px;
+                                                clicked => { root.list-view = true; }
+                                            }
+                                        }
+
+                                        Rectangle { height: 1px; background: Theme.divider; }
+
+                                        ToggleCheck {
+                                            label: "Group instances by version type";
+                                            checked <=> root.group-instances;
+                                        }
+
+                                        Text {
+                                            text: "Groups can also be collapsed directly from their headers in the library.";
+                                            color: Theme.text-faint;
+                                            font-size: Theme.font-size-caption;
+                                            wrap: word-wrap;
+                                        }
                                     }
                                 }
                             }
@@ -406,10 +562,10 @@ export component SettingsView inherits Rectangle {
                 // Java
                 if root.section == "java" : VerticalLayout {
                     vertical-stretch: 1;
-                    padding-left: 26px;
-                    padding-right: 26px;
-                    padding-top: 22px;
-                    padding-bottom: 22px;
+                    padding-left: 30px;
+                    padding-right: 32px;
+                    padding-top: 24px;
+                    padding-bottom: 24px;
 
                     ScrollArea {
                         vertical-stretch: 1;
@@ -417,16 +573,16 @@ export component SettingsView inherits Rectangle {
                         horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
 
                         VerticalLayout {
-                            width: max(parent.width, 400px);
+                            width: min(parent.width, 760px);
                             padding-right: 12px;
                             spacing: 12px;
                             alignment: start;
 
-                            Text { text: "Global Java Runtime"; color: Theme.text; font-size: 13px; font-weight: 600; }
+                            Text { text: "Global Java Runtime"; color: Theme.text; font-size: 15px; font-weight: 600; }
                             Text {
                                 text: "The global override applies when an instance does not set its own Java path. Leave empty to use automatic discovery.";
                                 color: Theme.text-muted;
-                                font-size: 10px;
+                                font-size: 12px;
                                 wrap: word-wrap;
                             }
 
@@ -462,7 +618,7 @@ export component SettingsView inherits Rectangle {
 
                             if root.probed-java != "" : Rectangle {
                                 height: 34px;
-                                border-radius: 8px;
+                                border-radius: Theme.radius-md;
                                 background: Theme.bg-elevated.with-alpha(0.6);
                                 border-width: 1px;
                                 border-color: Theme.border;
@@ -477,7 +633,7 @@ export component SettingsView inherits Rectangle {
                                     Text {
                                         text: root.probed-java;
                                         color: Theme.text;
-                                        font-size: 10px;
+                                        font-size: 12px;
                                         vertical-alignment: center;
                                         horizontal-stretch: 1;
                                         overflow: elide;
@@ -505,11 +661,11 @@ export component SettingsView inherits Rectangle {
 
                             Rectangle { height: 1px; background: Theme.divider; }
 
-                            Text { text: "Detected Runtimes"; color: Theme.text; font-size: 13px; font-weight: 600; }
+                            Text { text: "Detected Runtimes"; color: Theme.text; font-size: 15px; font-weight: 600; }
 
                             Rectangle {
-                                height: 196px;
-                                border-radius: 10px;
+                                height: 152px;
+                                border-radius: Theme.radius-lg;
                                 background: Theme.bg-panel;
                                 border-width: 1px;
                                 border-color: Theme.border;
@@ -528,13 +684,13 @@ export component SettingsView inherits Rectangle {
                                             height: 100%;
                                             alignment: center;
                                             spacing: 5px;
-                                            Text { text: "No Java runtimes found"; color: Theme.text-muted; font-size: 11px; horizontal-alignment: center; }
-                                            Text { text: "Enter a path above or install a local JDK."; color: Theme.text-faint; font-size: 10px; horizontal-alignment: center; }
+                                            Text { text: "No Java runtimes found"; color: Theme.text-muted; font-size: 12px; horizontal-alignment: center; }
+                                            Text { text: "Enter a path above or install a local JDK."; color: Theme.text-faint; font-size: 12px; horizontal-alignment: center; }
                                         }
 
                                         for java in root.java-list : Rectangle {
                                             height: 46px;
-                                            border-radius: 7px;
+                                            border-radius: Theme.radius-sm;
                                             background: root.config-java-path == java.path ? Theme.accent.with-alpha(0.13)
                                                 : java-row-touch.has-hover ? Theme.bg-elevated-hover : transparent;
                                             accessible-role: button;
@@ -551,14 +707,14 @@ export component SettingsView inherits Rectangle {
                                                 Text {
                                                     text: "Java " + java.major + " · " + java.version + (java.vendor != "" ? " · " + java.vendor : "") + " · " + java.arch;
                                                     color: root.config-java-path == java.path ? Theme.accent : Theme.text;
-                                                    font-size: 11px;
+                                                    font-size: 12px;
                                                     font-weight: 600;
                                                     overflow: elide;
                                                 }
                                                 Text {
                                                     text: java.path;
                                                     color: Theme.text-faint;
-                                                    font-size: 10px;
+                                                    font-size: 12px;
                                                     font-family: Theme.font-mono;
                                                     overflow: elide;
                                                 }
@@ -580,10 +736,10 @@ export component SettingsView inherits Rectangle {
                 // Minecraft
                 if root.section == "minecraft" : VerticalLayout {
                     vertical-stretch: 1;
-                    padding-left: 26px;
-                    padding-right: 26px;
-                    padding-top: 22px;
-                    padding-bottom: 22px;
+                    padding-left: 30px;
+                    padding-right: 32px;
+                    padding-top: 24px;
+                    padding-bottom: 24px;
 
                     ScrollArea {
                         vertical-stretch: 1;
@@ -591,15 +747,15 @@ export component SettingsView inherits Rectangle {
                         horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
 
                         VerticalLayout {
-                            width: max(parent.width, 400px);
+                            width: min(parent.width, 760px);
                             padding-right: 12px;
                             spacing: 12px;
                             alignment: start;
 
-                            Text { text: "Minecraft Metadata"; color: Theme.text; font-size: 13px; font-weight: 600; }
+                            Text { text: "Minecraft Metadata"; color: Theme.text; font-size: 15px; font-weight: 600; }
 
                             Rectangle {
-                                border-radius: 10px;
+                                border-radius: Theme.radius-lg;
                                 background: Theme.bg-panel;
                                 border-width: 1px;
                                 border-color: Theme.border;
@@ -611,14 +767,14 @@ export component SettingsView inherits Rectangle {
                                     padding-bottom: 16px;
                                     spacing: 11px;
 
-                                    Text { text: "Version Manifest URL"; color: Theme.text-muted; font-size: 10px; }
+                                    Text { text: "Version Manifest URL"; color: Theme.text-muted; font-size: 12px; }
                                     TextField {
                                         label: "Version manifest URL";
                                         monospace: true;
                                         text <=> root.config-manifest-url;
                                     }
 
-                                    Text { text: "Resource Download Base URL"; color: Theme.text-muted; font-size: 10px; }
+                                    Text { text: "Resource Download Base URL"; color: Theme.text-muted; font-size: 12px; }
                                     TextField {
                                         label: "Resource base URL";
                                         monospace: true;
@@ -635,7 +791,7 @@ export component SettingsView inherits Rectangle {
                                     Text {
                                         text: "When enabled, file sizes and SHA-1 hashes are checked before every launch. Disabling this speeds up launches but skips integrity checks.";
                                         color: Theme.text-faint;
-                                        font-size: 10px;
+                                        font-size: 12px;
                                         wrap: word-wrap;
                                     }
                                 }
@@ -660,10 +816,10 @@ export component SettingsView inherits Rectangle {
                 // Accounts
                 if root.section == "accounts" : VerticalLayout {
                     vertical-stretch: 1;
-                    padding-left: 26px;
-                    padding-right: 26px;
-                    padding-top: 22px;
-                    padding-bottom: 22px;
+                    padding-left: 30px;
+                    padding-right: 32px;
+                    padding-top: 24px;
+                    padding-bottom: 24px;
 
                     ScrollArea {
                         vertical-stretch: 1;
@@ -671,183 +827,228 @@ export component SettingsView inherits Rectangle {
                         horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
 
                         VerticalLayout {
-                            width: max(parent.width, 400px);
+                            width: min(parent.width, 760px);
                             padding-right: 12px;
-                            spacing: 12px;
+                            spacing: 24px;
                             alignment: start;
 
-                            Text { text: "Microsoft Authentication"; color: Theme.text; font-size: 13px; font-weight: 600; }
+                            VerticalLayout {
+                                spacing: 8px;
+                                alignment: start;
 
-                            Rectangle {
-                                border-radius: 10px;
-                                background: Theme.bg-panel;
-                                border-width: 1px;
-                                border-color: Theme.border;
+                                Text { text: "Microsoft Authentication"; color: Theme.text; font-size: Theme.font-size-section; font-weight: 600; }
 
-                                VerticalLayout {
-                                    padding-left: 16px;
-                                    padding-right: 16px;
-                                    padding-top: 14px;
-                                    padding-bottom: 16px;
-                                    spacing: 10px;
+                                Rectangle {
+                                    border-radius: Theme.radius-lg;
+                                    background: Theme.bg-panel;
+                                    border-width: 1px;
+                                    border-color: Theme.border;
 
-                                    Text { text: "Entra Application (Client) ID"; color: Theme.text-muted; font-size: 10px; }
-                                    TextField {
-                                        label: "Microsoft Entra client ID";
-                                        placeholder: "00000000-0000-0000-0000-000000000000";
-                                        monospace: true;
-                                        text <=> root.config-client-id;
-                                    }
-                                    Text {
-                                        text: "Use your own Entra public client application with Minecraft services approval. Glyph does not bundle or share a client ID. Client ID changes are saved with Save Changes.";
-                                        color: Theme.text-faint;
-                                        font-size: 10px;
-                                        wrap: word-wrap;
-                                    }
-                                }
-                            }
+                                    VerticalLayout {
+                                        padding-left: 18px;
+                                        padding-right: 18px;
+                                        padding-top: 16px;
+                                        padding-bottom: 16px;
+                                        spacing: 12px;
+                                        alignment: start;
 
-                            Text { text: "Accounts"; color: Theme.text; font-size: 13px; font-weight: 600; }
-
-                            if root.accounts.length == 0 : Rectangle {
-                                border-radius: 10px;
-                                background: Theme.bg-panel;
-                                border-width: 1px;
-                                border-color: Theme.border;
-
-                                VerticalLayout {
-                                    padding-left: 18px;
-                                    padding-right: 18px;
-                                    padding-top: 18px;
-                                    padding-bottom: 18px;
-                                    spacing: 9px;
-                                    alignment: center;
-
-                                    Avatar { avatar-size: 42px; muted: true; }
-                                    Text { text: "Not signed in"; color: Theme.text; font-size: 13px; font-weight: 600; horizontal-alignment: center; }
-                                    Text {
-                                        text: "Sign in with Microsoft when your Entra application and Minecraft API access are approved. You can also run 'glyph login' in a terminal.";
-                                        color: Theme.text-muted;
-                                        font-size: 10px;
-                                        horizontal-alignment: center;
-                                        wrap: word-wrap;
-                                    }
-                                    TextButton {
-                                        label: "Add Account";
-                                        icon: "login";
-                                        primary: true;
-                                        min-button-width: 134px;
-                                        enabled: !root.busy;
-                                        clicked => { root.add-account(); }
-                                    }
-                                }
-                            }
-
-                            if root.accounts.length > 0 : Rectangle {
-                                border-radius: 10px;
-                                background: Theme.bg-panel;
-                                border-width: 1px;
-                                border-color: Theme.border;
-
-                                VerticalLayout {
-                                    padding: 4px;
-
-                                    for account in root.accounts : Rectangle {
-                                        height: 58px;
-                                        border-radius: 8px;
-                                        background: account.active ? Theme.accent.with-alpha(0.09) : transparent;
-
-                                        Avatar {
-                                            x: 10px;
-                                            y: (parent.height - self.height) / 2;
-                                            avatar-size: 32px;
-                                            muted: !account.active;
+                                        Text { text: "Entra Application (Client) ID"; color: Theme.text-muted; font-size: Theme.font-size-caption; }
+                                        TextField {
+                                            label: "Microsoft Entra client ID";
+                                            placeholder: "00000000-0000-0000-0000-000000000000";
+                                            monospace: true;
+                                            text <=> root.config-client-id;
                                         }
-
                                         Text {
-                                            x: 52px;
-                                            y: 10px;
-                                            width: parent.width - 226px;
-                                            height: 18px;
-                                            text: account.name;
-                                            color: account.active ? Theme.accent : Theme.text;
-                                            font-size: 12px;
-                                            font-weight: 600;
-                                            vertical-alignment: center;
-                                            overflow: elide;
-                                        }
-
-                                        Text {
-                                            x: 52px;
-                                            y: 29px;
-                                            width: parent.width - 226px;
-                                            height: 16px;
-                                            text: account.status + (account.owned-minecraft ? " · Minecraft owned" : " · No entitlement recorded");
+                                            text: "Use your own Entra public client application with Minecraft services approval. Glyph does not bundle or share a client ID. Client ID changes are saved with Save Changes.";
                                             color: Theme.text-faint;
-                                            font-size: 9px;
-                                            vertical-alignment: center;
-                                            overflow: elide;
-                                        }
-
-                                        if account.active : Text {
-                                            x: parent.width - 170px;
-                                            y: 0;
-                                            width: 46px;
-                                            height: parent.height;
-                                            text: "Active";
-                                            color: Theme.accent;
-                                            font-size: 9px;
-                                            font-weight: 600;
-                                            vertical-alignment: center;
-                                            horizontal-alignment: center;
-                                        }
-
-                                        if !account.active : TextButton {
-                                            x: parent.width - 136px;
-                                            y: 13px;
-                                            label: "Use";
-                                            button-height: 30px;
-                                            min-button-width: 56px;
-                                            enabled: !root.busy;
-                                            clicked => { root.account-select(account.uuid); }
-                                        }
-
-                                        TextButton {
-                                            x: parent.width - 74px;
-                                            y: 13px;
-                                            label: "Sign Out";
-                                            danger: true;
-                                            button-height: 30px;
-                                            min-button-width: 68px;
-                                            enabled: !root.busy;
-                                            clicked => { root.account-logout(account.uuid); }
+                                            font-size: Theme.font-size-caption;
+                                            wrap: word-wrap;
                                         }
                                     }
+                                }
+                            }
 
-                                    Rectangle { height: 1px; background: Theme.divider; }
+                            VerticalLayout {
+                                spacing: 8px;
+                                alignment: start;
 
-                                    HorizontalLayout {
-                                        padding-left: 10px;
-                                        padding-right: 10px;
-                                        padding-top: 8px;
-                                        padding-bottom: 8px;
-                                        spacing: 8px;
+                                Text { text: "Accounts"; color: Theme.text; font-size: Theme.font-size-section; font-weight: 600; }
+                                Text {
+                                    text: "Profile skin previews are downloaded from authenticated Minecraft profile data, stored in the local avatar cache, and never expose access tokens to the interface.";
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-size-caption;
+                                    wrap: word-wrap;
+                                }
 
+                                if root.accounts.length == 0 : Rectangle {
+                                    border-radius: Theme.radius-lg;
+                                    background: Theme.bg-panel;
+                                    border-width: 1px;
+                                    border-color: Theme.border;
+
+                                    VerticalLayout {
+                                        padding-left: 22px;
+                                        padding-right: 22px;
+                                        padding-top: 24px;
+                                        padding-bottom: 24px;
+                                        spacing: 10px;
+                                        alignment: center;
+
+                                        Avatar { avatar-size: 54px; muted: true; }
+                                        Text { text: "Not signed in"; color: Theme.text; font-size: 16px; font-weight: 600; horizontal-alignment: center; }
                                         Text {
-                                            text: root.signed-in ? "Active: " + root.account-name + " · " + root.account-status : "No active account";
+                                            text: "Sign in with Microsoft when your Entra application and Minecraft API access are approved. You can also run 'glyph login' in a terminal.";
                                             color: Theme.text-muted;
-                                            font-size: 10px;
-                                            vertical-alignment: center;
-                                            horizontal-stretch: 1;
-                                            overflow: elide;
+                                            font-size: Theme.font-size-body;
+                                            horizontal-alignment: center;
+                                            wrap: word-wrap;
                                         }
-
                                         TextButton {
                                             label: "Add Account";
                                             icon: "login";
-                                            min-button-width: 122px;
+                                            primary: true;
+                                            min-button-width: 146px;
                                             enabled: !root.busy;
                                             clicked => { root.add-account(); }
+                                        }
+                                    }
+                                }
+
+                                if root.accounts.length > 0 : Rectangle {
+                                    border-radius: Theme.radius-lg;
+                                    background: Theme.bg-panel;
+                                    border-width: 1px;
+                                    border-color: Theme.border;
+
+                                    VerticalLayout {
+                                        padding: 6px;
+
+                                        for account in root.accounts : Rectangle {
+                                            height: 68px;
+                                            border-radius: Theme.radius-md;
+                                            border-width: 1px;
+                                            border-color: account.active ? Theme.accent.with-alpha(0.24) : transparent;
+                                            background: account.active ? Theme.accent.with-alpha(0.09) : transparent;
+
+                                            Avatar {
+                                                x: 12px;
+                                                y: (parent.height - self.height) / 2;
+                                                avatar-size: 40px;
+                                                muted: !account.active;
+                                                avatar-image: account.avatar;
+                                                has-avatar: account.has-avatar;
+                                                fallback-variant: account.avatar-variant;
+                                            }
+
+                                            Text {
+                                                x: 64px;
+                                                y: 12px;
+                                                width: parent.width - 250px;
+                                                height: 20px;
+                                                text: account.name;
+                                                color: account.active ? Theme.accent : Theme.text;
+                                                font-size: Theme.font-size-ui;
+                                                font-weight: 600;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                            }
+
+                                            Text {
+                                                x: 64px;
+                                                y: 34px;
+                                                width: parent.width - 250px;
+                                                height: 18px;
+                                                text: account.status + (account.owned-minecraft ? " · Minecraft owned" : " · No entitlement recorded");
+                                                color: Theme.text-muted;
+                                                font-size: Theme.font-size-caption;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                            }
+
+                                            if account.active : Rectangle {
+                                                x: parent.width - 234px;
+                                                y: (parent.height - self.height) / 2;
+                                                width: 58px;
+                                                height: 24px;
+                                                border-radius: Theme.radius-sm;
+                                                background: Theme.accent.with-alpha(0.14);
+                                                border-width: 1px;
+                                                border-color: Theme.accent.with-alpha(0.35);
+
+                                                Text {
+                                                    x: 0;
+                                                    y: 0;
+                                                    width: parent.width;
+                                                    height: parent.height;
+                                                    text: "Active";
+                                                    color: Theme.accent;
+                                                    font-size: 12px;
+                                                    font-weight: 700;
+                                                    vertical-alignment: center;
+                                                    horizontal-alignment: center;
+                                                }
+                                            }
+
+                                            if !account.active : TextButton {
+                                                x: parent.width - 174px;
+                                                y: 18px;
+                                                label: "Use";
+                                                button-height: 32px;
+                                                min-button-width: 64px;
+                                                enabled: !root.busy;
+                                                clicked => { root.account-select(account.uuid); }
+                                            }
+
+                                            TextButton {
+                                                x: parent.width - 100px;
+                                                y: 18px;
+                                                label: "Sign Out";
+                                                danger: true;
+                                                button-height: 32px;
+                                                min-button-width: 84px;
+                                                enabled: !root.busy;
+                                                clicked => { root.account-logout(account.uuid); }
+                                            }
+                                        }
+
+                                        Rectangle { height: 1px; background: Theme.divider; }
+
+                                        HorizontalLayout {
+                                            padding-left: 12px;
+                                            padding-right: 12px;
+                                            padding-top: 10px;
+                                            padding-bottom: 10px;
+                                            spacing: 8px;
+                                            cross-axis-alignment: center;
+
+                                            Text {
+                                                text: root.signed-in ? "Active: " + root.account-name + " · " + root.account-status : "No active account";
+                                                color: Theme.text-muted;
+                                                font-size: Theme.font-size-caption;
+                                                vertical-alignment: center;
+                                                horizontal-stretch: 1;
+                                                overflow: elide;
+                                            }
+
+                                            TextButton {
+                                                label: "Refresh Avatars";
+                                                icon: "refresh";
+                                                button-height: 36px;
+                                                min-button-width: 152px;
+                                                enabled: !root.busy;
+                                                tooltip: "Re-download cached skin previews from stored profile skin URLs";
+                                                clicked => { root.refresh-avatars(); }
+                                            }
+
+                                            TextButton {
+                                                label: "Add Account";
+                                                icon: "login";
+                                                button-height: 36px;
+                                                min-button-width: 136px;
+                                                enabled: !root.busy;
+                                                clicked => { root.add-account(); }
+                                            }
                                         }
                                     }
                                 }
@@ -859,10 +1060,10 @@ export component SettingsView inherits Rectangle {
                 // Downloads
                 if root.section == "downloads" : VerticalLayout {
                     vertical-stretch: 1;
-                    padding-left: 26px;
-                    padding-right: 26px;
-                    padding-top: 22px;
-                    padding-bottom: 22px;
+                    padding-left: 30px;
+                    padding-right: 32px;
+                    padding-top: 24px;
+                    padding-bottom: 24px;
 
                     ScrollArea {
                         vertical-stretch: 1;
@@ -870,21 +1071,21 @@ export component SettingsView inherits Rectangle {
                         horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
 
                         VerticalLayout {
-                            width: max(parent.width, 400px);
+                            width: min(parent.width, 760px);
                             padding-right: 12px;
                             spacing: 12px;
                             alignment: start;
 
-                            Text { text: "Downloads and Network"; color: Theme.text; font-size: 13px; font-weight: 600; }
+                            Text { text: "Downloads and Network"; color: Theme.text; font-size: 15px; font-weight: 600; }
                             Text {
                                 text: "Tune bounded download concurrency, retry behavior, and network timeouts.";
                                 color: Theme.text-muted;
-                                font-size: 10px;
+                                font-size: 12px;
                                 wrap: word-wrap;
                             }
 
                             Rectangle {
-                                border-radius: 10px;
+                                border-radius: Theme.radius-lg;
                                 background: Theme.bg-panel;
                                 border-width: 1px;
                                 border-color: Theme.border;
@@ -902,14 +1103,14 @@ export component SettingsView inherits Rectangle {
                                         VerticalLayout {
                                             horizontal-stretch: 1;
                                             spacing: 4px;
-                                            Text { text: "Concurrent downloads (1–64)"; color: Theme.text-muted; font-size: 10px; }
+                                            Text { text: "Concurrent downloads (1–64)"; color: Theme.text-muted; font-size: 12px; }
                                             TextField { label: "Download concurrency"; text <=> root.config-concurrency; }
                                         }
 
                                         VerticalLayout {
                                             horizontal-stretch: 1;
                                             spacing: 4px;
-                                            Text { text: "Retries (0–10)"; color: Theme.text-muted; font-size: 10px; }
+                                            Text { text: "Retries (0–10)"; color: Theme.text-muted; font-size: 12px; }
                                             TextField { label: "Download retries"; text <=> root.config-retries; }
                                         }
                                     }
@@ -922,14 +1123,14 @@ export component SettingsView inherits Rectangle {
                                         VerticalLayout {
                                             horizontal-stretch: 1;
                                             spacing: 4px;
-                                            Text { text: "HTTP request timeout (1–300 seconds)"; color: Theme.text-muted; font-size: 10px; }
+                                            Text { text: "HTTP request timeout (1–300 seconds)"; color: Theme.text-muted; font-size: 12px; }
                                             TextField { label: "HTTP timeout seconds"; text <=> root.config-http-timeout; }
                                         }
 
                                         VerticalLayout {
                                             horizontal-stretch: 1;
                                             spacing: 4px;
-                                            Text { text: "Download timeout (1–3600 seconds)"; color: Theme.text-muted; font-size: 10px; }
+                                            Text { text: "Download timeout (1–3600 seconds)"; color: Theme.text-muted; font-size: 12px; }
                                             TextField { label: "Download timeout seconds"; text <=> root.config-download-timeout; }
                                         }
                                     }
@@ -942,10 +1143,10 @@ export component SettingsView inherits Rectangle {
                 // Advanced
                 if root.section == "advanced" : VerticalLayout {
                     vertical-stretch: 1;
-                    padding-left: 26px;
-                    padding-right: 26px;
-                    padding-top: 22px;
-                    padding-bottom: 22px;
+                    padding-left: 30px;
+                    padding-right: 32px;
+                    padding-top: 24px;
+                    padding-bottom: 24px;
 
                     ScrollArea {
                         vertical-stretch: 1;
@@ -953,15 +1154,15 @@ export component SettingsView inherits Rectangle {
                         horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
 
                         VerticalLayout {
-                            width: max(parent.width, 400px);
+                            width: min(parent.width, 760px);
                             padding-right: 12px;
                             spacing: 12px;
                             alignment: start;
 
-                            Text { text: "Advanced"; color: Theme.text; font-size: 13px; font-weight: 600; }
+                            Text { text: "Advanced"; color: Theme.text; font-size: 15px; font-weight: 600; }
 
                             Rectangle {
-                                border-radius: 10px;
+                                border-radius: Theme.radius-lg;
                                 background: Theme.bg-panel;
                                 border-width: 1px;
                                 border-color: Theme.border;
@@ -973,11 +1174,11 @@ export component SettingsView inherits Rectangle {
                                     padding-bottom: 16px;
                                     spacing: 10px;
 
-                                    Text { text: "Global JVM Arguments"; color: Theme.text; font-size: 12px; font-weight: 600; }
+                                    Text { text: "Global JVM Arguments"; color: Theme.text; font-size: 13px; font-weight: 600; }
                                     Text {
                                         text: "One argument per line. A non-empty global list replaces Minecraft's default-user-jvm arguments; per-instance arguments replace this list.";
                                         color: Theme.text-muted;
-                                        font-size: 10px;
+                                        font-size: 12px;
                                         wrap: word-wrap;
                                     }
 
@@ -991,7 +1192,7 @@ export component SettingsView inherits Rectangle {
                             }
 
                             Rectangle {
-                                border-radius: 10px;
+                                border-radius: Theme.radius-lg;
                                 background: Theme.bg-panel;
                                 border-width: 1px;
                                 border-color: Theme.border;
@@ -1003,18 +1204,18 @@ export component SettingsView inherits Rectangle {
                                     padding-bottom: 16px;
                                     spacing: 8px;
 
-                                    Text { text: "Configuration File"; color: Theme.text; font-size: 12px; font-weight: 600; }
+                                    Text { text: "Configuration File"; color: Theme.text; font-size: 13px; font-weight: 600; }
                                     Text {
                                         text: root.data-dir-text + "/config.toml";
                                         color: Theme.text-muted;
-                                        font-size: 10px;
+                                        font-size: 12px;
                                         font-family: Theme.font-mono;
                                         wrap: word-wrap;
                                     }
                                     Text {
                                         text: "Global settings are stored as TOML in the Glyph data directory. Secrets are never stored here.";
                                         color: Theme.text-faint;
-                                        font-size: 10px;
+                                        font-size: 12px;
                                         wrap: word-wrap;
                                     }
                                 }

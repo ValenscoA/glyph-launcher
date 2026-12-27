@@ -1,4 +1,4 @@
-// Compact icon-above-label action button for the selected instance panel. GPL-3.0-only.
+// Icon-above-label action tile for the selected instance panel. GPL-3.0-only.
 import { Theme } from "../theme.slint";
 import { GlyphIcon } from "icon.slint";
 
@@ -11,15 +11,18 @@ export component ActionButton inherits Rectangle {
 
     callback clicked();
 
-    height: 68px;
-    min-width: 68px;
+    height: 82px;
+    min-width: 72px;
     horizontal-stretch: 1;
-    border-radius: 10px;
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: touch.has_hover && root.enabled ? Theme.border : transparent;
     background: touch.pressed ? Theme.bg-pressed
-        : touch.has-hover && root.enabled ? Theme.bg-elevated.with-alpha(0.72)
-        : transparent;
+        : touch.has_hover && root.enabled ? Theme.bg-elevated
+        : Theme.dark ? Theme.bg-elevated.with-alpha(0.30) : Theme.bg-library;
 
-    animate background { duration: 110ms; easing: ease-out; }
+    animate background { duration: 140ms; easing: ease-out; }
+    animate border-color { duration: 140ms; easing: ease-out; }
 
     accessible-role: button;
     accessible-label: root.accessible-name;
@@ -46,9 +49,9 @@ export component ActionButton inherits Rectangle {
     if focus-scope.has-focus && root.enabled : Rectangle {
         width: 100%;
         height: 100%;
-        border-radius: 10px;
+        border-radius: Theme.radius-md;
         border-width: 1px;
-        border-color: Theme.accent.with-alpha(0.7);
+        border-color: Theme.accent.with-alpha(0.85);
         background: transparent;
     }
 
@@ -57,20 +60,20 @@ export component ActionButton inherits Rectangle {
         y: 0;
         width: 100%;
         height: 100%;
-        padding-left: 2px;
-        padding-right: 2px;
-        padding-top: 8px;
-        padding-bottom: 6px;
-        spacing: 5px;
+        padding-left: 4px;
+        padding-right: 4px;
+        padding-top: 10px;
+        padding-bottom: 8px;
+        spacing: 6px;
         alignment: center;
         cross-axis-alignment: center;
 
         GlyphIcon {
-            size: 20px;
+            size: 22px;
             name: root.icon;
             tint: !root.enabled ? Theme.text-faint
-                : root.danger ? (touch.has-hover ? Theme.danger-hover : Theme.danger)
-                : touch.has-hover ? Theme.accent-hover
+                : root.danger ? (touch.has_hover ? Theme.danger-hover : Theme.danger)
+                : touch.has_hover ? Theme.accent-hover
                 : Theme.accent;
         }
 
@@ -79,10 +82,11 @@ export component ActionButton inherits Rectangle {
             text: root.label;
             color: !root.enabled ? Theme.text-faint
                 : root.danger ? Theme.danger
-                : touch.has-hover ? Theme.text : Theme.text-muted;
-            font-size: 10px;
+                : touch.has_hover ? Theme.text : Theme.text-muted;
+            font-size: Theme.font-size-caption;
+            font-weight: 500;
             horizontal-alignment: center;
-            vertical-alignment: center;
+            vertical-alignment: top;
             wrap: word-wrap;
             max-lines: 2;
             overflow: elide;

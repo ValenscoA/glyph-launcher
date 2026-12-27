@@ -25,17 +25,19 @@ import {
     AboutDialog
 } from "windows/dialogs.slint";
 
+export { Theme }
+
 export component MainWindow inherits Window {
     title: "Glyph";
-    preferred-width: 1120px;
-    preferred-height: 760px;
+    preferred-width: 1000px;
+    preferred-height: 720px;
     min-width: 900px;
     min-height: 620px;
     no-frame: true;
     resize-border-width: 6px;
-    background: Theme.bg-window;
+    background: Theme.window-backdrop;
     default-font-family: Theme.font-ui;
-    default-font-size: 12px;
+    default-font-size: Theme.font-size-body;
     icon: @image-url("assets/glyph-logo.svg");
 
     // Navigation, task state, and status.
@@ -72,11 +74,13 @@ export component MainWindow inherits Window {
     in-out property <string> selected-last-played-text: "";
     in-out property <string> selected-playtime-text: "";
     in-out property <int> selected-icon-variant: 0;
+    in-out property <string> selected-icon-option: "auto";
 
     in-out property <string> instance-java-path: "";
     in-out property <string> instance-jvm-args: "";
     in-out property <string> instance-window-width: "0";
     in-out property <string> instance-window-height: "0";
+    in-out property <string> instance-icon: "auto";
 
     in-out property <string> quick-server: "";
     in-out property <string> quick-world: "";
@@ -124,6 +128,9 @@ export component MainWindow inherits Window {
     in-out property <string> account-status: "";
     in-out property <bool> account-owned: false;
     in-out property <[AccountItem]> accounts;
+    in-out property <image> account-avatar;
+    in-out property <bool> account-has-avatar: false;
+    in-out property <int> account-avatar-variant: 0;
 
     // Java and global configuration.
     in-out property <[JavaItem]> java-list;
@@ -138,6 +145,12 @@ export component MainWindow inherits Window {
     in-out property <string> config-http-timeout: "30";
     in-out property <string> config-download-timeout: "300";
     in-out property <bool> config-verify-on-launch: true;
+
+    // Appearance.
+    in-out property <string> theme-mode: "dark";
+    in-out property <string> accent-color: "#92e358";
+    in-out property <bool> watermark-enabled: true;
+    in-out property <bool> transparency-enabled: false;
 
     // Log console.
     in-out property <string> log-text: "";
@@ -198,6 +211,8 @@ export component MainWindow inherits Window {
     callback account-logout(selector: string);
     callback add-account();
     callback open-login-url();
+    callback appearance-changed();
+    callback refresh-avatars();
 
     function close-all-menus() {
         root.help-menu-open = false;
@@ -364,7 +379,7 @@ export component MainWindow inherits Window {
             width: 100%;
             height: 100%;
             background: Theme.bg-window;
-            border-radius: 13px;
+            border-radius: Theme.radius-lg;
             border-width: 1px;
             border-color: Theme.border;
             clip: true;
@@ -373,15 +388,15 @@ export component MainWindow inherits Window {
                 padding: 0px;
                 spacing: 0px;
 
-                // Compact window toolbar.
+                // Refined window toolbar with grouped controls.
                 Rectangle {
-                    height: 50px;
+                    height: Theme.header-height;
                     background: Theme.bg-toolbar;
 
                     HorizontalLayout {
-                        padding-left: 10px;
-                        padding-right: 13px;
-                        spacing: 6px;
+                        padding-left: 12px;
+                        padding-right: 14px;
+                        spacing: 8px;
                         cross-axis-alignment: center;
 
                         TitlebarButton {
@@ -403,11 +418,11 @@ export component MainWindow inherits Window {
                             clicked => { root.maximized = !root.maximized; }
                         }
 
-                        Rectangle { width: 1px; height: 20px; background: Theme.divider; }
+                        Rectangle { width: 1px; height: 22px; background: Theme.divider; }
 
                         Image {
-                            width: 25px;
-                            height: 25px;
+                            width: 28px;
+                            height: 28px;
                             source: @image-url("assets/glyph-logo.svg");
                             image-fit: contain;
                             accessible-role: none;
@@ -416,46 +431,67 @@ export component MainWindow inherits Window {
                         Text {
                             text: "Glyph";
                             color: Theme.text;
-                            font-size: 14px;
+                            font-size: 16px;
                             font-weight: 700;
                             vertical-alignment: center;
                         }
 
-                        if root.current-view != 0 : Rectangle { width: 1px; height: 16px; background: Theme.divider; }
+                        if root.current-view != 0 : Rectangle { width: 1px; height: 20px; background: Theme.divider; }
 
-                        if root.current-view == 0 : Rectangle { width: 4px; height: 1px; background: transparent; }
+                        if root.current-view == 0 : Rectangle {
+                            width: 78px;
+                            height: 40px;
+                            border-radius: Theme.radius-xl;
+                            background: Theme.bg-capsule;
+                            border-width: 1px;
+                            border-color: Theme.border;
 
-                        if root.current-view == 0 : IconButton {
-                            icon: root.list-view ? "grid" : "list";
-                            label: root.list-view ? "Switch to Grid View" : "Switch to List View";
-                            tooltip: root.list-view ? "Switch to grid view" : "Switch to list view";
-                            button-size: 32px;
-                            icon-size: 16px;
-                            show-background: true;
-                            clicked => { root.toggle-view-mode(); }
-                        }
+                            HorizontalLayout {
+                                x: 0;
+                                y: 0;
+                                width: 100%;
+                                height: 100%;
+                                padding-left: 3px;
+                                padding-right: 3px;
+                                spacing: 2px;
+                                cross-axis-alignment: center;
 
-                        if root.current-view == 0 : IconButton {
-                            icon: "layers";
-                            label: root.group-instances ? "Disable Instance Grouping" : "Enable Instance Grouping";
-                            tooltip: root.group-instances ? "Ungroup instances" : "Group instances by version type";
-                            button-size: 32px;
-                            icon-size: 16px;
-                            active: root.group-instances;
-                            show-background: true;
-                            clicked => { root.toggle-group-mode(); }
+                                IconButton {
+                                    icon: root.list-view ? "grid" : "list";
+                                    label: root.list-view ? "Switch to Grid View" : "Switch to List View";
+                                    tooltip: root.list-view ? "Switch to grid view" : "Switch to list view";
+                                    button-size: 34px;
+                                    icon-size: 18px;
+                                    button-radius: 17px;
+                                    active: root.list-view;
+                                    clicked => { root.toggle-view-mode(); }
+                                }
+
+                                IconButton {
+                                    icon: "layers";
+                                    label: root.group-instances ? "Disable Instance Grouping" : "Enable Instance Grouping";
+                                    tooltip: root.group-instances ? "Ungroup instances" : "Group instances by version type";
+                                    button-size: 34px;
+                                    icon-size: 18px;
+                                    button-radius: 17px;
+                                    active: root.group-instances;
+                                    clicked => { root.toggle-group-mode(); }
+                                }
+                            }
                         }
 
                         if root.current-view == 1 : Text {
                             text: "Instance Editor";
                             color: Theme.text-muted;
-                            font-size: 11px;
+                            font-size: Theme.font-size-body;
+                            font-weight: 600;
                         }
 
                         if root.current-view == 2 : Text {
                             text: "Settings";
                             color: Theme.text-muted;
-                            font-size: 11px;
+                            font-size: Theme.font-size-body;
+                            font-weight: 600;
                         }
 
                         WindowMoveArea {
@@ -464,56 +500,76 @@ export component MainWindow inherits Window {
                             enabled: true;
                         }
 
-                        if root.current-view == 0 : IconButton {
-                            icon: "help";
-                            label: "Help Menu";
-                            tooltip: "Help and about";
-                            button-size: 34px;
-                            icon-size: 17px;
-                            show-background: true;
-                            active: root.help-menu-open;
-                            clicked => { root.toggle-help-menu(); }
-                        }
+                        if root.current-view == 0 : Rectangle {
+                            width: 152px;
+                            height: 40px;
+                            border-radius: Theme.radius-xl;
+                            background: Theme.bg-capsule;
+                            border-width: 1px;
+                            border-color: Theme.border;
 
-                        if root.current-view == 0 : IconButton {
-                            icon: "folder";
-                            label: "Folder Menu";
-                            tooltip: "Open folders";
-                            button-size: 34px;
-                            icon-size: 17px;
-                            show-background: true;
-                            active: root.folder-menu-open;
-                            clicked => { root.toggle-folder-menu(); }
-                        }
+                            HorizontalLayout {
+                                x: 0;
+                                y: 0;
+                                width: 100%;
+                                height: 100%;
+                                padding-left: 3px;
+                                padding-right: 3px;
+                                spacing: 2px;
+                                cross-axis-alignment: center;
 
-                        if root.current-view == 0 : IconButton {
-                            icon: "sliders";
-                            label: "Global Settings";
-                            tooltip: "Global settings (Ctrl+,)";
-                            button-size: 34px;
-                            icon-size: 17px;
-                            show-background: true;
-                            clicked => { root.open-settings-view(); }
-                        }
+                                IconButton {
+                                    icon: "help";
+                                    label: "Help Menu";
+                                    tooltip: "Help and about";
+                                    button-size: 34px;
+                                    icon-size: 18px;
+                                    button-radius: 17px;
+                                    active: root.help-menu-open;
+                                    clicked => { root.toggle-help-menu(); }
+                                }
 
-                        if root.current-view == 0 : IconButton {
-                            icon: "download";
-                            label: "Import and Download Menu";
-                            tooltip: "Create, import, or refresh versions";
-                            button-size: 34px;
-                            icon-size: 17px;
-                            show-background: true;
-                            active: root.download-menu-open;
-                            clicked => { root.toggle-download-menu(); }
+                                IconButton {
+                                    icon: "folder";
+                                    label: "Folder Menu";
+                                    tooltip: "Open folders";
+                                    button-size: 34px;
+                                    icon-size: 18px;
+                                    button-radius: 17px;
+                                    active: root.folder-menu-open;
+                                    clicked => { root.toggle-folder-menu(); }
+                                }
+
+                                IconButton {
+                                    icon: "sliders";
+                                    label: "Global Settings";
+                                    tooltip: "Global settings (Ctrl+,)";
+                                    button-size: 34px;
+                                    icon-size: 18px;
+                                    button-radius: 17px;
+                                    clicked => { root.open-settings-view(); }
+                                }
+
+                                IconButton {
+                                    icon: "download";
+                                    label: "Import and Download Menu";
+                                    tooltip: "Create, import, or refresh versions";
+                                    button-size: 34px;
+                                    icon-size: 18px;
+                                    button-radius: 17px;
+                                    active: root.download-menu-open;
+                                    clicked => { root.toggle-download-menu(); }
+                                }
+                            }
                         }
 
                         if root.current-view == 0 : IconButton {
                             icon: "plus";
                             label: "Create Instance";
                             tooltip: "Create instance (Ctrl+N)";
-                            button-size: 36px;
-                            icon-size: 18px;
-                            button-radius: 18px;
+                            button-size: 40px;
+                            icon-size: 19px;
+                            button-radius: 20px;
                             accent: true;
                             clicked => { root.show-create-dialog(); }
                         }
@@ -555,11 +611,15 @@ export component MainWindow inherits Window {
                         selected-last-played-text: root.selected-last-played-text;
                         selected-playtime-text: root.selected-playtime-text;
                         selected-icon-variant: root.selected-icon-variant;
+                        show-watermark: root.watermark-enabled;
                         busy: root.busy;
                         launching: root.launching;
                         signed-in: root.signed-in;
                         account-name: root.account-name;
                         account-status: root.account-status;
+                        account-avatar: root.account-avatar;
+                        account-has-avatar: root.account-has-avatar;
+                        account-avatar-variant: root.account-avatar-variant;
                         select-instance(name) => { root.select-instance-by-name(name); }
                         activate-instance(name) => {
                             root.select-instance-by-name(name);
@@ -623,6 +683,7 @@ export component MainWindow inherits Window {
                         last-played-text: root.selected-last-played-text;
                         playtime-text: root.selected-playtime-text;
                         icon-variant: root.selected-icon-variant;
+                        instance-icon <=> root.instance-icon;
                         section <=> root.editor-section;
                         instance-java-path <=> root.instance-java-path;
                         instance-jvm-args <=> root.instance-jvm-args;
@@ -688,6 +749,12 @@ export component MainWindow inherits Window {
                         config-verify-on-launch <=> root.config-verify-on-launch;
                         list-view <=> root.list-view;
                         group-instances <=> root.group-instances;
+                        theme-mode <=> root.theme-mode;
+                        accent-color <=> root.accent-color;
+                        watermark-enabled <=> root.watermark-enabled;
+                        transparency-enabled <=> root.transparency-enabled;
+                        appearance-changed => { root.appearance-changed(); }
+                        refresh-avatars => { root.refresh-avatars(); }
                         data-dir-text: root.data-dir-text;
                         app-version: root.app-version;
                         platform-text: root.platform-text;
@@ -717,16 +784,16 @@ export component MainWindow inherits Window {
             // Status toast / progress.
             if root.status-text != "" && root.status-text != "Ready" && !root.login-dialog-open : Rectangle {
                 x: (parent.width - self.width) / 2;
-                y: parent.height - 48px;
-                width: min(parent.width - 36px, 580px);
-                height: 40px;
-                border-radius: 11px;
+                y: parent.height - 58px;
+                width: min(parent.width - 36px, 620px);
+                height: 44px;
+                border-radius: Theme.radius-md;
                 background: Theme.bg-elevated;
                 border-width: 1px;
                 border-color: Theme.border-strong;
-                drop-shadow-blur: 18px;
-                drop-shadow-color: #00000099;
-                drop-shadow-offset-y: 5px;
+                drop-shadow-blur: 22px;
+                drop-shadow-color: Theme.shadow;
+                drop-shadow-offset-y: 6px;
 
                 Rectangle {
                     x: 0;
@@ -744,7 +811,7 @@ export component MainWindow inherits Window {
                     cross-axis-alignment: center;
 
                     if root.busy : GlyphIcon {
-                        size: 14px;
+                        size: 17px;
                         name: "refresh";
                         tint: Theme.accent;
                     }
@@ -752,7 +819,7 @@ export component MainWindow inherits Window {
                     Text {
                         text: root.status-text;
                         color: Theme.text;
-                        font-size: 11px;
+                        font-size: Theme.font-size-body;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
                         overflow: elide;
@@ -762,8 +829,9 @@ export component MainWindow inherits Window {
                         icon: "close";
                         label: "Cancel Current Task";
                         tooltip: "Cancel current task";
-                        button-size: 28px;
-                        icon-size: 12px;
+                        button-size: 34px;
+                        icon-size: 15px;
+                        button-radius: 17px;
                         clicked => { root.cancel-task(); }
                     }
                 }
@@ -780,10 +848,10 @@ export component MainWindow inherits Window {
 
             // Help menu.
             if root.help-menu-open : MenuSurface {
-                x: root.width - 248px;
-                y: 53px;
-                surface-width: 218px;
-                surface-height: 112px;
+                x: root.width - 258px;
+                y: 61px;
+                surface-width: 232px;
+                surface-height: 124px;
 
                 MenuItem {
                     label: "Keyboard Shortcuts";
@@ -804,10 +872,10 @@ export component MainWindow inherits Window {
 
             // Folder menu.
             if root.folder-menu-open : MenuSurface {
-                x: root.width - 258px;
-                y: 53px;
-                surface-width: 228px;
-                surface-height: 112px;
+                x: root.width - 268px;
+                y: 61px;
+                surface-width: 242px;
+                surface-height: 124px;
 
                 MenuItem {
                     label: "Open Data Folder";
@@ -829,10 +897,10 @@ export component MainWindow inherits Window {
 
             // Import/download menu.
             if root.download-menu-open : MenuSurface {
-                x: root.width - 250px;
-                y: 53px;
-                surface-width: 220px;
-                surface-height: 112px;
+                x: root.width - 260px;
+                y: 61px;
+                surface-width: 234px;
+                surface-height: 124px;
 
                 MenuItem {
                     label: "Create Instance";
@@ -856,71 +924,76 @@ export component MainWindow inherits Window {
 
             // Account dropdown above the bottom-left selector.
             if root.account-menu-open : MenuSurface {
-                x: 18px;
-                y: root.height - 70px - self.height;
-                surface-width: 292px;
-                surface-height: root.accounts.length == 0 ? 108px : min(360px, 112px + root.accounts.length * 40px);
+                x: 20px;
+                y: root.height - 82px - self.height;
+                surface-width: 316px;
+                surface-height: root.accounts.length == 0 ? 124px : min(420px, 124px + root.accounts.length * 54px);
 
                 Rectangle {
-                    height: 20px;
+                    height: 24px;
                     background: transparent;
 
                     Text {
-                        x: 8px;
+                        x: 10px;
                         y: 0;
-                        width: parent.width - 16px;
+                        width: parent.width - 20px;
                         height: parent.height;
                         text: "Microsoft Accounts";
                         color: Theme.text-faint;
-                        font-size: 9px;
-                        font-weight: 600;
+                        font-size: 11px;
+                        font-weight: 700;
                         vertical-alignment: center;
                     }
                 }
 
                 for account in root.accounts : Rectangle {
-                    height: 40px;
-                    border-radius: 7px;
+                    height: 54px;
+                    border-radius: Theme.radius-sm;
+                    border-width: 1px;
+                    border-color: account.active ? Theme.accent.with-alpha(0.26) : transparent;
                     background: account-touch.has-hover ? Theme.bg-elevated-hover
-                        : account.active ? Theme.accent.with-alpha(0.1) : transparent;
+                        : account.active ? Theme.accent.with-alpha(0.10) : transparent;
                     accessible-role: button;
                     accessible-label: "Switch to account " + account.name;
                     accessible-description: account.status;
                     accessible-enabled: !account.active && !root.busy;
                     accessible-action-default => { if (!account.active && !root.busy) { root.close-all-menus(); root.account-select(account.uuid); } }
                     Avatar {
-                        x: 6px;
+                        x: 8px;
                         y: (parent.height - self.height) / 2;
-                        avatar-size: 25px;
+                        avatar-size: 34px;
                         muted: !account.active;
+                        avatar-image: account.avatar;
+                        has-avatar: account.has-avatar;
+                        fallback-variant: account.avatar-variant;
                     }
                     Text {
-                        x: 39px;
-                        y: 5px;
-                        width: parent.width - 78px;
-                        height: 16px;
+                        x: 52px;
+                        y: 8px;
+                        width: parent.width - 96px;
+                        height: 19px;
                         text: account.name;
                         color: account.active ? Theme.accent : Theme.text;
-                        font-size: 11px;
+                        font-size: Theme.font-size-body;
                         font-weight: 600;
                         vertical-alignment: center;
                         overflow: elide;
                     }
                     Text {
-                        x: 39px;
-                        y: 21px;
-                        width: parent.width - 78px;
-                        height: 14px;
+                        x: 52px;
+                        y: 28px;
+                        width: parent.width - 96px;
+                        height: 17px;
                         text: account.status;
-                        color: Theme.text-faint;
-                        font-size: 8px;
+                        color: Theme.text-muted;
+                        font-size: 11px;
                         vertical-alignment: center;
                         overflow: elide;
                     }
                     if account.active : GlyphIcon {
-                        x: parent.width - 24px;
+                        x: parent.width - 28px;
                         y: (parent.height - self.height) / 2;
-                        size: 12px;
+                        size: 16px;
                         name: "check";
                         tint: Theme.accent;
                     }
@@ -950,10 +1023,10 @@ export component MainWindow inherits Window {
 
             // Instance context menu.
             if root.context-menu-open : MenuSurface {
-                x: min(root.width - 222px, max(8px, root.context-menu-x));
-                y: min(root.height - 250px, max(54px, root.context-menu-y));
-                surface-width: 214px;
-                surface-height: 238px;
+                x: min(root.width - 244px, max(8px, root.context-menu-x));
+                y: min(root.height - 272px, max(60px, root.context-menu-y));
+                surface-width: 238px;
+                surface-height: 264px;
 
                 MenuItem {
                     label: "Launch";

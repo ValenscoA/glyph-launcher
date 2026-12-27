@@ -7,7 +7,7 @@ export component LaunchButton inherits Rectangle {
     in property <string> tooltip: "";
     in property <bool> enabled: true;
     in property <bool> running: false;
-    in property <length> button-size: 68px;
+    in property <length> button-size: 76px;
 
     callback clicked();
 
@@ -37,6 +37,19 @@ export component LaunchButton inherits Rectangle {
         }
     }
 
+    Rectangle {
+        x: root.button-size * 0.10;
+        y: root.button-size * 0.14;
+        width: root.button-size * 0.80;
+        height: root.button-size * 0.74;
+        border-radius: root.button-size * 0.40;
+        background: transparent;
+        drop-shadow-blur: root.enabled ? root.button-size * 0.26 : 0px;
+        drop-shadow-color: Theme.accent;
+        drop-shadow-offset-y: root.button-size * 0.07;
+        opacity: root.enabled ? 0.32 : 0.0;
+    }
+
     Path {
         x: 0;
         y: 0;
@@ -47,11 +60,24 @@ export component LaunchButton inherits Rectangle {
         commands: "M 29 4 Q 32 2.6 35 4 L 57 16.5 Q 60 18.2 60 21.5 L 60 42.5 Q 60 45.8 57 47.5 L 35 60 Q 32 61.4 29 60 L 7 47.5 Q 4 45.8 4 42.5 L 4 21.5 Q 4 18.2 7 16.5 Z";
         fill: !root.enabled ? Theme.accent.with-alpha(0.35)
             : touch.pressed ? Theme.accent-pressed
-            : touch.has-hover ? Theme.accent-hover
+            : touch.has_hover ? Theme.accent-hover
             : Theme.accent;
-        stroke: focus-scope.has-focus ? Theme.text.with-alpha(0.75) : transparent;
-        stroke-width: 1.6px;
-        animate fill { duration: 110ms; easing: ease-out; }
+        stroke: focus-scope.has-focus ? Theme.text.with-alpha(0.85) : transparent;
+        stroke-width: 2px;
+        animate fill { duration: 140ms; easing: ease-out; }
+    }
+
+    Path {
+        x: root.button-size * 0.07;
+        y: root.button-size * 0.07;
+        width: root.button-size * 0.86;
+        height: root.button-size * 0.86;
+        viewbox-width: 64;
+        viewbox-height: 64;
+        commands: "M 29 4 Q 32 2.6 35 4 L 57 16.5 Q 60 18.2 60 21.5 L 60 42.5 Q 60 45.8 57 47.5 L 35 60 Q 32 61.4 29 60 L 7 47.5 Q 4 45.8 4 42.5 L 4 21.5 Q 4 18.2 7 16.5 Z";
+        fill: transparent;
+        stroke: root.enabled ? #ffffff38 : #ffffff14;
+        stroke-width: 1.4px;
     }
 
     GlyphIcon {

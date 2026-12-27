@@ -1,0 +1,87 @@
+// Accent color swatch with accessible selection state. GPL-3.0-only.
+import { Theme } from "../theme.slint";
+import { GlyphIcon } from "icon.slint";
+
+export component AccentSwatch inherits Rectangle {
+    in property <color> swatch-color: Theme.accent;
+    in property <string> label;
+    in property <bool> selected: false;
+    in property <bool> enabled: true;
+
+    callback clicked();
+
+    width: 44px;
+    height: 44px;
+    border-radius: 22px;
+    border-width: 2px;
+    border-color: !root.enabled ? Theme.border
+        : root.selected ? Theme.text
+        : touch.has_hover ? Theme.border-strong
+        : transparent;
+    background: transparent;
+
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { touch.clicked(); } }
+    forward-focus: focus-scope;
+
+    focus-scope := FocusScope {
+        x: 0;
+        y: 0;
+        width: 0;
+        height: 0;
+        key-pressed(event) => {
+            if (event.text == Key.Space || event.text == Key.Return) {
+                if (root.enabled) {
+                    root.clicked();
+                }
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 32px;
+        height: 32px;
+        border-radius: 16px;
+        background: root.swatch-color;
+        border-width: 1px;
+        border-color: Theme.shadow;
+
+        if root.selected : GlyphIcon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            size: 17px;
+            name: "check";
+            tint: Theme.text-on-accent;
+        }
+    }
+
+    if focus-scope.has-focus && root.enabled : Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: 22px;
+        border-width: 1px;
+        border-color: Theme.accent.with-alpha(0.9);
+        background: transparent;
+    }
+
+    touch := TouchArea {
+        width: 100%;
+        height: 100%;
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            focus-scope.focus();
+            root.clicked();
+        }
+    }
+
+    Tooltip {
+        text: @markdown("\{root.label}");
+    }
+}

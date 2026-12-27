@@ -46,6 +46,22 @@ fn validate_jvm_args(values) {
     Ok(true)
 }
 
+pub fn validate_icon(icon) {
+    match icon {
+        "auto" => Ok(true),
+        "release" => Ok(true),
+        "snapshot" => Ok(true),
+        "modded" => Ok(true),
+        "legacy" => Ok(true),
+        "lime" => Ok(true),
+        "ice" => Ok(true),
+        "ember" => Ok(true),
+        "violet" => Ok(true),
+        "gold" => Ok(true),
+        _ => Err("instance icon must be auto, release, snapshot, modded, legacy, lime, ice, ember, violet, or gold"),
+    }
+}
+
 pub fn validate_settings_values(jvm_args, width, height) {
     validate_jvm_args(jvm_args)?;
     if !(width is i64) || !(height is i64) {
@@ -99,6 +115,15 @@ fn validate_metadata_fields(data) {
         None => 0,
     };
     validate_settings_values(jvm_args, width, height)?;
+    if let Some(icon) = util::opt_str(data.clone(), "icon") {
+        validate_icon(icon)?;
+    }
+    if let Some(loader) = util::opt_str(data.clone(), "loader") {
+        let valid = glyph::util::regex_is_match("^[A-Za-z0-9][A-Za-z0-9 ._-]{0,31}$", loader)?;
+        if !valid {
+            return Err("instance 'loader' contains an invalid value");
+        }
+    }
     if let Some(value) = util::opt_i64(data.clone(), "last_played_unix") {
         if value < 0 {
             return Err("instance 'last_played_unix' must not be negative");
@@ -137,16 +162,27 @@ pub fn settings_effective(info) {
         Some(value) => value,
         None => 0,
     };
-    let height = match util::opt_i64(info, "window_height") {
+    let height = match util::opt_i64(info.clone(), "window_height") {
         Some(value) => value,
         None => 0,
     };
+    let icon = match util::opt_str(info.clone(), "icon") {
+        Some(value) => value,
+        None => "auto",
+    };
+    let loader = match util::opt_str(info, "loader") {
+        Some(value) => value,
+        None => "Vanilla",
+    };
+    validate_icon(icon)?;
     Ok(#{
         "java_path": java_path,
         "java_major": java_major,
         "jvm_args": jvm_args,
         "window_width": width,
         "window_height": height,
+        "icon": icon,
+        "loader": loader,
     })
 }
 
@@ -195,8 +231,9 @@ pub fn save(data_dir, name, data) {
     Ok(true)
 }
 
-pub fn set_settings(data_dir, name, java_path, java_major, jvm_args, width, height) {
+pub fn set_settings(data_dir, name, java_path, java_major, jvm_args, width, height, icon) {
     validate_settings_values(jvm_args, width, height)?;
+    validate_icon(icon)?;
     if java_path != "" {
         if java_major <= 0 {
             return Err("selected Java major must be positive");
@@ -216,6 +253,7 @@ pub fn set_settings(data_dir, name, java_path, java_major, jvm_args, width, heig
     info["jvm_args"] = jvm_args;
     info["window_width"] = width;
     info["window_height"] = height;
+    info["icon"] = icon;
     save(data_dir, name, info.clone())?;
     Ok(info)
 }

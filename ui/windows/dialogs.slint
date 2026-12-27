@@ -17,7 +17,7 @@ export component ModalFrame inherits Rectangle {
 
     callback close-requested();
 
-    background: Theme.bg-overlay.with-alpha(0.65);
+    background: Theme.bg-overlay.with-alpha(0.62);
 
     backdrop-touch := TouchArea {
         width: 100%;
@@ -34,13 +34,13 @@ export component ModalFrame inherits Rectangle {
         y: (parent.height - self.height) / 2;
         width: root.dialog-width;
         height: root.dialog-height;
-        border-radius: 14px;
+        border-radius: Theme.radius-xl;
         background: Theme.bg-panel;
         border-width: 1px;
         border-color: Theme.border-strong;
-        drop-shadow-blur: 32px;
-        drop-shadow-color: #000000bb;
-        drop-shadow-offset-y: 10px;
+        drop-shadow-blur: 42px;
+        drop-shadow-color: Theme.shadow;
+        drop-shadow-offset-y: 14px;
 
         panel-blocker := TouchArea {
             width: 100%;
@@ -53,20 +53,21 @@ export component ModalFrame inherits Rectangle {
             y: 0;
             width: 100%;
             height: 100%;
-            padding-left: 22px;
-            padding-right: 22px;
-            padding-top: 18px;
-            padding-bottom: 18px;
-            spacing: 10px;
+            padding-left: 26px;
+            padding-right: 26px;
+            padding-top: 22px;
+            padding-bottom: 22px;
+            spacing: 12px;
 
             HorizontalLayout {
-                height: 30px;
+                height: 36px;
                 spacing: 10px;
+                cross-axis-alignment: center;
 
                 Text {
                     text: root.title;
                     color: Theme.text;
-                    font-size: 16px;
+                    font-size: Theme.font-size-dialog;
                     font-weight: 700;
                     vertical-alignment: center;
                     horizontal-stretch: 1;
@@ -77,8 +78,9 @@ export component ModalFrame inherits Rectangle {
                     icon: "close";
                     label: "Close Dialog";
                     tooltip: "Close";
-                    button-size: 28px;
-                    icon-size: 14px;
+                    button-size: 34px;
+                    icon-size: 17px;
+                    button-radius: 17px;
                     show-background: true;
                     enabled: root.dismiss-enabled;
                     clicked => { root.close-requested(); }
@@ -88,7 +90,7 @@ export component ModalFrame inherits Rectangle {
             if root.subtitle != "" : Text {
                 text: root.subtitle;
                 color: Theme.text-muted;
-                font-size: 10px;
+                font-size: Theme.font-size-caption;
                 wrap: word-wrap;
             }
 
@@ -116,7 +118,7 @@ export component CreateInstanceDialog inherits Rectangle {
     ModalFrame {
         title: "Create Instance";
         subtitle: "Download and install vanilla Minecraft files into a new Glyph instance.";
-        dialog-width: 500px;
+        dialog-width: 520px;
         dialog-height: 560px;
         dismiss-enabled: !root.busy;
         close-requested => { root.close-requested(); }
@@ -124,7 +126,7 @@ export component CreateInstanceDialog inherits Rectangle {
         VerticalLayout {
             spacing: 7px;
 
-            Text { text: "Instance Name"; color: Theme.text-muted; font-size: 10px; }
+            Text { text: "Instance Name"; color: Theme.text-muted; font-size: 12px; }
             TextField {
                 label: "New instance name";
                 placeholder: "My Instance";
@@ -135,20 +137,20 @@ export component CreateInstanceDialog inherits Rectangle {
 
         HorizontalLayout {
             spacing: 8px;
-            height: 34px;
+            height: 40px;
 
             Text {
                 text: "Minecraft Version";
                 color: Theme.text-muted;
-                font-size: 10px;
+                font-size: 12px;
                 vertical-alignment: center;
                 horizontal-stretch: 1;
             }
 
             Rectangle {
-                height: 24px;
-                width: 106px;
-                border-radius: 6px;
+                height: 28px;
+                width: 122px;
+                border-radius: Theme.radius-sm;
                 background: root.create-version != "" ? Theme.accent.with-alpha(0.15) : Theme.bg-elevated;
                 border-width: 1px;
                 border-color: root.create-version != "" ? Theme.accent.with-alpha(0.4) : Theme.border;
@@ -160,7 +162,7 @@ export component CreateInstanceDialog inherits Rectangle {
                     height: parent.height;
                     text: root.create-version == "" ? "Select" : root.create-version;
                     color: root.create-version != "" ? Theme.accent : Theme.text-faint;
-                    font-size: 10px;
+                    font-size: 12px;
                     font-weight: 600;
                     vertical-alignment: center;
                     horizontal-alignment: center;
@@ -201,8 +203,8 @@ export component CreateInstanceDialog inherits Rectangle {
 
         Rectangle {
             vertical-stretch: 1;
-            min-height: 150px;
-            border-radius: 9px;
+            min-height: 130px;
+            border-radius: Theme.radius-md;
             background: Theme.bg-editor;
             border-width: 1px;
             border-color: Theme.border;
@@ -224,13 +226,13 @@ export component CreateInstanceDialog inherits Rectangle {
                         height: 120px;
                         alignment: center;
                         spacing: 4px;
-                        Text { text: "No versions match"; color: Theme.text-muted; font-size: 11px; horizontal-alignment: center; }
-                        Text { text: "Adjust the filter or refresh the manifest."; color: Theme.text-faint; font-size: 10px; horizontal-alignment: center; }
+                        Text { text: "No versions match"; color: Theme.text-muted; font-size: 12px; horizontal-alignment: center; }
+                        Text { text: "Adjust the filter or refresh the manifest."; color: Theme.text-faint; font-size: 12px; horizontal-alignment: center; }
                     }
 
                     for version in root.versions : Rectangle {
-                        height: 32px;
-                        border-radius: 6px;
+                        height: 36px;
+                        border-radius: Theme.radius-sm;
                         background: root.create-version == version.id ? Theme.accent.with-alpha(0.14)
                             : version-row-touch.has-hover ? Theme.bg-elevated-hover : transparent;
                         accessible-role: button;
@@ -249,7 +251,7 @@ export component CreateInstanceDialog inherits Rectangle {
                             height: parent.height;
                             text: version.id;
                             color: root.create-version == version.id ? Theme.accent : Theme.text;
-                            font-size: 11px;
+                            font-size: 13px;
                             font-weight: root.create-version == version.id ? 600 : 400;
                             vertical-alignment: center;
                             overflow: elide;
@@ -261,7 +263,7 @@ export component CreateInstanceDialog inherits Rectangle {
                             height: parent.height;
                             text: version.kind;
                             color: Theme.text-faint;
-                            font-size: 9px;
+                            font-size: 11px;
                             vertical-alignment: center;
                             horizontal-alignment: right;
                         }
@@ -272,7 +274,7 @@ export component CreateInstanceDialog inherits Rectangle {
 
         VerticalLayout {
             spacing: 4px;
-            Text { text: "Java Runtime (optional)"; color: Theme.text-muted; font-size: 10px; }
+            Text { text: "Java Runtime (optional)"; color: Theme.text-muted; font-size: 12px; }
             TextField {
                 label: "Java path for the new instance";
                 placeholder: "Auto-detect a compatible runtime";
@@ -284,7 +286,7 @@ export component CreateInstanceDialog inherits Rectangle {
         Rectangle { vertical-stretch: 0; height: 2px; background: transparent; }
 
         HorizontalLayout {
-            height: 34px;
+            height: 40px;
             spacing: 8px;
 
             Rectangle { horizontal-stretch: 1; background: transparent; }
@@ -320,14 +322,14 @@ export component ImportInstanceDialog inherits Rectangle {
     ModalFrame {
         title: "Import Instance";
         subtitle: "Import an existing Glyph instance directory. Files are copied safely into the Glyph data directory.";
-        dialog-width: 450px;
-        dialog-height: 330px;
+        dialog-width: 470px;
+        dialog-height: 340px;
         dismiss-enabled: !root.busy;
         close-requested => { root.close-requested(); }
 
         VerticalLayout {
             spacing: 5px;
-            Text { text: "New Instance Name"; color: Theme.text-muted; font-size: 10px; }
+            Text { text: "New Instance Name"; color: Theme.text-muted; font-size: 12px; }
             TextField {
                 label: "Imported instance name";
                 placeholder: "Imported Instance";
@@ -337,7 +339,7 @@ export component ImportInstanceDialog inherits Rectangle {
 
         VerticalLayout {
             spacing: 5px;
-            Text { text: "Source Directory"; color: Theme.text-muted; font-size: 10px; }
+            Text { text: "Source Directory"; color: Theme.text-muted; font-size: 12px; }
             TextField {
                 label: "Instance import source directory";
                 placeholder: "/path/to/instance-directory";
@@ -348,7 +350,7 @@ export component ImportInstanceDialog inherits Rectangle {
             Text {
                 text: "The source must contain a valid Glyph instance.json. Symlinks and existing destinations are rejected.";
                 color: Theme.text-faint;
-                font-size: 10px;
+                font-size: 12px;
                 wrap: word-wrap;
             }
         }
@@ -356,7 +358,7 @@ export component ImportInstanceDialog inherits Rectangle {
         Rectangle { vertical-stretch: 1; background: transparent; }
 
         HorizontalLayout {
-            height: 34px;
+            height: 40px;
             spacing: 8px;
             Rectangle { horizontal-stretch: 1; background: transparent; }
             TextButton {
@@ -388,20 +390,20 @@ export component DuplicateInstanceDialog inherits Rectangle {
     ModalFrame {
         title: "Duplicate Instance";
         subtitle: "Create a complete copy with a new instance name.";
-        dialog-width: 420px;
-        dialog-height: 245px;
+        dialog-width: 440px;
+        dialog-height: 260px;
         dismiss-enabled: !root.busy;
         close-requested => { root.close-requested(); }
 
         Text {
             text: "Source: " + root.source-name;
             color: Theme.text-muted;
-            font-size: 11px;
+            font-size: 12px;
         }
 
         VerticalLayout {
             spacing: 5px;
-            Text { text: "New Instance Name"; color: Theme.text-muted; font-size: 10px; }
+            Text { text: "New Instance Name"; color: Theme.text-muted; font-size: 12px; }
             TextField {
                 label: "Duplicate target name";
                 placeholder: "New instance name";
@@ -413,7 +415,7 @@ export component DuplicateInstanceDialog inherits Rectangle {
         Rectangle { vertical-stretch: 1; background: transparent; }
 
         HorizontalLayout {
-            height: 34px;
+            height: 40px;
             spacing: 8px;
             Rectangle { horizontal-stretch: 1; background: transparent; }
             TextButton { label: "Cancel"; min-button-width: 88px; enabled: !root.busy; clicked => { root.close-requested(); } }
@@ -433,16 +435,16 @@ export component ExportInstanceDialog inherits Rectangle {
     ModalFrame {
         title: "Export Instance";
         subtitle: "Copy this instance directory to a destination for backup or sharing.";
-        dialog-width: 460px;
-        dialog-height: 265px;
+        dialog-width: 480px;
+        dialog-height: 280px;
         dismiss-enabled: !root.busy;
         close-requested => { root.close-requested(); }
 
-        Text { text: "Instance: " + root.source-name; color: Theme.text-muted; font-size: 11px; }
+        Text { text: "Instance: " + root.source-name; color: Theme.text-muted; font-size: 12px; }
 
         VerticalLayout {
             spacing: 5px;
-            Text { text: "Destination Directory"; color: Theme.text-muted; font-size: 10px; }
+            Text { text: "Destination Directory"; color: Theme.text-muted; font-size: 12px; }
             TextField {
                 label: "Export destination directory";
                 placeholder: "/path/to/exported-instance";
@@ -450,13 +452,13 @@ export component ExportInstanceDialog inherits Rectangle {
                 text <=> root.export-destination;
                 accepted => { if (!root.busy) { root.export-requested(); } }
             }
-            Text { text: "Existing destinations are never overwritten."; color: Theme.text-faint; font-size: 10px; }
+            Text { text: "Existing destinations are never overwritten."; color: Theme.text-faint; font-size: 12px; }
         }
 
         Rectangle { vertical-stretch: 1; background: transparent; }
 
         HorizontalLayout {
-            height: 34px;
+            height: 40px;
             spacing: 8px;
             Rectangle { horizontal-stretch: 1; background: transparent; }
             TextButton { label: "Cancel"; min-button-width: 88px; enabled: !root.busy; clicked => { root.close-requested(); } }
@@ -476,16 +478,16 @@ export component ShortcutInstanceDialog inherits Rectangle {
     ModalFrame {
         title: "Create Shortcut";
         subtitle: "Create a platform launcher shortcut that starts this instance with Glyph.";
-        dialog-width: 470px;
-        dialog-height: 285px;
+        dialog-width: 490px;
+        dialog-height: 300px;
         dismiss-enabled: !root.busy;
         close-requested => { root.close-requested(); }
 
-        Text { text: "Instance: " + root.source-name; color: Theme.text-muted; font-size: 11px; }
+        Text { text: "Instance: " + root.source-name; color: Theme.text-muted; font-size: 12px; }
 
         VerticalLayout {
             spacing: 5px;
-            Text { text: "Shortcut Destination (optional)"; color: Theme.text-muted; font-size: 10px; }
+            Text { text: "Shortcut Destination (optional)"; color: Theme.text-muted; font-size: 12px; }
             TextField {
                 label: "Shortcut destination path";
                 placeholder: "Leave empty for <data-dir>/shortcuts/";
@@ -496,7 +498,7 @@ export component ShortcutInstanceDialog inherits Rectangle {
             Text {
                 text: "Creates a .desktop file on Linux, a .command script on macOS, or a .bat launcher on Windows. Existing files are never overwritten.";
                 color: Theme.text-faint;
-                font-size: 10px;
+                font-size: 12px;
                 wrap: word-wrap;
             }
         }
@@ -504,7 +506,7 @@ export component ShortcutInstanceDialog inherits Rectangle {
         Rectangle { vertical-stretch: 1; background: transparent; }
 
         HorizontalLayout {
-            height: 34px;
+            height: 40px;
             spacing: 8px;
             Rectangle { horizontal-stretch: 1; background: transparent; }
             TextButton { label: "Cancel"; min-button-width: 88px; enabled: !root.busy; clicked => { root.close-requested(); } }
@@ -523,13 +525,13 @@ export component DeleteInstanceDialog inherits Rectangle {
     ModalFrame {
         title: "Delete Instance";
         subtitle: "This action cannot be undone.";
-        dialog-width: 420px;
-        dialog-height: 235px;
+        dialog-width: 440px;
+        dialog-height: 250px;
         dismiss-enabled: !root.busy;
         close-requested => { root.close-requested(); }
 
         Rectangle {
-            border-radius: 9px;
+            border-radius: Theme.radius-md;
             background: Theme.danger.with-alpha(0.09);
             border-width: 1px;
             border-color: Theme.danger.with-alpha(0.35);
@@ -545,7 +547,7 @@ export component DeleteInstanceDialog inherits Rectangle {
                 Text {
                     text: "Permanently delete '" + root.instance-name + "' and all of its Minecraft files, logs, worlds, and saved settings?";
                     color: Theme.text;
-                    font-size: 11px;
+                    font-size: 12px;
                     wrap: word-wrap;
                     horizontal-stretch: 1;
                 }
@@ -555,7 +557,7 @@ export component DeleteInstanceDialog inherits Rectangle {
         Rectangle { vertical-stretch: 1; background: transparent; }
 
         HorizontalLayout {
-            height: 34px;
+            height: 40px;
             spacing: 8px;
             Rectangle { horizontal-stretch: 1; background: transparent; }
             TextButton { label: "Cancel"; min-button-width: 88px; enabled: !root.busy; clicked => { root.close-requested(); } }
@@ -579,22 +581,22 @@ export component LaunchOptionsDialog inherits Rectangle {
     ModalFrame {
         title: "Launch Options";
         subtitle: "Preview the redacted launch command, verify files, or configure quick play for " + root.instance-name + ".";
-        dialog-width: 460px;
-        dialog-height: 390px;
+        dialog-width: 480px;
+        dialog-height: 400px;
         dismiss-enabled: !root.busy && !root.launching;
         close-requested => { root.close-requested(); }
 
-        Text { text: "Quick Play"; color: Theme.text; font-size: 12px; font-weight: 600; }
+        Text { text: "Quick Play"; color: Theme.text; font-size: 13px; font-weight: 600; }
         Text {
             text: "Join a server or load a world on launch. Server and world cannot be combined.";
             color: Theme.text-muted;
-            font-size: 10px;
+            font-size: 12px;
             wrap: word-wrap;
         }
 
         VerticalLayout {
             spacing: 4px;
-            Text { text: "Server Address"; color: Theme.text-muted; font-size: 10px; }
+            Text { text: "Server Address"; color: Theme.text-muted; font-size: 12px; }
             TextField {
                 label: "Quick play server address";
                 placeholder: "play.example.org:25565";
@@ -605,7 +607,7 @@ export component LaunchOptionsDialog inherits Rectangle {
 
         VerticalLayout {
             spacing: 4px;
-            Text { text: "World Folder"; color: Theme.text-muted; font-size: 10px; }
+            Text { text: "World Folder"; color: Theme.text-muted; font-size: 12px; }
             TextField {
                 label: "Quick play world folder";
                 placeholder: "World folder name";
@@ -617,14 +619,14 @@ export component LaunchOptionsDialog inherits Rectangle {
         Text {
             text: "Quick play values are used for the next launch and preview only; they are not written to instance.json.";
             color: Theme.text-faint;
-            font-size: 9px;
+            font-size: 11px;
             wrap: word-wrap;
         }
 
         Rectangle { vertical-stretch: 1; background: transparent; }
 
         HorizontalLayout {
-            height: 34px;
+            height: 40px;
             spacing: 8px;
 
             TextButton {
@@ -672,8 +674,8 @@ export component LoginDialog inherits Rectangle {
     ModalFrame {
         title: "Add Microsoft Account";
         subtitle: "Sign in with Microsoft using the device code flow. Credentials are stored only in the OS keyring after all verification steps succeed.";
-        dialog-width: 450px;
-        dialog-height: 380px;
+        dialog-width: 480px;
+        dialog-height: 400px;
         dismiss-enabled: false;
         close-requested => { root.cancel-requested(); }
 
@@ -686,14 +688,14 @@ export component LoginDialog inherits Rectangle {
             Text {
                 text: "Requesting a Microsoft device code…";
                 color: Theme.text;
-                font-size: 12px;
+                font-size: 13px;
                 font-weight: 600;
                 horizontal-alignment: center;
             }
             Text {
                 text: root.status-text != "" ? root.status-text : "Make sure your Entra client ID is saved in Accounts settings.";
                 color: Theme.text-muted;
-                font-size: 10px;
+                font-size: 12px;
                 horizontal-alignment: center;
                 wrap: word-wrap;
             }
@@ -702,7 +704,7 @@ export component LoginDialog inherits Rectangle {
         if root.login-code != "" : VerticalLayout {
             spacing: 8px;
 
-            Text { text: "1. Open this verification page in your browser"; color: Theme.text-muted; font-size: 10px; }
+            Text { text: "1. Open this verification page in your browser"; color: Theme.text-muted; font-size: 12px; }
 
             HorizontalLayout {
                 spacing: 8px;
@@ -718,18 +720,18 @@ export component LoginDialog inherits Rectangle {
                 TextButton {
                     label: "Open Browser";
                     icon: "external";
-                    button-height: 34px;
+                    button-height: 38px;
                     min-button-width: 122px;
                     tooltip: "Open the verification page";
                     clicked => { root.open-url-requested(); }
                 }
             }
 
-            Text { text: "2. Enter this one-time code"; color: Theme.text-muted; font-size: 10px; }
+            Text { text: "2. Enter this one-time code"; color: Theme.text-muted; font-size: 12px; }
 
             Rectangle {
-                height: 48px;
-                border-radius: 9px;
+                height: 56px;
+                border-radius: Theme.radius-md;
                 background: Theme.accent.with-alpha(0.11);
                 border-width: 1px;
                 border-color: Theme.accent.with-alpha(0.36);
@@ -742,7 +744,7 @@ export component LoginDialog inherits Rectangle {
                     text: root.login-code;
                     color: Theme.accent;
                     font-family: Theme.font-mono;
-                    font-size: 22px;
+                    font-size: 28px;
                     font-weight: 700;
                     horizontal-alignment: center;
                     vertical-alignment: center;
@@ -752,7 +754,7 @@ export component LoginDialog inherits Rectangle {
             Text {
                 text: root.status-text != "" ? root.status-text : "Waiting for you to finish signing in with Microsoft…";
                 color: Theme.text-muted;
-                font-size: 10px;
+                font-size: 12px;
                 horizontal-alignment: center;
                 wrap: word-wrap;
             }
@@ -761,7 +763,7 @@ export component LoginDialog inherits Rectangle {
         Rectangle { vertical-stretch: 1; background: transparent; }
 
         HorizontalLayout {
-            height: 34px;
+            height: 40px;
             spacing: 8px;
             Rectangle { horizontal-stretch: 1; background: transparent; }
 
@@ -782,8 +784,8 @@ export component ShortcutsDialog inherits Rectangle {
     ModalFrame {
         title: "Keyboard Shortcuts";
         subtitle: "Glyph supports keyboard navigation for the library and common actions.";
-        dialog-width: 470px;
-        dialog-height: 440px;
+        dialog-width: 500px;
+        dialog-height: 460px;
         close-requested => { root.close-requested(); }
 
         ScrollArea {
@@ -797,21 +799,21 @@ export component ShortcutsDialog inherits Rectangle {
                 spacing: 6px;
                 alignment: start;
 
-                HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Ctrl + ,"; color: Theme.accent; font-family: Theme.font-mono; font-size: 11px; } Text { text: "Open Global Settings"; color: Theme.text; font-size: 11px; horizontal-stretch: 1; } }
-                HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Ctrl + N"; color: Theme.accent; font-family: Theme.font-mono; font-size: 11px; } Text { text: "Create a new instance"; color: Theme.text; font-size: 11px; horizontal-stretch: 1; } }
-                HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Ctrl + I"; color: Theme.accent; font-family: Theme.font-mono; font-size: 11px; } Text { text: "Import an instance"; color: Theme.text; font-size: 11px; horizontal-stretch: 1; } }
-                HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Ctrl + E"; color: Theme.accent; font-family: Theme.font-mono; font-size: 11px; } Text { text: "Edit the selected instance"; color: Theme.text; font-size: 11px; horizontal-stretch: 1; } }
-                HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Ctrl + L"; color: Theme.accent; font-family: Theme.font-mono; font-size: 11px; } Text { text: "Open the selected instance log console"; color: Theme.text; font-size: 11px; horizontal-stretch: 1; } }
-                HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Arrow Keys"; color: Theme.accent; font-family: Theme.font-mono; font-size: 11px; } Text { text: "Navigate instances in the library"; color: Theme.text; font-size: 11px; horizontal-stretch: 1; } }
-                HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Enter"; color: Theme.accent; font-family: Theme.font-mono; font-size: 11px; } Text { text: "Launch the selected instance"; color: Theme.text; font-size: 11px; horizontal-stretch: 1; } }
-                HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Double-click"; color: Theme.accent; font-family: Theme.font-mono; font-size: 11px; } Text { text: "Launch an instance tile"; color: Theme.text; font-size: 11px; horizontal-stretch: 1; } }
-                HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Right-click"; color: Theme.accent; font-family: Theme.font-mono; font-size: 11px; } Text { text: "Open the instance context menu"; color: Theme.text; font-size: 11px; horizontal-stretch: 1; } }
-                HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Esc"; color: Theme.accent; font-family: Theme.font-mono; font-size: 11px; } Text { text: "Close dialogs or menus, return to library"; color: Theme.text; font-size: 11px; horizontal-stretch: 1; } }
+                HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Ctrl + ,"; color: Theme.accent; font-family: Theme.font-mono; font-size: 12px; } Text { text: "Open Global Settings"; color: Theme.text; font-size: 12px; horizontal-stretch: 1; } }
+                HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Ctrl + N"; color: Theme.accent; font-family: Theme.font-mono; font-size: 12px; } Text { text: "Create a new instance"; color: Theme.text; font-size: 12px; horizontal-stretch: 1; } }
+                HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Ctrl + I"; color: Theme.accent; font-family: Theme.font-mono; font-size: 12px; } Text { text: "Import an instance"; color: Theme.text; font-size: 12px; horizontal-stretch: 1; } }
+                HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Ctrl + E"; color: Theme.accent; font-family: Theme.font-mono; font-size: 12px; } Text { text: "Edit the selected instance"; color: Theme.text; font-size: 12px; horizontal-stretch: 1; } }
+                HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Ctrl + L"; color: Theme.accent; font-family: Theme.font-mono; font-size: 12px; } Text { text: "Open the selected instance log console"; color: Theme.text; font-size: 12px; horizontal-stretch: 1; } }
+                HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Arrow Keys"; color: Theme.accent; font-family: Theme.font-mono; font-size: 12px; } Text { text: "Navigate instances in the library"; color: Theme.text; font-size: 12px; horizontal-stretch: 1; } }
+                HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Enter"; color: Theme.accent; font-family: Theme.font-mono; font-size: 12px; } Text { text: "Launch the selected instance"; color: Theme.text; font-size: 12px; horizontal-stretch: 1; } }
+                HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Double-click"; color: Theme.accent; font-family: Theme.font-mono; font-size: 12px; } Text { text: "Launch an instance tile"; color: Theme.text; font-size: 12px; horizontal-stretch: 1; } }
+                HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Right-click"; color: Theme.accent; font-family: Theme.font-mono; font-size: 12px; } Text { text: "Open the instance context menu"; color: Theme.text; font-size: 12px; horizontal-stretch: 1; } }
+                HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Esc"; color: Theme.accent; font-family: Theme.font-mono; font-size: 12px; } Text { text: "Close dialogs or menus, return to library"; color: Theme.text; font-size: 12px; horizontal-stretch: 1; } }
             }
         }
 
         HorizontalLayout {
-            height: 34px;
+            height: 40px;
             Rectangle { horizontal-stretch: 1; background: transparent; }
             TextButton { label: "Close"; min-button-width: 88px; clicked => { root.close-requested(); } }
         }
@@ -825,27 +827,29 @@ export component AboutDialog inherits Rectangle {
     ModalFrame {
         title: "About Glyph";
         subtitle: "A Rune-first Minecraft launcher";
-        dialog-width: 400px;
-        dialog-height: 300px;
+        dialog-width: 430px;
+        dialog-height: 385px;
         close-requested => { root.close-requested(); }
 
         HorizontalLayout {
             spacing: 14px;
 
             Rectangle {
-                width: 58px;
-                height: 58px;
-                border-radius: 15px;
+                width: 62px;
+                height: 62px;
+                border-radius: Theme.radius-lg;
                 background: Theme.bg-elevated;
                 border-width: 1px;
                 border-color: Theme.border;
 
-                GlyphIcon {
+                Image {
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
-                    size: 34px;
-                    name: "layers";
-                    tint: Theme.accent;
+                    width: 46px;
+                    height: 46px;
+                    source: @image-url("../assets/glyph-logo.svg");
+                    image-fit: contain;
+                    accessible-role: none;
                 }
             }
 
@@ -854,30 +858,30 @@ export component AboutDialog inherits Rectangle {
                 alignment: center;
                 horizontal-stretch: 1;
 
-                Text { text: "Glyph"; color: Theme.text; font-size: 19px; font-weight: 700; }
-                Text { text: "Version " + root.app-version; color: Theme.text-muted; font-size: 11px; }
-                Text { text: "GPL-3.0-only"; color: Theme.text-faint; font-size: 10px; }
+                Text { text: "Glyph"; color: Theme.text; font-size: 20px; font-weight: 700; }
+                Text { text: "Version " + root.app-version; color: Theme.text-muted; font-size: 12px; }
+                Text { text: "GPL-3.0-only"; color: Theme.text-faint; font-size: 12px; }
             }
         }
 
         Text {
             text: "Launcher workflows, metadata resolution, instance policy, launch construction, and configuration are implemented in Rune. Rust provides the OS, security, transport, and Slint host primitives.";
             color: Theme.text-muted;
-            font-size: 10px;
+            font-size: 12px;
             wrap: word-wrap;
         }
 
         Text {
             text: "Glyph is an independent launcher implementation. Original Glyph icons and assets are licensed under GPL-3.0-only.";
             color: Theme.text-faint;
-            font-size: 10px;
+            font-size: 12px;
             wrap: word-wrap;
         }
 
         Rectangle { vertical-stretch: 1; background: transparent; }
 
         HorizontalLayout {
-            height: 34px;
+            height: 40px;
             Rectangle { horizontal-stretch: 1; background: transparent; }
             TextButton { label: "Close"; min-button-width: 88px; clicked => { root.close-requested(); } }
         }

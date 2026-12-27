@@ -402,11 +402,19 @@ pub fn run(data_dir) {
     check(counter, is_err(config::update(root.clone(), #{"unknown_field": 1})), "unknown config update rejected")?;
     let default_cfg = config::defaults(root.clone());
     check(counter, default_cfg["ui_instance_view"] == "grid" && default_cfg["ui_group_instances"] == true, "UI preference defaults present")?;
-    let ui_cfg = config::update(root.clone(), #{"ui_instance_view": "list", "ui_group_instances": false})?;
+    check(counter, default_cfg["ui_theme"] == "dark" && default_cfg["ui_accent"] == "#92e358" && default_cfg["ui_watermark"] == true && default_cfg["ui_transparency"] == false, "appearance defaults present")?;
+    let ui_cfg = config::update(root.clone(), #{"ui_instance_view": "list", "ui_group_instances": false, "ui_theme": "light", "ui_accent": "#64b5ff", "ui_watermark": false, "ui_transparency": true})?;
     let reloaded_ui_cfg = config::load(root.clone())?;
     check(counter, reloaded_ui_cfg["ui_instance_view"] == "list" && reloaded_ui_cfg["ui_group_instances"] == false, "UI preferences persisted")?;
+    check(counter, reloaded_ui_cfg["ui_theme"] == "light" && reloaded_ui_cfg["ui_accent"] == "#64b5ff" && reloaded_ui_cfg["ui_watermark"] == false && reloaded_ui_cfg["ui_transparency"] == true, "appearance settings persisted")?;
     check(counter, is_err(config::update(root.clone(), #{"ui_instance_view": "cards"})), "invalid UI layout preference rejected")?;
     check(counter, is_err(config::update(root.clone(), #{"ui_group_instances": "yes"})), "invalid UI grouping preference rejected")?;
+    let system_cfg = config::update(root.clone(), #{"ui_theme": "system"})?;
+    check(counter, system_cfg["ui_theme"] == "system", "system UI theme accepted")?;
+    check(counter, is_err(config::update(root.clone(), #{"ui_theme": "midnight"})), "invalid UI theme rejected")?;
+    check(counter, is_err(config::update(root.clone(), #{"ui_accent": "green"})), "invalid accent color rejected")?;
+    check(counter, is_err(config::update(root.clone(), #{"ui_watermark": "yes"})), "invalid watermark preference rejected")?;
+    check(counter, is_err(config::update(root.clone(), #{"ui_transparency": "yes"})), "invalid transparency preference rejected")?;
 
     // M3 instance playtime, verification tracking, export and shortcut generation
     let first_play = instance::record_playtime(root.clone(), "beta", 1000, 1365)?;
@@ -418,6 +426,12 @@ pub fn run(data_dir) {
     check(counter, verified_beta["last_verified_unix"] == 2000, "verification time recorded")?;
     let beta_reloaded = instance::load(root.clone(), "beta")?;
     check(counter, beta_reloaded["last_played_unix"] == 1425 && beta_reloaded["playtime_secs"] == 425 && beta_reloaded["last_verified_unix"] == 2000, "tracking metadata persisted")?;
+    check(counter, instance::validate_icon("modded")? == true && is_err(instance::validate_icon("neon")), "instance icon validation")?;
+    let beta_settings = instance::settings_effective(beta_reloaded.clone())?;
+    let beta_icon = instance::set_settings(root.clone(), "beta", beta_settings["java_path"], beta_settings["java_major"], beta_settings["jvm_args"], beta_settings["window_width"], beta_settings["window_height"], "modded")?;
+    let beta_after_icon = instance::load(root.clone(), "beta")?;
+    let beta_after_settings = instance::settings_effective(beta_after_icon)?;
+    check(counter, beta_icon["icon"] == "modded" && beta_after_settings["icon"] == "modded", "instance icon persisted")?;
     let export_path = fs::join_path(root.clone(), "exported-beta");
     let exported = instance::export(root.clone(), "beta", export_path.clone())?;
     check(counter, exported == export_path && fs::is_dir(fs::join_path(exported.clone(), "minecraft")), "instance export copies directory")?;
@@ -460,7 +474,17 @@ pub fn run(data_dir) {
     check(counter, not_owned["owned"] == false, "empty entitlements treated as not owned")?;
     let profile = auth::parse_profile("{\"id\":\"0123456789ABCDEF0123456789ABCDEF\",\"name\":\"Steve\"}")?;
     check(counter, profile["id"] == "0123456789abcdef0123456789abcdef" && profile["name"] == "Steve", "Minecraft profile normalized")?;
+    check(counter, profile["skin_url"] == "" && profile["skin_variant"] == "", "missing profile skin normalized")?;
     check(counter, is_err(auth::parse_profile("{\"id\":\"bad\",\"name\":\"Steve\"}")), "invalid profile id rejected")?;
+    let skin_profile = auth::parse_profile("{\"id\":\"0123456789ABCDEF0123456789ABCDEF\",\"name\":\"Steve\",\"skins\":[{\"state\":\"INACTIVE\",\"url\":\"https://example.invalid/inactive.png\",\"variant\":\"CLASSIC\"},{\"state\":\"ACTIVE\",\"url\":\"https://example.invalid/skin.png\",\"variant\":\"slim\"}]}")?;
+    check(counter, skin_profile["skin_url"] == "https://example.invalid/skin.png" && skin_profile["skin_variant"] == "SLIM", "active profile skin selected")?;
+    let bad_skin_profile = auth::parse_profile("{\"id\":\"0123456789ABCDEF0123456789ABCDEF\",\"name\":\"Steve\",\"skins\":[{\"state\":\"ACTIVE\",\"url\":\"file:///etc/passwd\",\"variant\":\"CLASSIC\"}]}")?;
+    check(counter, bad_skin_profile["skin_url"] == "", "unsafe profile skin URL ignored")?;
+    let valid_avatar_path = accounts::avatar_cache_path(root.clone(), "11111111111111111111111111111111")?;
+    let invalid_avatar_path = accounts::avatar_cache_path(root.clone(), "../escape")?;
+    check(counter, valid_avatar_path != "" && invalid_avatar_path == "", "avatar cache path validation")?;
+    let missing_avatar = accounts::cached_avatar(root.clone(), "11111111111111111111111111111111")?;
+    check(counter, missing_avatar == "", "missing avatar cache reported empty")?;
 
     // M2 account store selection and removal (no keyring access)
     let store = accounts::load_store(root.clone())?;

@@ -16,6 +16,10 @@ pub fn defaults(data_dir) {
         "verify_on_launch": true,
         "ui_instance_view": "grid",
         "ui_group_instances": true,
+        "ui_theme": "dark",
+        "ui_accent": "#92e358",
+        "ui_watermark": true,
+        "ui_transparency": false,
     }
 }
 
@@ -97,6 +101,26 @@ pub fn load(data_dir) {
         }
         config["ui_group_instances"] = value;
     }
+    if parsed.contains_key("ui_theme") {
+        config["ui_theme"] = util::req_str(parsed, "ui_theme")?;
+    }
+    if parsed.contains_key("ui_accent") {
+        config["ui_accent"] = util::req_str(parsed, "ui_accent")?;
+    }
+    if parsed.contains_key("ui_watermark") {
+        let value = util::field(parsed, "ui_watermark")?;
+        if !(value is bool) {
+            return Err("config field 'ui_watermark' must be a boolean");
+        }
+        config["ui_watermark"] = value;
+    }
+    if parsed.contains_key("ui_transparency") {
+        let value = util::field(parsed, "ui_transparency")?;
+        if !(value is bool) {
+            return Err("config field 'ui_transparency' must be a boolean");
+        }
+        config["ui_transparency"] = value;
+    }
     if parsed.contains_key("jvm_args") {
         let args = util::req_vec(parsed, "jvm_args")?;
         let copy = [];
@@ -173,6 +197,23 @@ pub fn validate(config) {
     if !(ui_group is bool) {
         return Err("config field 'ui_group_instances' must be a boolean");
     }
+    let ui_theme = util::req_str(config, "ui_theme")?;
+    if ui_theme != "dark" && ui_theme != "light" && ui_theme != "system" {
+        return Err("config field 'ui_theme' must be 'dark', 'light', or 'system'");
+    }
+    let ui_accent = util::req_str(config, "ui_accent")?;
+    let accent_valid = glyph::util::regex_is_match("^#[0-9a-fA-F]{6}$", ui_accent)?;
+    if !accent_valid {
+        return Err("config field 'ui_accent' must be a #RRGGBB color");
+    }
+    let ui_watermark = util::field(config, "ui_watermark")?;
+    if !(ui_watermark is bool) {
+        return Err("config field 'ui_watermark' must be a boolean");
+    }
+    let ui_transparency = util::field(config, "ui_transparency")?;
+    if !(ui_transparency is bool) {
+        return Err("config field 'ui_transparency' must be a boolean");
+    }
     Ok(true)
 }
 
@@ -191,6 +232,10 @@ pub fn save(data_dir, config) {
         "verify_on_launch": config["verify_on_launch"],
         "ui_instance_view": config["ui_instance_view"],
         "ui_group_instances": config["ui_group_instances"],
+        "ui_theme": config["ui_theme"],
+        "ui_accent": config["ui_accent"],
+        "ui_watermark": config["ui_watermark"],
+        "ui_transparency": config["ui_transparency"],
     };
     let text = match toml::to_string(stored) {
         Ok(value) => value,
@@ -214,6 +259,10 @@ fn update_key_allowed(key) {
         "verify_on_launch" => true,
         "ui_instance_view" => true,
         "ui_group_instances" => true,
+        "ui_theme" => true,
+        "ui_accent" => true,
+        "ui_watermark" => true,
+        "ui_transparency" => true,
         _ => false,
     }
 }

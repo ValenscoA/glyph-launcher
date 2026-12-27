@@ -1,9 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-  <rect x="4" y="4" width="120" height="120" rx="26" fill="#211f27"/>
-  <path d="M64 20 L104 42 L104 86 L64 108 L24 86 L24 42 Z" fill="#342d42"/>
-  <path d="M64 20 L104 42 L64 64 L24 42 Z" fill="#c3a5f4"/>
-  <path d="M24 42 L64 64 L64 108 L24 86 Z" fill="#6a5594"/>
-  <path d="M104 42 L64 64 L64 108 L104 86 Z" fill="#9275c2"/>
-  <path d="M64 64 L82 54 L82 76 L64 86 L46 76 L46 54 Z" fill="#18131f"/>
-  <path d="M59 55 L76 65 L59 75 Z" fill="#eee4ff"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#332744"/><stop offset="1" stop-color="#1c1426"/></linearGradient>
+    <linearGradient id="face" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e2ccff"/><stop offset="1" stop-color="#a57aef"/></linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#bg)"/>
+  <rect x="13" y="13" width="38" height="38" rx="10" fill="url(#face)"/>
+  <path d="M32 16 L36 27 L48 27 L38.5 34 L42 45 L32 38 L22 45 L25.5 34 L16 27 L28 27 Z" fill="#4b2f80" opacity="0.55"/>
+  <rect x="22" y="31" width="6" height="6" rx="1.5" fill="#231638"/>
+  <rect x="36" y="31" width="6" height="6" rx="1.5" fill="#231638"/>
+  <rect x="25" y="43" width="14" height="3" rx="1.5" fill="#231638"/>
+  <rect x="22" y="31" width="2" height="2" fill="#f4eaff" opacity="0.85"/>
+  <rect x="36" y="31" width="2" height="2" fill="#f4eaff" opacity="0.85"/>
 </svg>

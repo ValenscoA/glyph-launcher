@@ -3,6 +3,7 @@ use crate::util;
 use glyph::fs;
 use glyph::keyring;
 use glyph::log;
+use glyph::net;
 use glyph::platform;
 
 fn keyring_service() {
@@ -15,6 +16,73 @@ fn keyring_account(uuid) {
 
 pub fn accounts_path(data_dir) {
     fs::join_path(data_dir, "accounts.json")
+}
+
+pub fn avatar_cache_path(data_dir, uuid) {
+    let valid = glyph::util::regex_is_match("^[0-9a-f]{32}$", uuid)?;
+    if !valid {
+        return Ok("");
+    }
+    Ok(fs::join_path(fs::join_path(data_dir, "cache/avatars"), `${uuid}.png`))
+}
+
+pub fn cached_avatar(data_dir, uuid) {
+    let path = avatar_cache_path(data_dir, uuid)?;
+    if path == "" || !fs::is_file(path.clone()) {
+        return Ok("");
+    }
+    match fs::file_size(path.clone()) {
+        Ok(size) => {
+            if size > 0 {
+                return Ok(path);
+            }
+        }
+        Err(_) => {}
+    }
+    Ok("")
+}
+
+pub async fn cache_account_avatars(data_dir, force) {
+    let store = load_store(data_dir.clone())?;
+    let accounts = util::req_vec(store, "accounts")?;
+    let cached_count = 0;
+    let failed_count = 0;
+    let cache_dir = fs::join_path(data_dir.clone(), "cache/avatars");
+    for entry in accounts {
+        let skin_url = match util::opt_str(entry.clone(), "skin_url") {
+            Some(value) => value,
+            None => "",
+        };
+        if skin_url == "" {
+            continue;
+        }
+        let uuid = util::req_str(entry, "uuid")?;
+        let destination = avatar_cache_path(data_dir.clone(), uuid.clone())?;
+        if destination == "" {
+            failed_count += 1;
+            continue;
+        }
+        if !force && cached_avatar(data_dir.clone(), uuid)? != "" {
+            cached_count += 1;
+            continue;
+        }
+        let valid = (skin_url.starts_with("https://") || skin_url.starts_with("http://")) && skin_url.len() <= 2048;
+        if !valid || skin_url.contains("\n") || skin_url.contains("\r") || skin_url.contains("\0") {
+            failed_count += 1;
+            continue;
+        }
+        fs::create_dir_all(cache_dir.clone())?;
+        match net::cache_asset(skin_url, destination, 2097152, 10).await {
+            Ok(_) => {
+                cached_count += 1;
+            }
+            Err(error) => {
+                log::warn(`failed to cache account avatar: ${error}`);
+                failed_count += 1;
+            }
+        }
+    }
+    Ok(#{"cached": cached_count, "failed": failed_count})
 }
 
 fn empty_store() {
@@ -294,8 +362,16 @@ fn mark_reauth(data_dir, uuid) {
 
 pub fn save_authenticated(data_dir, store, client_id, chain) {
     let profile = chain["profile"];
-    let uuid = util::req_str(profile, "id")?;
-    let name = util::req_str(profile, "name")?;
+    let uuid = util::req_str(profile.clone(), "id")?;
+    let name = util::req_str(profile.clone(), "name")?;
+    let skin_url = match util::opt_str(profile.clone(), "skin_url") {
+        Some(value) => value,
+        None => "",
+    };
+    let skin_variant = match util::opt_str(profile, "skin_variant") {
+        Some(value) => value,
+        None => "",
+    };
     let now = platform::now_unix();
     let added_at = now;
     let accounts = util::req_vec(store, "accounts")?;
@@ -319,6 +395,8 @@ pub fn save_authenticated(data_dir, store, client_id, chain) {
         "owned_minecraft": chain["owned_minecraft"],
         "needs_reauth": false,
         "added_at": added_at,
+        "skin_url": skin_url,
+        "skin_variant": skin_variant,
     };
     let payload = #{
         "schema": 1,
@@ -402,13 +480,37 @@ pub async fn resolve_session(data_dir, config, account) {
     save_session(uuid, payload)?;
     let store = load_store(data_dir)?;
     let existing = find_account(store.clone(), uuid.clone())?;
-    let added_at = match util::opt_i64(existing, "added_at") {
+    let added_at = match util::opt_i64(existing.clone(), "added_at") {
         Some(value) => value,
         None => platform::now_unix(),
     };
+    let refreshed_skin = match util::opt_str(profile.clone(), "skin_url") {
+        Some(value) => value,
+        None => "",
+    };
+    let skin_url = if refreshed_skin != "" {
+        refreshed_skin
+    } else {
+        match util::opt_str(existing.clone(), "skin_url") {
+            Some(value) => value,
+            None => "",
+        }
+    };
+    let refreshed_variant = match util::opt_str(profile, "skin_variant") {
+        Some(value) => value,
+        None => "",
+    };
+    let skin_variant = if refreshed_variant != "" {
+        refreshed_variant
+    } else {
+        match util::opt_str(existing, "skin_variant") {
+            Some(value) => value,
+            None => "",
+        }
+    };
     let updated_account = #{
         "uuid": uuid,
-        "name": util::req_str(profile, "name")?,
+        "name": util::req_str(chain["profile"].clone(), "name")?,
         "xuid": chain["xuid"],
         "user_type": "msa",
         "client_id": client_id,
@@ -416,6 +518,8 @@ pub async fn resolve_session(data_dir, config, account) {
         "owned_minecraft": chain["owned_minecraft"],
         "needs_reauth": false,
         "added_at": added_at,
+        "skin_url": skin_url,
+        "skin_variant": skin_variant,
     };
     let updated_store = replace_account(store, updated_account.clone())?;
     save_store(data_dir, updated_store)?;

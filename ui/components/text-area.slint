@@ -1,4 +1,4 @@
-// Compact themed multi-line text area. GPL-3.0-only.
+// Themeable multi-line text area. GPL-3.0-only.
 import { Theme } from "../theme.slint";
 
 export component TextArea inherits Rectangle {
@@ -8,29 +8,29 @@ export component TextArea inherits Rectangle {
     in property <bool> read-only: false;
     in property <bool> enabled: true;
     in property <bool> monospace: true;
-    in property <length> area-height: 92px;
+    in property <length> area-height: 108px;
 
     callback edited(value: string);
 
     height: root.area-height;
     min-width: 120px;
     horizontal-stretch: 1;
-    border-radius: 8px;
+    border-radius: Theme.radius-sm;
     border-width: 1px;
     border-color: !root.enabled ? Theme.border.with-alpha(0.5)
-        : input.has-focus ? Theme.accent.with-alpha(0.7)
+        : input.has-focus ? Theme.accent.with-alpha(0.85)
         : Theme.border;
     background: !root.enabled ? Theme.bg-input.with-alpha(0.6)
         : input.has-focus ? Theme.bg-input-focus
         : Theme.bg-input;
 
-    animate border-color { duration: 110ms; easing: ease-out; }
+    animate border-color { duration: 130ms; easing: ease-out; }
 
     input := TextInput {
-        x: 10px;
-        y: 8px;
-        width: parent.width - 20px;
-        height: parent.height - 16px;
+        x: 12px;
+        y: 10px;
+        width: parent.width - 24px;
+        height: parent.height - 20px;
         enabled: root.enabled;
         read-only: root.read-only;
         single-line: false;
@@ -40,7 +40,7 @@ export component TextArea inherits Rectangle {
         selection-background-color: Theme.accent;
         selection-foreground-color: Theme.text-on-accent;
         font-family: root.monospace ? Theme.font-mono : Theme.font-ui;
-        font-size: 12px;
+        font-size: Theme.font-size-body;
         vertical-alignment: top;
         edited => {
             root.edited(input.text);
@@ -48,13 +48,13 @@ export component TextArea inherits Rectangle {
     }
 
     if root.text == "" && root.placeholder != "" : Text {
-        x: 11px;
-        y: 9px;
-        width: parent.width - 22px;
-        height: parent.height - 18px;
+        x: 13px;
+        y: 11px;
+        width: parent.width - 26px;
+        height: parent.height - 22px;
         text: root.placeholder;
         color: Theme.text-faint;
-        font-size: 11px;
+        font-size: Theme.font-size-body;
         font-family: root.monospace ? Theme.font-mono : Theme.font-ui;
         vertical-alignment: top;
         wrap: word-wrap;

@@ -10,10 +10,10 @@ export component TextButton inherits Rectangle {
     in property <bool> danger: false;
     in property <bool> ghost: false;
     in property <bool> enabled: true;
-    in property <length> button-height: 34px;
+    in property <length> button-height: 38px;
     in property <length> min-button-width: 0px;
-    in property <length> icon-size: 15px;
-    in property <length> button-radius: 9px;
+    in property <length> icon-size: 16px;
+    in property <length> button-radius: Theme.radius-md;
 
     callback clicked();
 
@@ -22,7 +22,7 @@ export component TextButton inherits Rectangle {
     border-radius: root.button-radius;
     border-width: 1px;
     border-color: root.primary ? transparent
-        : root.danger ? Theme.danger.with-alpha(touch.has-hover ? 0.65 : 0.35)
+        : root.danger ? Theme.danger.with-alpha(touch.has-hover ? 0.65 : 0.38)
         : touch.has-hover ? Theme.border-strong
         : Theme.border;
     background: !root.enabled ? Theme.bg-elevated.with-alpha(0.45)
@@ -32,9 +32,12 @@ export component TextButton inherits Rectangle {
         : touch.pressed ? Theme.bg-pressed
         : touch.has-hover ? Theme.bg-elevated-hover
         : Theme.bg-elevated;
+    drop-shadow-blur: root.primary && root.enabled ? 12px : 0px;
+    drop-shadow-color: Theme.accent.with-alpha(root.primary && root.enabled ? 0.22 : 0.0);
+    drop-shadow-offset-y: root.primary && root.enabled ? 3px : 0px;
 
-    animate background { duration: 110ms; easing: ease-out; }
-    animate border-color { duration: 110ms; easing: ease-out; }
+    animate background { duration: 130ms; easing: ease-out; }
+    animate border-color { duration: 130ms; easing: ease-out; }
 
     accessible-role: button;
     accessible-label: root.label;
@@ -63,7 +66,7 @@ export component TextButton inherits Rectangle {
         height: 100%;
         border-radius: root.button-radius;
         border-width: 1px;
-        border-color: Theme.accent.with-alpha(0.8);
+        border-color: Theme.accent.with-alpha(0.9);
         background: transparent;
     }
 
@@ -72,9 +75,9 @@ export component TextButton inherits Rectangle {
         y: 0;
         width: 100%;
         height: 100%;
-        padding-left: 13px;
-        padding-right: 13px;
-        spacing: 7px;
+        padding-left: 15px;
+        padding-right: 15px;
+        spacing: 8px;
         alignment: center;
         cross-axis-alignment: center;
 
@@ -94,7 +97,7 @@ export component TextButton inherits Rectangle {
                 : root.primary ? Theme.text-on-accent
                 : root.danger ? Theme.danger
                 : Theme.text;
-            font-size: 12px;
+            font-size: Theme.font-size-body;
             font-weight: root.primary ? 700 : 500;
             vertical-alignment: center;
             horizontal-alignment: center;

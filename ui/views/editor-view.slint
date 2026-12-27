@@ -1,8 +1,9 @@
 // Dedicated instance editor with sidebar, log console, version info, and settings. GPL-3.0-only.
 import { Theme } from "../theme.slint";
-import { LogLineItem, JavaItem, InstanceItem } from "../types.slint";
+import { LogLineItem, JavaItem } from "../types.slint";
 import { GlyphIcon } from "../components/icon.slint";
 import { IconButton } from "../components/icon-button.slint";
+import { InstanceIcon } from "../components/instance-icon.slint";
 import { LaunchButton } from "../components/launch-button.slint";
 import { NavItem } from "../components/nav-item.slint";
 import { LogViewer } from "../components/log-viewer.slint";
@@ -10,6 +11,7 @@ import { TextButton } from "../components/text-button.slint";
 import { TextField } from "../components/text-field.slint";
 import { TextArea } from "../components/text-area.slint";
 import { ScrollArea } from "../components/scroll-area.slint";
+import { IconPicker } from "../components/icon-picker.slint";
 
 export component EditorView inherits Rectangle {
     in property <bool> has-selection: false;
@@ -30,6 +32,7 @@ export component EditorView inherits Rectangle {
     in-out property <string> instance-jvm-args: "";
     in-out property <string> instance-window-width: "0";
     in-out property <string> instance-window-height: "0";
+    in-out property <string> instance-icon: "auto";
     in property <[JavaItem]> java-list;
 
     in-out property <[LogLineItem]> log-lines;
@@ -71,128 +74,188 @@ export component EditorView inherits Rectangle {
         padding: 0px;
         spacing: 0px;
 
-        // Narrow editor navigation sidebar.
+        // Editor navigation sidebar.
         Rectangle {
-            width: 190px;
+            width: Theme.sidebar-width;
             background: Theme.bg-sidebar;
 
             VerticalLayout {
-                padding-left: 8px;
-                padding-right: 8px;
-                padding-top: 10px;
-                padding-bottom: 10px;
-                spacing: 3px;
+                x: 0;
+                y: 0;
+                width: 100%;
+                height: 100%;
+                padding: 0px;
+                spacing: 0px;
 
-                NavItem {
-                    label: "Minecraft Log";
-                    icon: "terminal";
-                    active: root.section == "log";
-                    clicked => { root.section-requested("log"); }
-                }
-                NavItem {
-                    label: "Version";
-                    icon: "layers";
-                    active: root.section == "version";
-                    clicked => { root.section-requested("version"); }
-                }
-                NavItem {
-                    label: "Modrinth";
-                    icon: "globe";
-                    disabled: true;
-                    badge: "planned";
-                    tooltip: "Modrinth integration is planned";
-                }
-                NavItem {
-                    label: "Mods";
-                    icon: "puzzle";
-                    disabled: true;
-                    badge: "planned";
-                    tooltip: "Mod loader management is planned";
-                }
-                NavItem {
-                    label: "Resource Packs";
-                    icon: "palette";
-                    disabled: true;
-                    badge: "planned";
-                    tooltip: "Resource pack management is planned";
-                }
-                NavItem {
-                    label: "Shader Packs";
-                    icon: "sparkles";
-                    disabled: true;
-                    badge: "planned";
-                    tooltip: "Shader pack management is planned";
-                }
-                NavItem {
-                    label: "Notes";
-                    icon: "note";
-                    disabled: true;
-                    badge: "planned";
-                    tooltip: "Instance notes are planned";
-                }
-                NavItem {
-                    label: "Worlds";
-                    icon: "world";
-                    disabled: true;
-                    badge: "planned";
-                    tooltip: "World management is planned";
-                }
-                NavItem {
-                    label: "Servers";
-                    icon: "server";
-                    disabled: true;
-                    badge: "planned";
-                    tooltip: "Server list management is planned";
-                }
-                NavItem {
-                    label: "Screenshots";
-                    icon: "camera";
-                    disabled: true;
-                    badge: "planned";
-                    tooltip: "Screenshot management is planned";
-                }
-                NavItem {
-                    label: "Settings";
-                    icon: "gear";
-                    active: root.section == "settings";
-                    clicked => { root.section-requested("settings"); }
-                }
-                NavItem {
-                    label: "Other Logs";
-                    icon: "document";
-                    disabled: true;
-                    badge: "planned";
-                    tooltip: "Additional log files are not implemented yet";
-                }
-
-                Rectangle { vertical-stretch: 1; background: transparent; }
-
-                if root.has-selection : Rectangle {
-                    height: 54px;
-                    border-radius: 9px;
-                    background: Theme.bg-elevated.with-alpha(0.5);
-                    border-width: 1px;
-                    border-color: Theme.border;
+                ScrollArea {
+                    vertical-stretch: 1;
+                    vertical-scrollbar-policy: ScrollBarPolicy.as-needed;
+                    horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
 
                     VerticalLayout {
-                        padding-left: 10px;
-                        padding-right: 10px;
-                        padding-top: 8px;
+                        width: max(parent.width, 180px);
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        padding-top: 10px;
                         padding-bottom: 8px;
-                        spacing: 2px;
-                        alignment: center;
+                        spacing: 3px;
+
                         Text {
-                            text: root.instance-name;
-                            color: Theme.text;
-                            font-size: 11px;
-                            font-weight: 600;
-                            overflow: elide;
-                        }
-                        Text {
-                            text: "Minecraft " + root.version-id;
+                            text: "INSTANCE";
                             color: Theme.text-faint;
-                            font-size: 9px;
-                            overflow: elide;
+                            font-size: 12px;
+                            font-weight: 700;
+                            height: 20px;
+                            vertical-alignment: center;
+                        }
+                        NavItem {
+                            label: "Minecraft Log";
+                            icon: "terminal";
+                            active: root.section == "log";
+                            clicked => { root.section-requested("log"); }
+                        }
+                        NavItem {
+                            label: "Version";
+                            icon: "layers";
+                            active: root.section == "version";
+                            clicked => { root.section-requested("version"); }
+                        }
+                        NavItem {
+                            label: "Settings";
+                            icon: "gear";
+                            active: root.section == "settings";
+                            clicked => { root.section-requested("settings"); }
+                        }
+
+                        Rectangle { height: 8px; background: transparent; }
+                        Text {
+                            text: "CONTENT";
+                            color: Theme.text-faint;
+                            font-size: 12px;
+                            font-weight: 700;
+                            height: 20px;
+                            vertical-alignment: center;
+                        }
+                        NavItem {
+                            label: "Modrinth";
+                            icon: "globe";
+                            disabled: true;
+                            badge: "planned";
+                            tooltip: "Modrinth integration is planned";
+                        }
+                        NavItem {
+                            label: "Mods";
+                            icon: "puzzle";
+                            disabled: true;
+                            badge: "planned";
+                            tooltip: "Mod loader management is planned";
+                        }
+                        NavItem {
+                            label: "Resource Packs";
+                            icon: "palette";
+                            disabled: true;
+                            badge: "planned";
+                            tooltip: "Resource pack management is planned";
+                        }
+                        NavItem {
+                            label: "Shader Packs";
+                            icon: "sparkles";
+                            disabled: true;
+                            badge: "planned";
+                            tooltip: "Shader pack management is planned";
+                        }
+                        NavItem {
+                            label: "Notes";
+                            icon: "note";
+                            disabled: true;
+                            badge: "planned";
+                            tooltip: "Instance notes are planned";
+                        }
+                        NavItem {
+                            label: "Worlds";
+                            icon: "world";
+                            disabled: true;
+                            badge: "planned";
+                            tooltip: "World management is planned";
+                        }
+                        NavItem {
+                            label: "Servers";
+                            icon: "server";
+                            disabled: true;
+                            badge: "planned";
+                            tooltip: "Server list management is planned";
+                        }
+                        NavItem {
+                            label: "Screenshots";
+                            icon: "camera";
+                            disabled: true;
+                            badge: "planned";
+                            tooltip: "Screenshot management is planned";
+                        }
+
+                        Rectangle { height: 8px; background: transparent; }
+                        Text {
+                            text: "MANAGE";
+                            color: Theme.text-faint;
+                            font-size: 12px;
+                            font-weight: 700;
+                            height: 20px;
+                            vertical-alignment: center;
+                        }
+                        NavItem {
+                            label: "Other Logs";
+                            icon: "document";
+                            disabled: true;
+                            badge: "planned";
+                            tooltip: "Additional log files are not implemented yet";
+                        }
+                    }
+                }
+
+                if root.has-selection : Rectangle {
+                    height: 78px;
+                    background: transparent;
+
+                    Rectangle {
+                        x: 12px;
+                        y: 6px;
+                        width: parent.width - 24px;
+                        height: 66px;
+                        border-radius: Theme.radius-md;
+                        background: Theme.bg-elevated.with-alpha(0.55);
+                        border-width: 1px;
+                        border-color: Theme.border;
+
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 10px;
+                            cross-axis-alignment: center;
+
+                            InstanceIcon {
+                                icon-size: 36px;
+                                variant: root.icon-variant;
+                            }
+
+                            VerticalLayout {
+                                spacing: 2px;
+                                alignment: center;
+                                horizontal-stretch: 1;
+
+                                Text {
+                                    text: root.instance-name;
+                                    color: Theme.text;
+                                    font-size: Theme.font-size-body;
+                                    font-weight: 600;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: root.loader;
+                                    color: Theme.text-muted;
+                                    font-size: 11px;
+                                    overflow: elide;
+                                }
+                            }
                         }
                     }
                 }
@@ -221,13 +284,19 @@ export component EditorView inherits Rectangle {
                 spacing: 0px;
 
                 Rectangle {
-                    height: 68px;
+                    height: 72px;
                     background: Theme.bg-editor;
 
                     HorizontalLayout {
-                        padding-left: 24px;
-                        padding-right: 18px;
-                        spacing: 10px;
+                        padding-left: 28px;
+                        padding-right: 20px;
+                        spacing: 12px;
+                        cross-axis-alignment: center;
+
+                        if root.has-selection : InstanceIcon {
+                            icon-size: 40px;
+                            variant: root.icon-variant;
+                        }
 
                         VerticalLayout {
                             spacing: 2px;
@@ -237,7 +306,7 @@ export component EditorView inherits Rectangle {
                             Text {
                                 text: root.has-selection ? root.instance-name : "Instance Editor";
                                 color: Theme.text;
-                                font-size: 16px;
+                                font-size: 20px;
                                 font-weight: 700;
                                 overflow: elide;
                             }
@@ -247,13 +316,13 @@ export component EditorView inherits Rectangle {
                                     : root.section == "settings" ? "Instance settings"
                                     : "Instance Editor";
                                 color: Theme.text-muted;
-                                font-size: 10px;
+                                font-size: Theme.font-size-caption;
                                 overflow: elide;
                             }
                         }
 
                         if root.has-selection : LaunchButton {
-                            button-size: 34px;
+                            button-size: 40px;
                             label: "Launch " + root.instance-name;
                             tooltip: "Launch " + root.instance-name;
                             enabled: !root.busy && !root.launching;
@@ -264,8 +333,9 @@ export component EditorView inherits Rectangle {
                             icon: "stop";
                             label: "Stop Instance";
                             tooltip: "Stop the running Minecraft process";
-                            button-size: 34px;
-                            icon-size: 14px;
+                            button-size: 38px;
+                            icon-size: 18px;
+                            button-radius: 19px;
                             danger: true;
                             show-background: true;
                             clicked => { root.stop-requested(); }
@@ -275,8 +345,9 @@ export component EditorView inherits Rectangle {
                             icon: "close";
                             label: "Close Instance Editor";
                             tooltip: "Back to library";
-                            button-size: 32px;
-                            icon-size: 15px;
+                            button-size: 36px;
+                            icon-size: 18px;
+                            button-radius: 18px;
                             show-background: true;
                             clicked => { root.close-requested(); }
                         }
@@ -294,10 +365,10 @@ export component EditorView inherits Rectangle {
                 // Minecraft Log
                 if root.section == "log" : VerticalLayout {
                     vertical-stretch: 1;
-                    padding-left: 22px;
-                    padding-right: 22px;
-                    padding-top: 16px;
-                    padding-bottom: 18px;
+                    padding-left: 24px;
+                    padding-right: 24px;
+                    padding-top: 18px;
+                    padding-bottom: 20px;
 
                     LogViewer {
                         vertical-stretch: 1;
@@ -329,10 +400,10 @@ export component EditorView inherits Rectangle {
                 // Version
                 if root.section == "version" : VerticalLayout {
                     vertical-stretch: 1;
-                    padding-left: 26px;
-                    padding-right: 26px;
-                    padding-top: 22px;
-                    padding-bottom: 22px;
+                    padding-left: 30px;
+                    padding-right: 30px;
+                    padding-top: 26px;
+                    padding-bottom: 24px;
 
                     ScrollArea {
                         vertical-stretch: 1;
@@ -340,52 +411,54 @@ export component EditorView inherits Rectangle {
                         horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
 
                         VerticalLayout {
-                            width: max(parent.width, 360px);
+                            width: min(parent.width, 820px);
                             padding-right: 12px;
-                            spacing: 14px;
+                            spacing: 18px;
                             alignment: start;
 
                             Rectangle {
-                                height: 74px;
-                                border-radius: 11px;
+                                height: 92px;
+                                border-radius: Theme.radius-lg;
                                 background: Theme.bg-panel;
                                 border-width: 1px;
                                 border-color: Theme.border;
 
                                 HorizontalLayout {
-                                    padding-left: 16px;
-                                    padding-right: 16px;
+                                    padding-left: 18px;
+                                    padding-right: 18px;
                                     padding-top: 14px;
                                     padding-bottom: 14px;
-                                    spacing: 12px;
+                                    spacing: 14px;
+                                    cross-axis-alignment: center;
 
-                                    GlyphIcon {
-                                        size: 26px;
-                                        name: "layers";
-                                        tint: Theme.accent;
+                                    InstanceIcon {
+                                        icon-size: 54px;
+                                        variant: root.icon-variant;
                                     }
 
                                     VerticalLayout {
-                                        spacing: 3px;
+                                        spacing: 4px;
                                         alignment: center;
                                         horizontal-stretch: 1;
+
                                         Text {
                                             text: "Minecraft " + root.version-id;
                                             color: Theme.text;
-                                            font-size: 14px;
-                                            font-weight: 600;
+                                            font-size: 17px;
+                                            font-weight: 700;
                                         }
                                         Text {
                                             text: root.loader + " · " + root.version-type + " · Java " + root.java-required;
                                             color: Theme.text-muted;
-                                            font-size: 10px;
+                                            font-size: Theme.font-size-caption;
                                         }
                                     }
 
                                     TextButton {
                                         label: "Verify Files";
                                         icon: "shield";
-                                        min-button-width: 118px;
+                                        button-height: 40px;
+                                        min-button-width: 136px;
                                         enabled: !root.busy;
                                         clicked => { root.verify-requested(); }
                                     }
@@ -395,67 +468,67 @@ export component EditorView inherits Rectangle {
                             Text {
                                 text: "Version Details";
                                 color: Theme.text;
-                                font-size: 12px;
+                                font-size: Theme.font-size-section;
                                 font-weight: 600;
                             }
 
                             Rectangle {
-                                border-radius: 10px;
+                                border-radius: Theme.radius-lg;
                                 background: Theme.bg-panel;
                                 border-width: 1px;
                                 border-color: Theme.border;
 
                                 VerticalLayout {
-                                    padding-left: 16px;
-                                    padding-right: 16px;
-                                    padding-top: 4px;
-                                    padding-bottom: 4px;
+                                    padding-left: 18px;
+                                    padding-right: 18px;
+                                    padding-top: 6px;
+                                    padding-bottom: 6px;
 
                                     Rectangle {
-                                        height: 38px;
+                                        height: 44px;
                                         HorizontalLayout {
-                                            Text { text: "Version ID"; color: Theme.text-muted; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; }
-                                            Text { text: root.version-id; color: Theme.text; font-size: 11px; vertical-alignment: center; }
+                                            Text { text: "Version ID"; color: Theme.text-muted; font-size: Theme.font-size-body; vertical-alignment: center; horizontal-stretch: 1; }
+                                            Text { text: root.version-id; color: Theme.text; font-size: Theme.font-size-body; font-weight: 500; vertical-alignment: center; }
                                         }
                                     }
                                     Rectangle { height: 1px; background: Theme.divider; }
                                     Rectangle {
-                                        height: 38px;
+                                        height: 44px;
                                         HorizontalLayout {
-                                            Text { text: "Version Type"; color: Theme.text-muted; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; }
-                                            Text { text: root.version-type; color: Theme.text; font-size: 11px; vertical-alignment: center; }
+                                            Text { text: "Version Type"; color: Theme.text-muted; font-size: Theme.font-size-body; vertical-alignment: center; horizontal-stretch: 1; }
+                                            Text { text: root.version-type; color: Theme.text; font-size: Theme.font-size-body; font-weight: 500; vertical-alignment: center; }
                                         }
                                     }
                                     Rectangle { height: 1px; background: Theme.divider; }
                                     Rectangle {
-                                        height: 38px;
+                                        height: 44px;
                                         HorizontalLayout {
-                                            Text { text: "Loader"; color: Theme.text-muted; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; }
-                                            Text { text: root.loader; color: Theme.text; font-size: 11px; vertical-alignment: center; }
+                                            Text { text: "Loader"; color: Theme.text-muted; font-size: Theme.font-size-body; vertical-alignment: center; horizontal-stretch: 1; }
+                                            Text { text: root.loader; color: Theme.text; font-size: Theme.font-size-body; font-weight: 500; vertical-alignment: center; }
                                         }
                                     }
                                     Rectangle { height: 1px; background: Theme.divider; }
                                     Rectangle {
-                                        height: 38px;
+                                        height: 44px;
                                         HorizontalLayout {
-                                            Text { text: "Main Class"; color: Theme.text-muted; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; }
-                                            Text { text: root.main-class; color: Theme.text; font-size: 11px; vertical-alignment: center; overflow: elide; }
+                                            Text { text: "Main Class"; color: Theme.text-muted; font-size: Theme.font-size-body; vertical-alignment: center; horizontal-stretch: 1; }
+                                            Text { text: root.main-class; color: Theme.text; font-size: Theme.font-size-body; font-weight: 500; vertical-alignment: center; overflow: elide; }
                                         }
                                     }
                                     Rectangle { height: 1px; background: Theme.divider; }
                                     Rectangle {
-                                        height: 38px;
+                                        height: 44px;
                                         HorizontalLayout {
-                                            Text { text: "Required Java"; color: Theme.text-muted; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; }
-                                            Text { text: "Java " + root.java-required; color: Theme.text; font-size: 11px; vertical-alignment: center; }
+                                            Text { text: "Required Java"; color: Theme.text-muted; font-size: Theme.font-size-body; vertical-alignment: center; horizontal-stretch: 1; }
+                                            Text { text: "Java " + root.java-required; color: Theme.text; font-size: Theme.font-size-body; font-weight: 500; vertical-alignment: center; }
                                         }
                                     }
                                     Rectangle { height: 1px; background: Theme.divider; }
                                     Rectangle {
-                                        height: 38px;
+                                        height: 44px;
                                         HorizontalLayout {
-                                            Text { text: "Asset Index"; color: Theme.text-muted; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; }
-                                            Text { text: root.assets-index-id == "" ? "Default" : root.assets-index-id; color: Theme.text; font-size: 11px; vertical-alignment: center; }
+                                            Text { text: "Asset Index"; color: Theme.text-muted; font-size: Theme.font-size-body; vertical-alignment: center; horizontal-stretch: 1; }
+                                            Text { text: root.assets-index-id == "" ? "Default" : root.assets-index-id; color: Theme.text; font-size: Theme.font-size-body; font-weight: 500; vertical-alignment: center; }
                                         }
                                     }
                                 }
@@ -464,22 +537,37 @@ export component EditorView inherits Rectangle {
                             Text {
                                 text: "Verification Status";
                                 color: Theme.text;
-                                font-size: 12px;
+                                font-size: Theme.font-size-section;
                                 font-weight: 600;
                             }
 
-                            Text {
-                                text: root.status-text;
-                                color: Theme.text-muted;
-                                font-size: 11px;
-                                wrap: word-wrap;
-                            }
+                            Rectangle {
+                                border-radius: Theme.radius-lg;
+                                background: Theme.bg-elevated.with-alpha(0.48);
+                                border-width: 1px;
+                                border-color: Theme.border;
 
-                            if root.last-played-text != "" : Text {
-                                text: root.last-played-text + (root.playtime-text != "" ? " · " + root.playtime-text : "");
-                                color: Theme.text-faint;
-                                font-size: 10px;
-                                wrap: word-wrap;
+                                VerticalLayout {
+                                    padding-left: 18px;
+                                    padding-right: 18px;
+                                    padding-top: 14px;
+                                    padding-bottom: 14px;
+                                    spacing: 5px;
+
+                                    Text {
+                                        text: root.status-text;
+                                        color: Theme.text;
+                                        font-size: Theme.font-size-body;
+                                        wrap: word-wrap;
+                                    }
+
+                                    if root.last-played-text != "" : Text {
+                                        text: root.last-played-text + (root.playtime-text != "" ? " · " + root.playtime-text : "");
+                                        color: Theme.text-muted;
+                                        font-size: Theme.font-size-caption;
+                                        wrap: word-wrap;
+                                    }
+                                }
                             }
                         }
                     }
@@ -488,10 +576,11 @@ export component EditorView inherits Rectangle {
                 // Instance Settings
                 if root.section == "settings" : VerticalLayout {
                     vertical-stretch: 1;
-                    padding-left: 26px;
-                    padding-right: 26px;
-                    padding-top: 22px;
-                    padding-bottom: 22px;
+                    padding-left: 30px;
+                    padding-right: 30px;
+                    padding-top: 24px;
+                    padding-bottom: 20px;
+                    spacing: 14px;
 
                     ScrollArea {
                         vertical-stretch: 1;
@@ -499,97 +588,140 @@ export component EditorView inherits Rectangle {
                         horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
 
                         VerticalLayout {
-                            width: max(parent.width, 380px);
+                            width: min(parent.width, 760px);
                             padding-right: 12px;
-                            spacing: 12px;
+                            spacing: 24px;
                             alignment: start;
 
-                            Text {
-                                text: "Java Runtime";
-                                color: Theme.text;
-                                font-size: 13px;
-                                font-weight: 600;
-                            }
-
-                            Text {
-                                text: "Leave empty to use the global override or automatic Java discovery. Required Java: " + root.java-required + ".";
-                                color: Theme.text-muted;
-                                font-size: 10px;
-                                wrap: word-wrap;
-                            }
-
-                            HorizontalLayout {
+                            // Instance Icon
+                            VerticalLayout {
                                 spacing: 8px;
+                                alignment: start;
 
-                                TextField {
-                                    horizontal-stretch: 1;
-                                    placeholder: "Automatic Java selection";
-                                    label: "Instance Java Path";
-                                    monospace: true;
-                                    text <=> root.instance-java-path;
+                                Text {
+                                    text: "Instance Icon";
+                                    color: Theme.text;
+                                    font-size: Theme.font-size-section;
+                                    font-weight: 600;
                                 }
-
-                                TextButton {
-                                    label: "Auto";
-                                    button-height: 34px;
-                                    min-button-width: 70px;
-                                    tooltip: "Clear the per-instance Java override";
-                                    clicked => { root.instance-java-path = ""; }
+                                Text {
+                                    text: "Choose a custom icon or keep automatic artwork based on the version type and loader.";
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-size-caption;
+                                    wrap: word-wrap;
                                 }
-                            }
-
-                            if root.java-list.length > 0 : Rectangle {
-                                height: 154px;
-                                border-radius: 9px;
-                                background: Theme.bg-panel;
-                                border-width: 1px;
-                                border-color: Theme.border;
-
-                                ScrollArea {
-                                    vertical-stretch: 1;
-                                    vertical-scrollbar-policy: ScrollBarPolicy.as-needed;
-                                    horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+                                Rectangle {
+                                    border-radius: Theme.radius-lg;
+                                    background: Theme.bg-panel;
+                                    border-width: 1px;
+                                    border-color: Theme.border;
+                                    height: 184px;
 
                                     VerticalLayout {
-                                        width: 100%;
-                                        padding: 4px;
-                                        alignment: start;
+                                        padding-left: 14px;
+                                        padding-right: 14px;
+                                        padding-top: 14px;
+                                        padding-bottom: 12px;
 
-                                        for java in root.java-list : Rectangle {
-                                            height: 34px;
-                                            border-radius: 6px;
-                                            background: root.instance-java-path == java.path ? Theme.accent.with-alpha(0.13)
-                                                : java-touch.has-hover ? Theme.bg-elevated-hover : transparent;
-                                            accessible-role: button;
-                                            accessible-label: "Use Java " + java.major + " for this instance";
-                                            accessible-action-default => { root.instance-java-path = java.path; }
-                                            java-touch := TouchArea {
-                                                width: 100%;
-                                                height: 100%;
-                                                mouse-cursor: pointer;
-                                                clicked => { root.instance-java-path = java.path; }
-                                            }
-                                            Text {
-                                                x: 10px;
-                                                y: 0;
-                                                width: 70px;
-                                                height: parent.height;
-                                                text: "Java " + java.major;
-                                                color: root.instance-java-path == java.path ? Theme.accent : Theme.text;
-                                                font-size: 11px;
-                                                font-weight: 600;
-                                                vertical-alignment: center;
-                                            }
-                                            Text {
-                                                x: 78px;
-                                                y: 0;
-                                                width: parent.width - 100px;
-                                                height: parent.height;
-                                                text: java.version + " · " + (java.vendor == "" ? "Unknown vendor" : java.vendor) + " · " + java.arch;
-                                                color: Theme.text-muted;
-                                                font-size: 10px;
-                                                vertical-alignment: center;
-                                                overflow: elide;
+                                        IconPicker {
+                                            selected <=> root.instance-icon;
+                                            automatic-variant: root.icon-variant;
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Java Runtime
+                            VerticalLayout {
+                                spacing: 8px;
+                                alignment: start;
+
+                                Text {
+                                    text: "Java Runtime";
+                                    color: Theme.text;
+                                    font-size: Theme.font-size-section;
+                                    font-weight: 600;
+                                }
+                                Text {
+                                    text: "Leave empty to use the global override or automatic Java discovery. Required Java: " + root.java-required + ".";
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-size-caption;
+                                    wrap: word-wrap;
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 10px;
+
+                                    TextField {
+                                        horizontal-stretch: 1;
+                                        placeholder: "Automatic Java selection";
+                                        label: "Instance Java Path";
+                                        monospace: true;
+                                        text <=> root.instance-java-path;
+                                    }
+
+                                    TextButton {
+                                        label: "Auto";
+                                        button-height: 38px;
+                                        min-button-width: 78px;
+                                        tooltip: "Clear the per-instance Java override";
+                                        clicked => { root.instance-java-path = ""; }
+                                    }
+                                }
+
+                                if root.java-list.length > 0 : Rectangle {
+                                    height: 172px;
+                                    border-radius: Theme.radius-lg;
+                                    background: Theme.bg-panel;
+                                    border-width: 1px;
+                                    border-color: Theme.border;
+
+                                    ScrollArea {
+                                        vertical-stretch: 1;
+                                        vertical-scrollbar-policy: ScrollBarPolicy.as-needed;
+                                        horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+
+                                        VerticalLayout {
+                                            width: 100%;
+                                            padding: 6px;
+                                            alignment: start;
+
+                                            for java in root.java-list : Rectangle {
+                                                height: 40px;
+                                                border-radius: Theme.radius-sm;
+                                                background: root.instance-java-path == java.path ? Theme.accent.with-alpha(0.13)
+                                                    : java-touch.has-hover ? Theme.bg-elevated-hover : transparent;
+                                                accessible-role: button;
+                                                accessible-label: "Use Java " + java.major + " for this instance";
+                                                accessible-action-default => { root.instance-java-path = java.path; }
+                                                java-touch := TouchArea {
+                                                    width: 100%;
+                                                    height: 100%;
+                                                    mouse-cursor: pointer;
+                                                    clicked => { root.instance-java-path = java.path; }
+                                                }
+                                                Text {
+                                                    x: 12px;
+                                                    y: 0;
+                                                    width: 76px;
+                                                    height: parent.height;
+                                                    text: "Java " + java.major;
+                                                    color: root.instance-java-path == java.path ? Theme.accent : Theme.text;
+                                                    font-size: Theme.font-size-body;
+                                                    font-weight: 600;
+                                                    vertical-alignment: center;
+                                                }
+                                                Text {
+                                                    x: 90px;
+                                                    y: 0;
+                                                    width: parent.width - 106px;
+                                                    height: parent.height;
+                                                    text: java.version + " · " + (java.vendor == "" ? "Unknown vendor" : java.vendor) + " · " + java.arch;
+                                                    color: Theme.text-muted;
+                                                    font-size: Theme.font-size-caption;
+                                                    vertical-alignment: center;
+                                                    overflow: elide;
+                                                }
                                             }
                                         }
                                     }
@@ -598,82 +730,88 @@ export component EditorView inherits Rectangle {
 
                             Rectangle { height: 1px; background: Theme.divider; }
 
-                            Text {
-                                text: "JVM Arguments";
-                                color: Theme.text;
-                                font-size: 13px;
-                                font-weight: 600;
-                            }
+                            VerticalLayout {
+                                spacing: 8px;
+                                alignment: start;
 
-                            Text {
-                                text: "One argument per line. Non-empty instance arguments replace the global JVM arguments.";
-                                color: Theme.text-muted;
-                                font-size: 10px;
-                                wrap: word-wrap;
-                            }
-
-                            TextArea {
-                                text <=> root.instance-jvm-args;
-                                placeholder: "-Xmx2G\n-XX:+UseG1GC";
-                                label: "Instance JVM arguments";
-                            }
-
-                            Rectangle { height: 1px; background: Theme.divider; }
-
-                            Text {
-                                text: "Window Size";
-                                color: Theme.text;
-                                font-size: 13px;
-                                font-weight: 600;
-                            }
-
-                            Text {
-                                text: "Set both values to 0 for Minecraft's default window size, or 1–10000 pixels.";
-                                color: Theme.text-muted;
-                                font-size: 10px;
-                                wrap: word-wrap;
-                            }
-
-                            HorizontalLayout {
-                                spacing: 10px;
-
-                                VerticalLayout {
-                                    horizontal-stretch: 1;
-                                    spacing: 4px;
-                                    Text { text: "Width"; color: Theme.text-muted; font-size: 10px; }
-                                    TextField {
-                                        placeholder: "0";
-                                        label: "Instance window width";
-                                        text <=> root.instance-window-width;
-                                    }
+                                Text {
+                                    text: "JVM Arguments";
+                                    color: Theme.text;
+                                    font-size: Theme.font-size-section;
+                                    font-weight: 600;
                                 }
-
-                                VerticalLayout {
-                                    horizontal-stretch: 1;
-                                    spacing: 4px;
-                                    Text { text: "Height"; color: Theme.text-muted; font-size: 10px; }
-                                    TextField {
-                                        placeholder: "0";
-                                        label: "Instance window height";
-                                        text <=> root.instance-window-height;
-                                    }
+                                Text {
+                                    text: "One argument per line. Non-empty instance arguments replace the global JVM arguments.";
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-size-caption;
+                                    wrap: word-wrap;
+                                }
+                                TextArea {
+                                    text <=> root.instance-jvm-args;
+                                    placeholder: "-Xmx2G\n-XX:+UseG1GC";
+                                    label: "Instance JVM arguments";
+                                    area-height: 110px;
                                 }
                             }
 
                             Rectangle { height: 1px; background: Theme.divider; }
+
+                            VerticalLayout {
+                                spacing: 8px;
+                                alignment: start;
+
+                                Text {
+                                    text: "Window Size";
+                                    color: Theme.text;
+                                    font-size: Theme.font-size-section;
+                                    font-weight: 600;
+                                }
+                                Text {
+                                    text: "Set both values to 0 for Minecraft's default window size, or 1–10000 pixels.";
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-size-caption;
+                                    wrap: word-wrap;
+                                }
+                                HorizontalLayout {
+                                    spacing: 12px;
+                                    width: min(parent.width, 420px);
+
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 5px;
+                                        Text { text: "Width"; color: Theme.text-muted; font-size: Theme.font-size-caption; }
+                                        TextField {
+                                            placeholder: "0";
+                                            label: "Instance window width";
+                                            text <=> root.instance-window-width;
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 5px;
+                                        Text { text: "Height"; color: Theme.text-muted; font-size: Theme.font-size-caption; }
+                                        TextField {
+                                            placeholder: "0";
+                                            label: "Instance window height";
+                                            text <=> root.instance-window-height;
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 
                     HorizontalLayout {
-                        height: 36px;
-                        spacing: 8px;
-                        padding-top: 2px;
+                        height: 42px;
+                        spacing: 10px;
 
                         TextButton {
                             label: "Save Settings";
                             icon: "save";
                             primary: true;
-                            min-button-width: 146px;
+                            button-height: 40px;
+                            min-button-width: 154px;
                             enabled: !root.busy;
                             clicked => { root.save-settings-requested(); }
                         }
@@ -681,7 +819,8 @@ export component EditorView inherits Rectangle {
                         TextButton {
                             label: "Preview Launch";
                             icon: "terminal";
-                            min-button-width: 138px;
+                            button-height: 40px;
+                            min-button-width: 146px;
                             enabled: !root.busy;
                             clicked => { root.launch-options-requested(); }
                         }
