@@ -1,6 +1,7 @@
 use crate::util;
 use glyph::fs;
 use glyph::log;
+use glyph::platform;
 
 pub fn validate_name(name) {
     util::validate_id(name, "instance name")?;
@@ -27,6 +28,113 @@ pub fn paths(data_dir, name) {
     })
 }
 
+fn validate_jvm_args(values) {
+    if !(values is Vec) {
+        return Err("instance 'jvm_args' must be an array");
+    }
+    if values.len() > 256 {
+        return Err("instance 'jvm_args' must contain at most 256 entries");
+    }
+    for value in values {
+        if !(value is String) {
+            return Err("instance 'jvm_args' must contain only strings");
+        }
+        if value.len() > 8192 || value.contains("\n") || value.contains("\r") || value.contains("\0") {
+            return Err("instance 'jvm_args' contains an unsafe argument");
+        }
+    }
+    Ok(true)
+}
+
+pub fn validate_settings_values(jvm_args, width, height) {
+    validate_jvm_args(jvm_args)?;
+    if !(width is i64) || !(height is i64) {
+        return Err("instance window size must be an integer pair");
+    }
+    if width == 0 && height == 0 {
+        return Ok(true);
+    }
+    if width <= 0 || height <= 0 || width > 10000 || height > 10000 {
+        return Err("instance window width and height must both be 0 or between 1 and 10000");
+    }
+    Ok(true)
+}
+
+fn validate_metadata_fields(data) {
+    if !(data is Object) {
+        return Err("invalid instance metadata: root must be an object");
+    }
+    let name = util::req_str(data, "name")?;
+    validate_name(name)?;
+    let version_id = util::req_str(data, "version_id")?;
+    util::validate_id(version_id, "version id")?;
+    if let Some(schema) = util::opt_i64(data, "schema") {
+        if schema != 1 {
+            return Err(`unsupported instance schema '${schema}'`);
+        }
+    }
+    if let Some(path) = util::opt_str(data, "java_path") {
+        if path.contains("\n") || path.contains("\r") || path.contains("\0") {
+            return Err("instance 'java_path' must not contain control characters");
+        }
+    }
+    if let Some(major) = util::opt_i64(data, "java_major") {
+        if major < 0 {
+            return Err("instance 'java_major' must not be negative");
+        }
+    }
+    let jvm_args = [];
+    if let Some(value) = data.get("jvm_args") {
+        validate_jvm_args(value)?;
+        for arg in value {
+            jvm_args.push(arg);
+        }
+    }
+    let width = match util::opt_i64(data, "window_width") {
+        Some(value) => value,
+        None => 0,
+    };
+    let height = match util::opt_i64(data, "window_height") {
+        Some(value) => value,
+        None => 0,
+    };
+    validate_settings_values(jvm_args, width, height)?;
+    Ok(true)
+}
+
+pub fn settings_effective(info) {
+    validate_metadata_fields(info)?;
+    let java_path = match util::opt_str(info, "java_path") {
+        Some(value) => value,
+        None => "",
+    };
+    let java_major = match util::opt_i64(info, "java_major") {
+        Some(value) => value,
+        None => 0,
+    };
+    let jvm_args = [];
+    if let Some(values) = info.get("jvm_args") {
+        for arg in values {
+            jvm_args.push(arg);
+        }
+    }
+    let width = match util::opt_i64(info, "window_width") {
+        Some(value) => value,
+        None => 0,
+    };
+    let height = match util::opt_i64(info, "window_height") {
+        Some(value) => value,
+        None => 0,
+    };
+    Ok(#{
+        "java_path": java_path,
+        "java_major": java_major,
+        "jvm_args": jvm_args,
+        "window_width": width,
+        "window_height": height,
+    })
+}
+
 pub fn load(data_dir, name) {
     let layout = paths(data_dir, name)?;
     let path = layout["metadata_path"];
@@ -47,12 +155,19 @@ pub fn load(data_dir, name) {
     if util::req_str(data, "name")? != name {
         return Err(`instance metadata name mismatch in '${path}'`);
     }
-    let _version_id = util::req_str(data, "version_id")?;
+    validate_metadata_fields(data)?;
     Ok(data)
 }
 
 pub fn save(data_dir, name, data) {
     let layout = paths(data_dir, name)?;
+    if !(data is Object) {
+        return Err(`invalid instance metadata for '${name}'`);
+    }
+    if util::req_str(data, "name")? != name {
+        return Err(`instance metadata name mismatch for '${name}'`);
+    }
+    validate_metadata_fields(data)?;
     fs::create_dir_all(layout["instance_dir"])?;
     fs::create_dir_all(layout["game_dir"])?;
     fs::create_dir_all(layout["logs_dir"])?;
@@ -63,6 +178,31 @@ pub fn save(data_dir, name, data) {
     };
     fs::write_string(layout["metadata_path"], text)?;
     Ok(true)
+}
+
+pub fn set_settings(data_dir, name, java_path, java_major, jvm_args, width, height) {
+    validate_settings_values(jvm_args, width, height)?;
+    if java_path != "" {
+        if java_major <= 0 {
+            return Err("selected Java major must be positive");
+        }
+        if java_path.contains("\n") || java_path.contains("\r") || java_path.contains("\0") {
+            return Err("selected Java path must not contain control characters");
+        }
+        if !fs::is_file(java_path) {
+            return Err(`selected Java path does not exist: '${java_path}'`);
+        }
+    } else if java_major != 0 {
+        return Err("automatic Java selection requires java_major 0");
+    }
+    let info = load(data_dir, name)?;
+    info["java_path"] = java_path;
+    info["java_major"] = java_major;
+    info["jvm_args"] = jvm_args;
+    info["window_width"] = width;
+    info["window_height"] = height;
+    save(data_dir, name, info.clone())?;
+    Ok(info)
 }
 
 pub fn list(data_dir) {
@@ -92,4 +232,146 @@ pub fn list(data_dir) {
         }
     }
     Ok(instances)
+}
+
+pub fn instance_exists(data_dir, name) {
+    let layout = paths(data_dir, name)?;
+    Ok(fs::is_file(layout["metadata_path"]))
+}
+
+pub fn latest_log_path(data_dir, name) {
+    let layout = paths(data_dir, name)?;
+    Ok(fs::join_path(layout["logs_dir"], "latest.log"))
+}
+
+pub fn read_log(data_dir, name, max_bytes) {
+    let path = latest_log_path(data_dir, name)?;
+    if !fs::is_file(path) {
+        return Ok("");
+    }
+    fs::read_tail(path, max_bytes)
+}
+
+fn read_metadata_from_path(path) {
+    if !fs::is_file(path) {
+        return Err(`instance metadata not found at '${path}'`);
+    }
+    let text = fs::read_to_string(path)?;
+    let data = match json::from_string(text) {
+        Ok(value) => value,
+        Err(error) => return Err(`invalid instance metadata '${path}': ${error}`),
+    };
+    validate_metadata_fields(data)?;
+    Ok(data)
+}
+
+fn write_metadata_to_path(path, data) {
+    let text = match json::to_string(data.clone()) {
+        Ok(value) => value,
+        Err(error) => return Err(`cannot serialize instance metadata: ${error}`),
+    };
+    fs::write_string(path, text)?;
+    Ok(true)
+}
+
+fn temp_instance_dir(data_dir) {
+    let instances_root = fs::join_path(data_dir, "instances");
+    fs::create_dir_all(instances_root)?;
+    let id = platform::random_uuid_v4()?;
+    Ok(fs::join_path(instances_root, `.tmp-${id}`))
+}
+
+fn cleanup_temp(path) {
+    if fs::is_symlink(path) {
+        let _ = fs::remove_file(path);
+    } else if fs::is_dir(path) {
+        let _ = fs::remove_dir_all(path);
+    } else if fs::exists(path) {
+        let _ = fs::remove_file(path);
+    }
+}
+
+fn copy_instance_dir(data_dir, target_name, source_dir) {
+    validate_name(target_name)?;
+    let target_layout = paths(data_dir, target_name)?;
+    if fs::exists(target_layout["instance_dir"]) {
+        return Err(`instance '${target_name}' already exists`);
+    }
+    let temp = temp_instance_dir(data_dir.clone())?;
+    let copied = fs::copy_tree(source_dir.clone(), temp.clone());
+    match copied {
+        Ok(_) => {}
+        Err(error) => {
+            cleanup_temp(temp.clone());
+            return Err(`cannot copy instance files: ${error}`);
+        }
+    }
+    let temp_metadata_path = fs::join_path(temp.clone(), "instance.json");
+    let metadata = match read_metadata_from_path(temp_metadata_path.clone()) {
+        Ok(value) => value,
+        Err(error) => {
+            cleanup_temp(temp.clone());
+            return Err(error);
+        }
+    };
+    metadata["schema"] = 1;
+    metadata["name"] = target_name;
+    match validate_metadata_fields(metadata.clone()) {
+        Ok(_) => {}
+        Err(error) => {
+            cleanup_temp(temp.clone());
+            return Err(error);
+        }
+    }
+    match write_metadata_to_path(temp_metadata_path, metadata.clone()) {
+        Ok(_) => {}
+        Err(error) => {
+            cleanup_temp(temp.clone());
+            return Err(error);
+        }
+    }
+    match fs::rename(temp.clone(), target_layout["instance_dir"].clone()) {
+        Ok(_) => Ok(metadata),
+        Err(error) => {
+            cleanup_temp(temp);
+            Err(`cannot finalize instance copy: ${error}`)
+        }
+    }
+}
+
+pub fn copy(data_dir, source_name, target_name) {
+    validate_name(source_name)?;
+    validate_name(target_name)?;
+    if source_name == target_name {
+        return Err("source and target instance names must differ");
+    }
+    let source_layout = paths(data_dir, source_name)?;
+    let _source = load(data_dir, source_name)?;
+    if fs::is_symlink(source_layout["instance_dir"]) {
+        return Err("refusing to copy a symlinked instance directory");
+    }
+    copy_instance_dir(data_dir, target_name, source_layout["instance_dir"])
+}
+
+pub fn import(data_dir, target_name, source_dir) {
+    validate_name(target_name)?;
+    if source_dir == "" {
+        return Err("import source path must not be empty");
+    }
+    if fs::is_symlink(source_dir) || !fs::is_dir(source_dir) {
+        return Err(`import source is not a directory: '${source_dir}'`);
+    }
+    let source_metadata_path = fs::join_path(source_dir.clone(), "instance.json");
+    let _source_metadata = read_metadata_from_path(source_metadata_path)?;
+    copy_instance_dir(data_dir, target_name, source_dir)
+}
+
+pub fn delete(data_dir, name) {
+    let layout = paths(data_dir, name)?;
+    let _info = load(data_dir, name)?;
+    if fs::is_symlink(layout["instance_dir"]) {
+        return Err("refusing to delete a symlinked instance directory");
+    }
+    fs::remove_dir_all(layout["instance_dir"])?;
+    Ok(true)
 }

@@ -154,6 +154,22 @@ pub fn format_bytes(bytes) {
     rendered
 }
 
+pub fn platform_context(env) {
+    #{
+        "os": env["os"],
+        "arch": env["arch"],
+        "os_version": env["os_version"],
+        "features": #{},
+    }
+}
+
+pub fn check_cancelled() {
+    if glyph::ui::cancel_requested() {
+        return Err("operation cancelled");
+    }
+    Ok(true)
+}
+
 pub fn join_with_separator(items, separator) {
     let out = "";
     let first = true;

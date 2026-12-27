@@ -1,18 +1,22 @@
 use std::io;
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::Duration;
 
 use rune::{ContextError, Module};
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::sync::Mutex;
 
 use crate::native::auth::AUTH_ENV_VARS;
 
 const MAX_CAPTURE_BYTES: usize = 64 * 1024;
+const MAX_STREAM_LINE_BYTES: usize = 64 * 1024;
 
 pub fn module() -> Result<Module, ContextError> {
     let mut m = Module::with_crate_item("glyph", ["process"])?;
     m.function("run_captured", run_captured).build()?;
     m.function("run_inherited", run_inherited).build()?;
+    m.function("run_streaming", run_streaming).build()?;
     Ok(m)
 }
 
@@ -121,6 +125,205 @@ where
     }
 }
 
+struct StreamOptions {
+    log_path: Option<String>,
+    redactions: Vec<String>,
+}
+
+fn parse_stream_options(options: &[String]) -> io::Result<StreamOptions> {
+    let mut parsed = StreamOptions {
+        log_path: None,
+        redactions: Vec::new(),
+    };
+    for option in options {
+        if let Some(path) = option.strip_prefix("log=") {
+            if path.is_empty() || parsed.log_path.is_some() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "stream log option must contain one non-empty path",
+                ));
+            }
+            parsed.log_path = Some(path.to_string());
+        } else if let Some(secret) = option.strip_prefix("redact=") {
+            if !secret.is_empty() {
+                parsed.redactions.push(secret.to_string());
+            }
+        } else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "stream options must use log=<path> or redact=<value>",
+            ));
+        }
+    }
+    Ok(parsed)
+}
+
+fn redact_text(text: &str, secrets: &[String]) -> String {
+    let mut redacted = text.to_string();
+    for secret in secrets {
+        if !secret.is_empty() && redacted.contains(secret) {
+            redacted = redacted.replace(secret, "<redacted>");
+        }
+    }
+    redacted
+}
+
+async fn emit_stream_line(
+    stream: &'static str,
+    bytes: &[u8],
+    truncated: bool,
+    secrets: &[String],
+    log: &Option<Arc<Mutex<tokio::fs::File>>>,
+) -> io::Result<()> {
+    let mut text = String::from_utf8_lossy(bytes).into_owned();
+    if truncated {
+        text.push_str(" [line truncated]");
+    }
+    let text = redact_text(&text, secrets);
+    crate::native::ui::emit_log(stream, &text);
+    if let Some(log) = log {
+        let mut file = log.lock().await;
+        file.write_all(text.as_bytes()).await?;
+        file.write_all(b"\n").await?;
+    }
+    Ok(())
+}
+
+async fn stream_pipe<R>(
+    reader: R,
+    stream: &'static str,
+    secrets: Vec<String>,
+    log: Option<Arc<Mutex<tokio::fs::File>>>,
+) -> io::Result<()>
+where
+    R: AsyncRead + Unpin,
+{
+    let mut reader = BufReader::with_capacity(16 * 1024, reader);
+    let mut line = Vec::new();
+    let mut truncated = false;
+    loop {
+        let available = reader.fill_buf().await?;
+        if available.is_empty() {
+            if !line.is_empty() || truncated {
+                emit_stream_line(stream, &line, truncated, &secrets, &log).await?;
+            }
+            return Ok(());
+        }
+        let mut consumed = 0;
+        for &byte in available {
+            consumed += 1;
+            if byte == b'\n' {
+                emit_stream_line(stream, &line, truncated, &secrets, &log).await?;
+                line.clear();
+                truncated = false;
+            } else if byte != b'\r' {
+                if line.len() < MAX_STREAM_LINE_BYTES {
+                    line.push(byte);
+                } else {
+                    truncated = true;
+                }
+            }
+        }
+        reader.consume(consumed);
+    }
+}
+
+async fn run_streaming(
+    program: String,
+    args: Vec<String>,
+    cwd: Option<String>,
+    env: Vec<String>,
+    options: Vec<String>,
+) -> io::Result<i64> {
+    run_streaming_with_cancel(program, args, cwd, env, options, || {
+        crate::native::ui::should_cancel()
+    })
+    .await
+}
+
+async fn run_streaming_with_cancel<F>(
+    program: String,
+    args: Vec<String>,
+    cwd: Option<String>,
+    env: Vec<String>,
+    options: Vec<String>,
+    is_cancelled: F,
+) -> io::Result<i64>
+where
+    F: Fn() -> bool + Send,
+{
+    let parsed = parse_stream_options(&options)?;
+    if is_cancelled() {
+        return Err(io::Error::new(
+            io::ErrorKind::Interrupted,
+            "process cancelled",
+        ));
+    }
+    let log = match parsed.log_path {
+        Some(path) => Some(Arc::new(Mutex::new(
+            tokio::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)
+                .await
+                .map_err(|error| {
+                    io::Error::new(
+                        error.kind(),
+                        format!("cannot open process log '{path}': {error}"),
+                    )
+                })?,
+        ))),
+        None => None,
+    };
+    let mut command = build_command(program, args, cwd, env)?;
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let mut child = command.spawn()?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| io::Error::other("streamed stdout pipe missing"))?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| io::Error::other("streamed stderr pipe missing"))?;
+    let stdout_task = tokio::spawn(stream_pipe(
+        stdout,
+        "stdout",
+        parsed.redactions.clone(),
+        log.clone(),
+    ));
+    let stderr_task = tokio::spawn(stream_pipe(stderr, "stderr", parsed.redactions, log));
+
+    let mut ticker = tokio::time::interval(Duration::from_millis(50));
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let status = loop {
+        tokio::select! {
+            result = child.wait() => break result?,
+            _ = ticker.tick() => {
+                if is_cancelled() {
+                    let _ = child.kill().await;
+                    let _ = child.wait().await;
+                    return Err(io::Error::new(
+                        io::ErrorKind::Interrupted,
+                        "process cancelled",
+                    ));
+                }
+            }
+        }
+    };
+    stdout_task
+        .await
+        .map_err(|error| io::Error::other(error.to_string()))??;
+    stderr_task
+        .await
+        .map_err(|error| io::Error::other(error.to_string()))??;
+    Ok(status.code().map(i64::from).unwrap_or(-1))
+}
+
 async fn run_inherited(
     program: String,
     args: Vec<String>,
@@ -185,6 +388,77 @@ mod tests {
         .expect_err("sleep should time out");
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
         assert!(started.elapsed() < Duration::from_secs(4));
+    }
+
+    #[tokio::test]
+    async fn streams_redacted_output_to_log_file() {
+        let root =
+            std::env::temp_dir().join(format!("glyph-process-stream-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let log_path = root.join("latest.log");
+        let code = run_streaming(
+            "sh".to_string(),
+            vec![
+                "-c".to_string(),
+                "printf 'hello secret-token\\n'; printf 'oops secret-token\\n' >&2".to_string(),
+            ],
+            None,
+            Vec::new(),
+            vec![
+                format!("log={}", log_path.display()),
+                "redact=secret-token".to_string(),
+            ],
+        )
+        .await
+        .unwrap();
+        assert_eq!(code, 0);
+        let text = std::fs::read_to_string(&log_path).unwrap();
+        assert!(text.contains("hello <redacted>"));
+        assert!(text.contains("oops <redacted>"));
+        assert!(!text.contains("secret-token"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn cancels_streaming_process_without_global_state() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::Instant;
+
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let cancelled_thread = cancelled.clone();
+        let trigger = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            cancelled_thread.store(true, Ordering::SeqCst);
+        });
+        let started = Instant::now();
+        let error = run_streaming_with_cancel(
+            "sh".to_string(),
+            vec!["-c".to_string(), "sleep 10".to_string()],
+            None,
+            Vec::new(),
+            Vec::new(),
+            move || cancelled.load(Ordering::SeqCst),
+        )
+        .await
+        .expect_err("streaming process should be cancelled");
+        assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+        assert!(started.elapsed() < Duration::from_secs(3));
+        trigger.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn rejects_invalid_stream_options() {
+        let error = run_streaming(
+            "sh".to_string(),
+            Vec::new(),
+            None,
+            Vec::new(),
+            vec!["unknown=value".to_string()],
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
     }
 
     #[tokio::test]

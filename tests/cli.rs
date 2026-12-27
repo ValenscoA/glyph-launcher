@@ -398,6 +398,9 @@ fn build_fixture_with_native(
                 "--clientId", "${clientid}",
                 "--xuid", "${auth_xuid}",
                 {"rules": [{"action": "allow", "features": {"has_custom_resolution": true}}], "value": ["--width", "${resolution_width}", "--height", "${resolution_height}"]},
+                {"rules": [{"action": "allow", "features": {"has_quick_plays_support": true}}], "value": ["--quickPlayPath", "${quickPlayPath}"]},
+                {"rules": [{"action": "allow", "features": {"is_quick_play_singleplayer": true}}], "value": ["--quickPlaySingleplayer", "${quickPlaySingleplayer}"]},
+                {"rules": [{"action": "allow", "features": {"is_quick_play_multiplayer": true}}], "value": ["--quickPlayMultiplayer", "${quickPlayMultiplayer}"]},
                 {"rules": [{"action": "allow", "features": {"is_demo_user": true}}], "value": "--demo"}
             ]
         },
@@ -1530,5 +1533,439 @@ fn launch_runs_stub_java_with_session_and_strips_auth_env() {
         exited.status.code(),
         Some(7),
         "child exit code must propagate"
+    );
+}
+
+#[cfg(unix)]
+fn echoing_jdk(root: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let jdk = root.join("echo-jdk-17");
+    let bin = jdk.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    fs::write(
+        jdk.join("release"),
+        "IMPLEMENTOR=\"Glyph Tests\"\nJAVA_VERSION=\"17.0.2\"\nOS_ARCH=\"x86_64\"\n",
+    )
+    .unwrap();
+    let script = bin.join("java");
+    fs::write(
+        &script,
+        "#!/bin/sh\necho \"java-stdout:$@\"\necho \"java-stderr:$@\" >&2\nexit 0\n",
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    jdk
+}
+
+#[cfg(unix)]
+#[test]
+fn gui_dispatch_plan_and_launch_redacts_logs() {
+    let temp = TempDir::new("m3-gui-dispatch");
+    let data_dir = temp.path.join("data");
+    let jdk = echoing_jdk(&temp.path);
+    let native_jar = build_zip(&[("native/libtest.so", b"native-bytes")]);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let base = format!("http://{addr}");
+    let (routes, _) = build_fixture(&base, native_jar);
+    let server = FixtureServer::start(listener, routes);
+    write_fixture_config(&data_dir, &server.base_url);
+
+    let install = run_glyph(
+        &data_dir,
+        &jdk,
+        &["install", "test-release", "--instance", "fixture"],
+        &[],
+    );
+    assert_success(&install, "fixture install with echoing JDK");
+
+    let state_request = json!({"action": "state"}).to_string();
+    let state_output = run_glyph(&data_dir, &jdk, &["gui-dispatch", &state_request], &[]);
+    assert_success(&state_output, "gui dispatch state");
+    let state_json: Value = serde_json::from_slice(&state_output.stdout).unwrap();
+    assert_eq!(state_json["ok"], true);
+    assert_eq!(
+        state_json["state"]["instances"].as_array().unwrap().len(),
+        1
+    );
+    assert_eq!(state_json["state"]["instances"][0]["name"], "fixture");
+    assert!(state_json["state"]["versions"]["versions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| item["id"] == "test-release"));
+
+    let refresh_request = json!({"action": "refresh_versions"}).to_string();
+    let refresh_output = run_glyph(&data_dir, &jdk, &["gui-dispatch", &refresh_request], &[]);
+    assert_success(&refresh_output, "gui dispatch refresh versions");
+    let refresh_json: Value = serde_json::from_slice(&refresh_output.stdout).unwrap();
+    assert_eq!(refresh_json["ok"], true);
+    assert!(refresh_json["state"]["versions"]["versions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| item["id"] == "test-release"));
+
+    let create_request = json!({
+        "action": "instance_create",
+        "name": "gui-created",
+        "version_id": "test-release"
+    })
+    .to_string();
+    let create_output = run_glyph(&data_dir, &jdk, &["gui-dispatch", &create_request], &[]);
+    assert_success(&create_output, "gui dispatch instance create");
+    let create_json: Value = serde_json::from_slice(&create_output.stdout).unwrap();
+    assert_eq!(create_json["ok"], true);
+    assert!(data_dir
+        .join("instances/gui-created/instance.json")
+        .is_file());
+
+    let config_request = json!({
+        "action": "config_update",
+        "config": {"verify_on_launch": false, "download_concurrency": 8}
+    })
+    .to_string();
+    let config_output = run_glyph(&data_dir, &jdk, &["gui-dispatch", &config_request], &[]);
+    assert_success(&config_output, "gui dispatch config update");
+    let config_text = fs::read_to_string(data_dir.join("config.toml")).unwrap();
+    assert!(
+        config_text.contains("verify_on_launch = false"),
+        "config: {config_text}"
+    );
+    assert!(
+        config_text.contains("download_concurrency = 8"),
+        "config: {config_text}"
+    );
+
+    let java_probe_path = jdk.join("bin/java").to_string_lossy().into_owned();
+    let probe_request = json!({
+        "action": "java_probe",
+        "path": java_probe_path
+    })
+    .to_string();
+    let probe_output = run_glyph(&data_dir, &jdk, &["gui-dispatch", &probe_request], &[]);
+    assert_success(&probe_output, "gui dispatch java probe");
+    let probe_json: Value = serde_json::from_slice(&probe_output.stdout).unwrap();
+    assert_eq!(probe_json["ok"], true);
+    assert_eq!(probe_json["result"]["major"], json!(17));
+
+    let token = "gui-secret-token-123";
+    let session_env = [
+        ("GLYPH_MINECRAFT_ACCESS_TOKEN", token),
+        ("GLYPH_MINECRAFT_UUID", "0123456789abcdef0123456789abcdef"),
+        ("GLYPH_MINECRAFT_USERNAME", "GuiPlayer"),
+        ("GLYPH_MINECRAFT_XUID", "1234567890123456"),
+    ];
+    let plan_request = json!({
+        "action": "plan",
+        "name": "fixture",
+        "server": "mc.example.org:25565"
+    })
+    .to_string();
+    let plan_output = run_glyph(
+        &data_dir,
+        &jdk,
+        &["gui-dispatch", &plan_request],
+        &session_env,
+    );
+    assert_success(&plan_output, "gui dispatch plan");
+    assert_no_secrets(
+        &format!(
+            "{}{}",
+            String::from_utf8_lossy(&plan_output.stdout),
+            String::from_utf8_lossy(&plan_output.stderr)
+        ),
+        "gui plan output",
+    );
+    let plan_json: Value = serde_json::from_slice(&plan_output.stdout).unwrap();
+    assert_eq!(plan_json["ok"], true);
+    let args = plan_json["result"]["command_args"].as_array().unwrap();
+    let rendered: Vec<String> = args
+        .iter()
+        .map(|value| value.as_str().unwrap_or("").to_string())
+        .collect();
+    assert!(rendered.contains(&"<redacted>".to_string()));
+    assert!(!rendered.contains(&token.to_string()));
+    assert!(rendered.contains(&"--quickPlayMultiplayer".to_string()));
+    assert!(rendered.contains(&"mc.example.org:25565".to_string()));
+    assert!(rendered.contains(&"--quickPlayPath".to_string()));
+    assert!(rendered.contains(&"quickplay.log".to_string()));
+
+    let launch_request = json!({
+        "action": "launch",
+        "name": "fixture",
+        "server": "mc.example.org:25565"
+    })
+    .to_string();
+    let launch_output = run_glyph(
+        &data_dir,
+        &jdk,
+        &["gui-dispatch", &launch_request],
+        &session_env,
+    );
+    assert_success(&launch_output, "gui dispatch launch");
+    let combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&launch_output.stdout),
+        String::from_utf8_lossy(&launch_output.stderr)
+    );
+    assert_no_secrets(&combined, "gui launch output");
+    let launch_json: Value = serde_json::from_slice(&launch_output.stdout).unwrap();
+    assert_eq!(launch_json["ok"], true);
+    assert_eq!(launch_json["result"]["exit_code"], 0);
+    let log_path = data_dir.join("instances/fixture/logs/latest.log");
+    let log_text = fs::read_to_string(&log_path).unwrap();
+    assert!(log_text.contains("java-stdout:"), "log: {log_text}");
+    assert!(log_text.contains("<redacted>"), "log: {log_text}");
+    assert!(!log_text.contains(token), "log leaked token: {log_text}");
+    assert!(
+        log_text.contains("--quickPlayMultiplayer"),
+        "log: {log_text}"
+    );
+    assert!(log_text.contains("mc.example.org:25565"), "log: {log_text}");
+
+    let java_text = jdk.join("bin/java").to_string_lossy().into_owned();
+    let java_request = json!({
+        "action": "instance_java",
+        "name": "fixture",
+        "java_path": java_text
+    })
+    .to_string();
+    let java_output = run_glyph(&data_dir, &jdk, &["gui-dispatch", &java_request], &[]);
+    assert_success(&java_output, "gui dispatch instance java");
+    let metadata: Value = serde_json::from_str(
+        &fs::read_to_string(data_dir.join("instances/fixture/instance.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(metadata["java_major"], json!(17));
+}
+
+#[test]
+fn instance_management_settings_quick_play_and_java_manager() {
+    let temp = TempDir::new("m3-instance");
+    let data_dir = temp.path.join("data");
+    let jdk = fake_jdk(&temp.path);
+    let native_jar = build_zip(&[("native/libtest.so", b"native-bytes")]);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let base = format!("http://{addr}");
+    let (routes, _) = build_fixture(&base, native_jar);
+    let server = FixtureServer::start(listener, routes);
+    write_fixture_config(&data_dir, &server.base_url);
+
+    let install = run_glyph(
+        &data_dir,
+        &jdk,
+        &["install", "test-release", "--instance", "fixture"],
+        &[],
+    );
+    assert_success(&install, "fixture install");
+
+    let java_bin = if cfg!(windows) {
+        jdk.join("bin/java.exe")
+    } else {
+        jdk.join("bin/java")
+    };
+    assert!(java_bin.is_file());
+    let java_text = java_bin.to_string_lossy().into_owned();
+    let java_canonical = fs::canonicalize(&java_bin)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+
+    let settings = run_glyph(
+        &data_dir,
+        &jdk,
+        &[
+            "instance",
+            "settings",
+            "fixture",
+            "--java",
+            &java_text,
+            "--jvm-arg",
+            "-Xmx1G",
+            "--jvm-arg",
+            "-Dglyph.test=1",
+            "--width",
+            "1280",
+            "--height",
+            "720",
+        ],
+        &[],
+    );
+    assert_success(&settings, "instance settings");
+    let settings_out = String::from_utf8_lossy(&settings.stdout);
+    assert!(
+        settings_out.contains("-Xmx1G"),
+        "settings output: {settings_out}"
+    );
+    assert!(
+        settings_out.contains("1280x720"),
+        "settings output: {settings_out}"
+    );
+    assert!(
+        settings_out.contains("major 17"),
+        "settings output: {settings_out}"
+    );
+
+    let metadata_path = data_dir.join("instances/fixture/instance.json");
+    let metadata: Value =
+        serde_json::from_str(&fs::read_to_string(&metadata_path).unwrap()).unwrap();
+    assert_eq!(metadata["jvm_args"], json!(["-Xmx1G", "-Dglyph.test=1"]));
+    assert_eq!(metadata["java_path"], json!(java_canonical));
+    assert_eq!(metadata["java_major"], json!(17));
+    assert_eq!(metadata["window_width"], json!(1280));
+    assert_eq!(metadata["window_height"], json!(720));
+
+    let plan = run_glyph(&data_dir, &jdk, &["plan", "fixture"], &[]);
+    assert_success(&plan, "plan with instance settings");
+    let plan_out = String::from_utf8_lossy(&plan.stdout);
+    assert!(plan_out.contains("-Xmx1G"), "plan: {plan_out}");
+    assert!(plan_out.contains("-Dglyph.test=1"), "plan: {plan_out}");
+    assert!(plan_out.contains("1280"), "plan: {plan_out}");
+    assert!(plan_out.contains("720"), "plan: {plan_out}");
+    assert!(!plan_out.contains("-XX:DefaultFlag=1"), "plan: {plan_out}");
+
+    let server_plan = run_glyph(
+        &data_dir,
+        &jdk,
+        &["plan", "fixture", "--server", "mc.example.org:25565"],
+        &[],
+    );
+    assert_success(&server_plan, "quick play server plan");
+    let server_out = String::from_utf8_lossy(&server_plan.stdout);
+    assert!(
+        server_out.contains("--quickPlayMultiplayer"),
+        "plan: {server_out}"
+    );
+    assert!(
+        server_out.contains("mc.example.org:25565"),
+        "plan: {server_out}"
+    );
+    assert!(server_out.contains("--quickPlayPath"), "plan: {server_out}");
+    assert!(server_out.contains("quickplay.log"), "plan: {server_out}");
+
+    let world_plan = run_glyph(
+        &data_dir,
+        &jdk,
+        &["plan", "fixture", "--world", "World One"],
+        &[],
+    );
+    assert_success(&world_plan, "quick play world plan");
+    let world_out = String::from_utf8_lossy(&world_plan.stdout);
+    assert!(
+        world_out.contains("--quickPlaySingleplayer"),
+        "plan: {world_out}"
+    );
+    assert!(world_out.contains("World One"), "plan: {world_out}");
+
+    let both = run_glyph(
+        &data_dir,
+        &jdk,
+        &[
+            "plan",
+            "fixture",
+            "--server",
+            "example.org",
+            "--world",
+            "World",
+        ],
+        &[],
+    );
+    assert_eq!(both.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&both.stderr)
+        .contains("--server and --world cannot be used together"));
+
+    let bad_world = run_glyph(
+        &data_dir,
+        &jdk,
+        &["plan", "fixture", "--world", "../escape"],
+        &[],
+    );
+    assert_eq!(bad_world.status.code(), Some(1));
+
+    let copy = run_glyph(
+        &data_dir,
+        &jdk,
+        &["instance", "copy", "fixture", "copy1"],
+        &[],
+    );
+    assert_success(&copy, "instance copy");
+    let copied_meta: Value = serde_json::from_str(
+        &fs::read_to_string(data_dir.join("instances/copy1/instance.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(copied_meta["name"], "copy1");
+    assert_eq!(copied_meta["jvm_args"], json!(["-Xmx1G", "-Dglyph.test=1"]));
+
+    let source_dir = data_dir.join("instances/copy1");
+    let import = run_glyph(
+        &data_dir,
+        &jdk,
+        &[
+            "instance",
+            "import",
+            "imported",
+            "--from",
+            source_dir.to_str().unwrap(),
+        ],
+        &[],
+    );
+    assert_success(&import, "instance import");
+    let imported_meta: Value = serde_json::from_str(
+        &fs::read_to_string(data_dir.join("instances/imported/instance.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(imported_meta["name"], "imported");
+    assert_eq!(
+        imported_meta["jvm_args"],
+        json!(["-Xmx1G", "-Dglyph.test=1"])
+    );
+
+    let delete_guard = run_glyph(&data_dir, &jdk, &["instance", "delete", "imported"], &[]);
+    assert_eq!(delete_guard.status.code(), Some(1));
+    assert!(data_dir.join("instances/imported").is_dir());
+
+    for target in ["imported", "copy1"] {
+        let deleted = run_glyph(
+            &data_dir,
+            &jdk,
+            &["instance", "delete", target, "--yes"],
+            &[],
+        );
+        assert_success(&deleted, "instance delete");
+        assert!(!data_dir.join("instances").join(target).exists());
+    }
+
+    let created = run_glyph(
+        &data_dir,
+        &jdk,
+        &["instance", "create", "created", "--version", "test-release"],
+        &[],
+    );
+    assert_success(&created, "instance create");
+    assert!(data_dir.join("instances/created/instance.json").is_file());
+    let duplicate = run_glyph(
+        &data_dir,
+        &jdk,
+        &["instance", "create", "created", "--version", "test-release"],
+        &[],
+    );
+    assert_eq!(duplicate.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&duplicate.stderr).contains("already exists"));
+
+    let set_java = run_glyph(&data_dir, &jdk, &["java", "set", &java_text], &[]);
+    assert_success(&set_java, "java set");
+    let config_text = fs::read_to_string(data_dir.join("config.toml")).unwrap();
+    assert!(
+        config_text.contains(&java_canonical),
+        "config: {config_text}"
+    );
+    let auto_java = run_glyph(&data_dir, &jdk, &["java", "auto"], &[]);
+    assert_success(&auto_java, "java auto");
+    let config_text = fs::read_to_string(data_dir.join("config.toml")).unwrap();
+    assert!(
+        config_text.contains("java_path = \"\""),
+        "config: {config_text}"
     );
 }

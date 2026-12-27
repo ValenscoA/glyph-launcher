@@ -190,6 +190,18 @@ pub fn run(data_dir) {
                     "value": ["--width", "${resolution_width}", "--height", "${resolution_height}"],
                 },
                 #{
+                    "rules": [#{"action": "allow", "features": #{"has_quick_plays_support": true}}],
+                    "value": ["--quickPlayPath", "${quickPlayPath}"],
+                },
+                #{
+                    "rules": [#{"action": "allow", "features": #{"is_quick_play_singleplayer": true}}],
+                    "value": ["--quickPlaySingleplayer", "${quickPlaySingleplayer}"],
+                },
+                #{
+                    "rules": [#{"action": "allow", "features": #{"is_quick_play_multiplayer": true}}],
+                    "value": ["--quickPlayMultiplayer", "${quickPlayMultiplayer}"],
+                },
+                #{
                     "rules": [#{"action": "allow", "features": #{"is_demo_user": true}}],
                     "value": "--demo",
                 },
@@ -322,6 +334,19 @@ pub fn run(data_dir) {
     check(counter, !has_string(custom_jvm, "-XX:DefaultFlag=1"), "default-user-jvm replaced by custom JVM args")?;
     check(counter, has_string(custom_spec["command_args"], "com.example.Main"), "main class included in command")?;
 
+    let quick_server_options = #{"width": 0, "height": 0, "server": "mc.example.org:25565", "world": "", "jvm_args": ["-Xmx1G"]};
+    let quick_server_spec = launch::build_spec(version_json.clone(), custom_cfg.clone(), platform_info.clone(), paths.clone(), layout.clone(), base.clone(), "/usr/bin/java", auth.clone(), quick_server_options)?;
+    let quick_server_args = quick_server_spec["game_args"];
+    check(counter, has_string(quick_server_args, "--quickPlayMultiplayer") && has_string(quick_server_args, "mc.example.org:25565"), "quick play server args")?;
+    check(counter, has_string(quick_server_args, "--quickPlayPath") && has_string(quick_server_args, "quickplay.log"), "quick play path arg")?;
+    check(counter, has_string(quick_server_spec["jvm_args"], "-Xmx1G") && !has_string(quick_server_spec["jvm_args"], "-XX:DefaultFlag=1"), "instance JVM args override config")?;
+    let quick_world_options = #{"width": 0, "height": 0, "server": "", "world": "World One", "jvm_args": []};
+    let quick_world_spec = launch::build_spec(version_json.clone(), spec_cfg.clone(), platform_info.clone(), paths.clone(), layout.clone(), base.clone(), "/usr/bin/java", auth.clone(), quick_world_options)?;
+    let quick_world_args = quick_world_spec["game_args"];
+    check(counter, has_string(quick_world_args, "--quickPlaySingleplayer") && has_string(quick_world_args, "World One"), "quick play world args")?;
+    let both_quick = launch::build_spec(version_json.clone(), spec_cfg.clone(), platform_info.clone(), paths.clone(), layout.clone(), base.clone(), "/usr/bin/java", auth.clone(), #{"width": 0, "height": 0, "server": "example.org", "world": "World"});
+    check(counter, is_err(both_quick), "quick play server/world conflict rejected")?;
+
     // Legacy minecraftArguments fallback
     let legacy = #{
         "id": "legacy-test",
@@ -337,6 +362,44 @@ pub fn run(data_dir) {
     let legacy_spec = launch::build_spec(legacy, spec_cfg, platform_info, paths, layout, legacy_base, "/usr/bin/java", legacy_auth, #{ "width": 0, "height": 0 })?;
     check(counter, has_string(legacy_spec["game_args"], "--username") && has_string(legacy_spec["game_args"], "Steve"), "legacy minecraftArguments parsed")?;
     check(counter, has_string(legacy_spec["game_args"], "token:token-value:0123456789abcdef0123456789abcdef"), "legacy auth_session substituted")?;
+    let legacy_server_spec = launch::build_spec(legacy.clone(), spec_cfg.clone(), platform_info.clone(), paths.clone(), layout.clone(), legacy_base.clone(), "/usr/bin/java", legacy_auth.clone(), #{"width": 0, "height": 0, "server": "legacy.example.org:25566", "world": ""})?;
+    let legacy_server_args = legacy_server_spec["game_args"];
+    check(counter, has_string(legacy_server_args, "--server") && has_string(legacy_server_args, "legacy.example.org") && has_string(legacy_server_args, "--port") && has_string(legacy_server_args, "25566"), "legacy server fallback args")?;
+    check(counter, is_err(launch::build_spec(legacy.clone(), spec_cfg.clone(), platform_info.clone(), paths.clone(), layout.clone(), legacy_base.clone(), "/usr/bin/java", legacy_auth.clone(), #{"width": 0, "height": 0, "server": "", "world": "World"})), "legacy world quick play rejected")?;
+
+    // Instance CRUD/settings and config update
+    let instance_meta = #{
+        "schema": 1,
+        "name": "alpha",
+        "version_id": "1.20.4",
+        "version_type": "release",
+        "main_class": "com.example.Main",
+        "assets_index_id": "12",
+        "java_required": 17,
+        "java_path": "",
+        "java_major": 0,
+        "created_unix": 1,
+        "jvm_args": [],
+        "window_width": 0,
+        "window_height": 0,
+    };
+    instance::save(root.clone(), "alpha", instance_meta)?;
+    let copied = instance::copy(root.clone(), "alpha", "beta")?;
+    check(counter, copied["name"] == "beta", "instance copy rewrites name")?;
+    let beta_layout = instance::paths(root.clone(), "beta")?;
+    let beta_dir = beta_layout["instance_dir"];
+    let imported = instance::import(root.clone(), "gamma", beta_dir)?;
+    check(counter, imported["name"] == "gamma", "instance import rewrites name")?;
+    let deleted = instance::delete(root.clone(), "alpha")?;
+    let alpha_exists = instance::instance_exists(root.clone(), "alpha")?;
+    check(counter, deleted == true && !alpha_exists, "instance delete removes metadata")?;
+    let bad_settings = instance::validate_settings_values(["-Xmx1G"], 1280, 0);
+    check(counter, is_err(bad_settings), "instance partial window size rejected")?;
+    let updated_cfg = config::update(root.clone(), #{"verify_on_launch": false, "jvm_args": ["-Xmx3G"]})?;
+    let loaded_cfg = config::load(root.clone())?;
+    let loaded_jvm = loaded_cfg["jvm_args"];
+    check(counter, updated_cfg["verify_on_launch"] == false && loaded_jvm[0] == "-Xmx3G", "config update persisted")?;
+    check(counter, is_err(config::update(root.clone(), #{"unknown_field": 1})), "unknown config update rejected")?;
 
     // M2 authentication protocol parsing and error mapping
     check(counter, auth::form_body([("a", "b c")]) == "a=b%20c", "form body encoding")?;

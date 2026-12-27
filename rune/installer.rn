@@ -1,0 +1,160 @@
+use crate::download;
+use crate::instance;
+use crate::java;
+use crate::manifest;
+use crate::metadata;
+use crate::util;
+use glyph::fs;
+use glyph::platform;
+use glyph::ui;
+
+pub async fn install_instance(data_dir, cfg, requested, instance_flag, java_flag, refresh, env) {
+    util::check_cancelled()?;
+    let manifest_data = manifest::load_manifest(cfg.clone(), refresh).await?;
+    util::check_cancelled()?;
+    let entry = manifest::find_version_entry(manifest_data, requested)?;
+    let version_json = manifest::load_version_json(cfg.clone(), entry, refresh).await?;
+    util::check_cancelled()?;
+    let version_id = util::req_str(version_json, "id")?;
+    util::validate_id(version_id, "version id")?;
+
+    let instance_name = if instance_flag == "" { version_id } else { instance_flag };
+    instance::validate_name(instance_name)?;
+    let layout = instance::paths(data_dir.clone(), instance_name)?;
+
+    let created = platform::now_unix();
+    let old_jvm_args = [];
+    let old_width = 0;
+    let old_height = 0;
+    let old_java_path = "";
+    let old_java_major = 0;
+    if fs::is_file(layout["metadata_path"]) {
+        match fs::read_to_string(layout["metadata_path"]) {
+            Ok(text) => match json::from_string(text) {
+                Ok(old) => {
+                    if old is Object {
+                        if let Some(previous) = util::opt_i64(old, "created_unix") {
+                            created = previous;
+                        }
+                        if let Some(path) = util::opt_str(old, "java_path") {
+                            old_java_path = path;
+                        }
+                        if let Some(major) = util::opt_i64(old, "java_major") {
+                            old_java_major = major;
+                        }
+                        match instance::settings_effective(old) {
+                            Ok(settings) => {
+                                for arg in settings["jvm_args"] {
+                                    old_jvm_args.push(arg);
+                                }
+                                old_width = settings["window_width"];
+                                old_height = settings["window_height"];
+                            }
+                            Err(_) => {}
+                        }
+                    }
+                }
+                Err(_) => {}
+            },
+            Err(_) => {}
+        }
+    }
+
+    let paths = metadata::data_paths(data_dir.clone());
+    let base = metadata::build_base_plan(version_json, paths.clone(), util::platform_context(env.clone()))?;
+    let required_java = base["java_major"];
+    let legacy_native_jars = base["native_jars"].len();
+    let classpath_jars = base["classpath_libraries"].len();
+
+    ui::status(`Installing Minecraft ${version_id} into instance '${instance_name}'`);
+    let base_summary = download::download_all(base["downloads"], cfg.clone()).await?;
+    util::check_cancelled()?;
+    let asset_index = metadata::load_asset_index(base["asset_index_path"])?;
+    let asset_plan = metadata::build_asset_plan(asset_index, paths, cfg.clone())?;
+    util::check_cancelled()?;
+    let asset_summary = download::download_all(asset_plan["downloads"], cfg.clone()).await?;
+    util::check_cancelled()?;
+
+    fs::create_dir_all(layout["instance_dir"])?;
+    fs::create_dir_all(layout["game_dir"])?;
+    fs::create_dir_all(layout["logs_dir"])?;
+    let extracted = download::prepare_natives(base["native_jars"], layout["instance_dir"])?;
+    util::check_cancelled()?;
+
+    let java_path = "";
+    let java_major = 0;
+    let java_description = "";
+    let java_warning = "";
+    let java_selected = false;
+    ui::status("Selecting Java runtime");
+    let selected = java::resolve_for(required_java, java_flag, cfg.clone()).await;
+    match selected {
+        Ok(info) => {
+            java_path = info["path"];
+            java_major = info["major"];
+            java_description = java::describe(info.clone());
+            java_selected = true;
+        }
+        Err(error) => {
+            java_warning = error;
+            if old_java_path != "" && fs::is_file(old_java_path) && old_java_major > 0 {
+                java_path = old_java_path;
+                java_major = old_java_major;
+            }
+        }
+    }
+    util::check_cancelled()?;
+
+    let instance_data = #{
+        "schema": 1,
+        "name": instance_name,
+        "version_id": version_id,
+        "version_type": base["version_type"],
+        "main_class": base["main_class"],
+        "assets_index_id": base["assets_index_id"],
+        "java_required": required_java,
+        "java_path": java_path,
+        "java_major": java_major,
+        "created_unix": created,
+        "jvm_args": old_jvm_args,
+        "window_width": old_width,
+        "window_height": old_height,
+    };
+    instance::save(data_dir, instance_name, instance_data)?;
+    ui::status(`Installed '${instance_name}' (Minecraft ${version_id})`);
+    Ok(#{
+        "instance_name": instance_name,
+        "version_id": version_id,
+        "main_class": base["main_class"],
+        "version_type": base["version_type"],
+        "assets_index_id": base["assets_index_id"],
+        "required_java": required_java,
+        "classpath_jars": classpath_jars,
+        "legacy_native_jars": legacy_native_jars,
+        "base_summary": base_summary,
+        "asset_objects": asset_plan["objects"],
+        "asset_total_bytes": asset_plan["total_bytes"],
+        "asset_summary": asset_summary,
+        "extracted": extracted,
+        "java_selected": java_selected,
+        "java_description": java_description,
+        "java_warning": java_warning,
+        "java_path": java_path,
+        "java_major": java_major,
+        "natives_dir": layout["natives_dir"],
+        "created_unix": created,
+    })
+}
+
+pub async fn verify_instance(data_dir, cfg, env, instance_name) {
+    util::check_cancelled()?;
+    let info = instance::load(data_dir.clone(), instance_name)?;
+    let version_id = util::req_str(info, "version_id")?;
+    let version_json = manifest::load_version_for_instance(cfg.clone(), version_id).await?;
+    util::check_cancelled()?;
+    let paths = metadata::data_paths(data_dir);
+    let plans = metadata::build_full_plans(version_json, paths, util::platform_context(env), cfg)?;
+    let summary = download::verify_downloads(plans["downloads"])?;
+    ui::status(`Verified ${summary["verified"]} / ${summary["total"]} managed file(s)`);
+    Ok(#{ "version_id": version_id, "summary": summary })
+}

@@ -1,11 +1,14 @@
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use rune::{ContextError, Module};
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+const MAX_COPY_ENTRIES: u64 = 100_000;
+const MAX_COPY_BYTES: u64 = 32 * 1024 * 1024 * 1024;
+const MAX_TAIL_BYTES: i64 = 16 * 1024 * 1024;
 
 pub fn module() -> Result<Module, ContextError> {
     let mut m = Module::with_crate_item("glyph", ["fs"])?;
@@ -26,6 +29,9 @@ pub fn module() -> Result<Module, ContextError> {
     m.function("file_size", file_size).build()?;
     m.function("set_private_permissions", set_private_permissions)
         .build()?;
+    m.function("is_symlink", is_symlink).build()?;
+    m.function("read_tail", read_tail).build()?;
+    m.function("copy_tree", copy_tree).build()?;
     Ok(m)
 }
 
@@ -199,6 +205,138 @@ fn file_size(path: &str) -> io::Result<i64> {
     i64::try_from(size).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "file is too large"))
 }
 
+fn is_symlink(path: &str) -> bool {
+    fs::symlink_metadata(path)
+        .map(|metadata| metadata.file_type().is_symlink())
+        .unwrap_or(false)
+}
+
+fn read_tail(path: &str, max_bytes: i64) -> io::Result<String> {
+    if !(1..=MAX_TAIL_BYTES).contains(&max_bytes) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("tail size must be between 1 and {MAX_TAIL_BYTES} bytes"),
+        ));
+    }
+    let mut file = File::open(path)?;
+    let length = file.metadata()?.len();
+    let max_bytes = max_bytes as u64;
+    if length > max_bytes {
+        file.seek(SeekFrom::Start(length - max_bytes))?;
+    }
+    let mut bytes = Vec::with_capacity(max_bytes.min(length) as usize);
+    file.read_to_end(&mut bytes)?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+struct CopyState {
+    entries: u64,
+    bytes: u64,
+}
+
+fn copy_tree(source: &str, destination: &str) -> io::Result<i64> {
+    let source_path = Path::new(source);
+    let source_meta = fs::symlink_metadata(source_path)?;
+    if source_meta.file_type().is_symlink() || !source_meta.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "copy source must be a real directory",
+        ));
+    }
+    let destination_path = PathBuf::from(destination);
+    if fs::symlink_metadata(&destination_path).is_ok() {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "copy destination already exists",
+        ));
+    }
+    let source_canon = fs::canonicalize(source_path)?;
+    let parent = destination_path.parent().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "copy destination has no parent directory",
+        )
+    })?;
+    let file_name = destination_path.file_name().ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidInput, "copy destination has no name")
+    })?;
+    let destination_absolute = fs::canonicalize(parent)?.join(file_name);
+    if destination_absolute.starts_with(&source_canon) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "copy destination must not be inside copy source",
+        ));
+    }
+    fs::create_dir(&destination_path)?;
+    let mut state = CopyState {
+        entries: 0,
+        bytes: 0,
+    };
+    let result = copy_directory(&source_canon, &destination_path, &mut state);
+    if result.is_err() {
+        let _ = fs::remove_dir_all(&destination_path);
+    }
+    result?;
+    i64::try_from(state.entries)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "copy entry count overflow"))
+}
+
+fn copy_directory(source: &Path, destination: &Path, state: &mut CopyState) -> io::Result<()> {
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let metadata = fs::symlink_metadata(entry.path())?;
+        if metadata.file_type().is_symlink() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "symbolic links are not allowed in copied trees",
+            ));
+        }
+        state.entries = state.entries.checked_add(1).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidData, "copy entry count overflow")
+        })?;
+        if state.entries > MAX_COPY_ENTRIES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("copy tree exceeds {MAX_COPY_ENTRIES} entries"),
+            ));
+        }
+        let target = destination.join(entry.file_name());
+        if metadata.is_dir() {
+            fs::create_dir(&target)?;
+            copy_directory(&entry.path(), &target, state)?;
+        } else if metadata.is_file() {
+            let size = metadata.len();
+            state.bytes = state.bytes.checked_add(size).ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, "copy byte count overflow")
+            })?;
+            if state.bytes > MAX_COPY_BYTES {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("copy tree exceeds {MAX_COPY_BYTES} bytes"),
+                ));
+            }
+            let mut input = File::open(entry.path())?;
+            let mut output = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&target)?;
+            let copied = io::copy(&mut input, &mut output)?;
+            if copied != size {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "copied file size changed during copy",
+                ));
+            }
+        } else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "special files are not allowed in copied trees",
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn set_private_permissions(path: &str) -> io::Result<()> {
     #[cfg(unix)]
     {
@@ -267,6 +405,57 @@ mod tests {
         set_private_permissions(&path.to_string_lossy()).unwrap();
         let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn copies_trees_and_rejects_symlinks_and_nested_destinations() {
+        let root = temp_root("copy");
+        let source = root.join("source");
+        fs::create_dir_all(source.join("nested")).unwrap();
+        fs::write(source.join("a.txt"), b"alpha").unwrap();
+        fs::write(source.join("nested/b.bin"), [0u8, 1, 2, 3]).unwrap();
+        let dest = root.join("dest");
+        let count = copy_tree(&source.to_string_lossy(), &dest.to_string_lossy()).unwrap();
+        assert_eq!(count, 3);
+        assert_eq!(fs::read(dest.join("a.txt")).unwrap(), b"alpha");
+        assert_eq!(fs::read(dest.join("nested/b.bin")).unwrap(), [0u8, 1, 2, 3]);
+        let inside = source.join("child");
+        let error = copy_tree(&source.to_string_lossy(), &inside.to_string_lossy()).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        let existing = copy_tree(&source.to_string_lossy(), &dest.to_string_lossy()).unwrap_err();
+        assert_eq!(existing.kind(), io::ErrorKind::AlreadyExists);
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(source.join("a.txt"), source.join("link")).unwrap();
+            let symlink_dest = root.join("dest-symlink");
+            let error =
+                copy_tree(&source.to_string_lossy(), &symlink_dest.to_string_lossy()).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+            assert!(!symlink_dest.exists());
+        }
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn reads_bounded_file_tails() {
+        let root = temp_root("tail");
+        let path = root.join("log.txt");
+        fs::write(&path, b"0123456789").unwrap();
+        assert_eq!(read_tail(&path.to_string_lossy(), 4).unwrap(), "6789");
+        assert_eq!(
+            read_tail(&path.to_string_lossy(), 64).unwrap(),
+            "0123456789"
+        );
+        assert!(read_tail(&path.to_string_lossy(), 0).is_err());
+        assert!(read_tail(&root.join("missing").to_string_lossy(), 4).is_err());
+        #[cfg(unix)]
+        {
+            let link = root.join("log-link");
+            std::os::unix::fs::symlink(&path, &link).unwrap();
+            assert!(is_symlink(&link.to_string_lossy()));
+            assert!(!is_symlink(&path.to_string_lossy()));
+        }
         fs::remove_dir_all(&root).unwrap();
     }
 

@@ -1,18 +1,54 @@
 use std::env;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
 use anyhow::{anyhow, Context as _, Result};
+use rune::runtime::RuntimeContext;
 use rune::termcolor::{ColorChoice, StandardStream};
-use rune::{Diagnostics, Source, Sources, Vm};
+use rune::{Diagnostics, Source, Sources, Unit, Vm};
 use tracing_subscriber::EnvFilter;
 
 use crate::native::{self, platform};
 
-pub async fn run_cli() -> ExitCode {
+pub fn run_cli() -> ExitCode {
     init_tracing();
-    match run().await {
+    let (rune_dir, args) = match parse_host_args() {
+        Ok(value) => value,
+        Err(error) => {
+            eprintln!("error: {error:#}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if let Some(gui) = gui_invocation(&args) {
+        return match gui {
+            Ok(data_dir_override) => {
+                let host = HostInfo::detect(data_dir_override);
+                match crate::gui::run_gui(rune_dir, host) {
+                    Ok(()) => ExitCode::SUCCESS,
+                    Err(error) => {
+                        eprintln!("error: {error:#}");
+                        ExitCode::FAILURE
+                    }
+                }
+            }
+            Err(error) => {
+                eprintln!("error: {error:#}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("error: failed to create async runtime: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match runtime.block_on(run_rune_cli(rune_dir, args)) {
         Ok(code) => ExitCode::from((code & 0xff) as u8),
         Err(error) => {
             eprintln!("error: {error:#}");
@@ -21,8 +57,50 @@ pub async fn run_cli() -> ExitCode {
     }
 }
 
-async fn run() -> Result<i64> {
-    let (rune_dir, args) = parse_host_args()?;
+fn gui_invocation(args: &[String]) -> Option<Result<Option<PathBuf>>> {
+    let mut data_dir = None;
+    let mut is_gui = false;
+    let mut index = 0;
+    while index < args.len() {
+        let arg = &args[index];
+        if arg == "--data-dir" {
+            index += 1;
+            if index >= args.len() {
+                if is_gui {
+                    return Some(Err(anyhow!("--data-dir requires a directory path")));
+                }
+                return None;
+            }
+            data_dir = Some(PathBuf::from(&args[index]));
+            index += 1;
+            continue;
+        }
+        if let Some(value) = arg.strip_prefix("--data-dir=") {
+            data_dir = Some(PathBuf::from(value));
+            index += 1;
+            continue;
+        }
+        if arg == "gui" || arg == "--gui" {
+            if is_gui {
+                return Some(Err(anyhow!("gui command specified more than once")));
+            }
+            is_gui = true;
+            index += 1;
+            continue;
+        }
+        if is_gui {
+            return Some(Err(anyhow!("unknown GUI argument '{arg}'")));
+        }
+        return None;
+    }
+    if is_gui {
+        Some(Ok(data_dir))
+    } else {
+        None
+    }
+}
+
+pub(crate) fn compile_launcher(rune_dir: &Path) -> Result<(Arc<RuntimeContext>, Arc<Unit>)> {
     let entrypoint = rune_dir.join("main.rn");
     let source = Source::from_path(&entrypoint)
         .with_context(|| format!("reading Rune entrypoint {}", entrypoint.display()))?;
@@ -46,9 +124,14 @@ async fn run() -> Result<i64> {
 
     let unit = build.map_err(|error| anyhow!("compiling Rune launcher failed: {error}"))?;
     let runtime = Arc::new(context.runtime()?);
-    let vm = Vm::new(runtime, Arc::new(unit));
+    Ok((runtime, Arc::new(unit)))
+}
 
-    let host = HostInfo::detect();
+async fn run_rune_cli(rune_dir: PathBuf, args: Vec<String>) -> Result<i64> {
+    let (runtime, unit) = compile_launcher(&rune_dir)?;
+    let vm = Vm::new(runtime, unit);
+
+    let host = HostInfo::detect(None);
     let execution = vm
         .send_execute(
             ["main"],
@@ -88,19 +171,20 @@ fn init_tracing() {
         .try_init();
 }
 
-struct HostInfo {
-    data_dir: String,
-    launcher_version: String,
-    launcher_name: String,
-    mc_os: String,
-    mc_arch: String,
-    os_version: String,
+pub(crate) struct HostInfo {
+    pub(crate) data_dir: String,
+    pub(crate) launcher_version: String,
+    pub(crate) launcher_name: String,
+    pub(crate) mc_os: String,
+    pub(crate) mc_arch: String,
+    pub(crate) os_version: String,
 }
 
 impl HostInfo {
-    fn detect() -> Self {
+    pub(crate) fn detect(data_dir_override: Option<PathBuf>) -> Self {
+        let data_dir = data_dir_override.unwrap_or_else(default_data_dir);
         Self {
-            data_dir: default_data_dir().to_string_lossy().into_owned(),
+            data_dir: data_dir.to_string_lossy().into_owned(),
             launcher_version: env!("CARGO_PKG_VERSION").to_string(),
             launcher_name: "Glyph".to_string(),
             mc_os: platform::normalize_mc_os(env::consts::OS),

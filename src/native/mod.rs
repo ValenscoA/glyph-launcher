@@ -7,6 +7,7 @@ pub mod log;
 pub mod net;
 pub mod platform;
 pub mod process;
+pub mod ui;
 pub mod util;
 
 use rune::ContextError;
@@ -21,6 +22,7 @@ pub fn install_all(context: &mut rune::Context) -> Result<(), ContextError> {
     context.install(auth::module()?)?;
     context.install(log::module()?)?;
     context.install(keyring::module()?)?;
+    context.install(ui::module()?)?;
     context.install(util::module()?)?;
     Ok(())
 }

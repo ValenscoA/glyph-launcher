@@ -18,6 +18,103 @@ pub fn substitute(text, tokens) {
     Ok(out)
 }
 
+pub fn validate_quick_play(server, world) {
+    if server != "" && world != "" {
+        return Err("--server and --world cannot be used together");
+    }
+    if server != "" {
+        if server.len() > 255 || server != server.trim() || server.starts_with("-") {
+            return Err("server address must be a non-empty host[:port] without surrounding whitespace");
+        }
+        if server.contains("/") || server.contains("\\") {
+            return Err("server address must not contain path separators");
+        }
+        let bytes = server.as_bytes();
+        let index = 0;
+        while index < bytes.len() {
+            let byte = bytes[index];
+            if byte <= 32 || byte == 127 {
+                return Err("server address must not contain whitespace or control characters");
+            }
+            index += 1;
+        }
+        let _parsed = parse_server_address(server.clone())?;
+    }
+    if world != "" {
+        util::safe_relative_path(world.clone())?;
+        if world.contains("/") || world != world.trim() || world.ends_with(".") || world.len() > 128 {
+            return Err("world name must be a single safe folder name");
+        }
+    }
+    Ok(#{ "server": server, "world": world })
+}
+
+fn supports_quick_play(version_json) {
+    if let Some(arguments) = version_json.get("arguments") {
+        if arguments is Object {
+            if let Some(game_entries) = arguments.get("game") {
+                if game_entries is Vec {
+                    for entry in game_entries {
+                        if entry is Object {
+                            if let Some(rules) = entry.get("rules") {
+                                if rules is Vec {
+                                    for rule in rules {
+                                        if rule is Object {
+                                            if let Some(features) = rule.get("features") {
+                                                if features is Object && features.contains_key("has_quick_plays_support") {
+                                                    return true;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+fn parse_server_address(server) {
+    let host = server;
+    let port_text = "";
+    if server.starts_with("[") {
+        let parts = server.split("]").collect::<Vec>();
+        if parts.len() != 2 || !parts[1].starts_with(":") {
+            return Err("IPv6 server address must use [address]:port form");
+        }
+        host = parts[0][1..];
+        port_text = parts[1][1..];
+    } else {
+        let parts = server.split(":").collect::<Vec>();
+        if parts.len() == 2 {
+            host = parts[0];
+            port_text = parts[1];
+        } else if parts.len() == 1 {
+            host = parts[0];
+        } else {
+            host = server;
+        }
+    }
+    if host == "" {
+        return Err("server address must include a host");
+    }
+    let port = 25565;
+    if port_text != "" {
+        port = match port_text.parse::<i64>() {
+            Ok(value) => value,
+            Err(_) => return Err("server port must be an integer between 1 and 65535"),
+        };
+        if port < 1 || port > 65535 {
+            return Err("server port must be between 1 and 65535");
+        }
+    }
+    Ok(#{ "host": host, "port": port })
+}
+
 pub fn session_fields(session) {
     let access_token = session.0;
     let uuid = session.1;
@@ -89,9 +186,30 @@ fn context_with_features(platform_info, features) {
 pub fn build_spec(version_json, config, platform_info, paths, instance_layout, base_plan, java_path, auth, options) {
     let width = options["width"];
     let height = options["height"];
+    let server = match options.get("server") {
+        Some(value) => value,
+        None => "",
+    };
+    let world = match options.get("world") {
+        Some(value) => value,
+        None => "",
+    };
+    let _quick = validate_quick_play(server.clone(), world.clone())?;
+    let quick_supported = supports_quick_play(version_json);
+    if world != "" && !quick_supported {
+        return Err("this Minecraft version does not support quick-play world launch; use a 1.20+ metadata version");
+    }
     let features = #{};
     if width > 0 && height > 0 {
         features["has_custom_resolution"] = true;
+    }
+    if quick_supported && server != "" {
+        features["has_quick_plays_support"] = true;
+        features["is_quick_play_multiplayer"] = true;
+    }
+    if quick_supported && world != "" {
+        features["has_quick_plays_support"] = true;
+        features["is_quick_play_singleplayer"] = true;
     }
 
     let lib_context = context_with_features(platform_info, #{});
@@ -132,11 +250,34 @@ pub fn build_spec(version_json, config, platform_info, paths, instance_layout, b
         "user_properties": "{}",
         "resolution_width": `${width}`,
         "resolution_height": `${height}`,
-        "quickPlayPath": "",
-        "quickPlaySingleplayer": "",
-        "quickPlayMultiplayer": "",
+        "quickPlayPath": "quickplay.log",
+        "quickPlaySingleplayer": world,
+        "quickPlayMultiplayer": server,
         "quickPlayRealms": "",
     };
+
+    let custom_jvm = [];
+    if let Some(instance_args) = options.get("jvm_args") {
+        if instance_args is Vec {
+            for arg in instance_args {
+                if !(arg is String) {
+                    return Err("instance 'jvm_args' must contain only strings");
+                }
+                custom_jvm.push(arg);
+            }
+        } else {
+            return Err("instance 'jvm_args' must be an array");
+        }
+    }
+    if custom_jvm.len() == 0 {
+        let config_args = util::req_vec(config, "jvm_args")?;
+        for arg in config_args {
+            if !(arg is String) {
+                return Err("config 'jvm_args' must contain only strings");
+            }
+            custom_jvm.push(arg);
+        }
+    }
 
     let logging_arg = "";
     match base_plan["logging"] {
@@ -164,12 +305,8 @@ pub fn build_spec(version_json, config, platform_info, paths, instance_layout, b
 
     if modern["present"] {
         let arguments_obj = modern["object"];
-        let custom_jvm = util::req_vec(config, "jvm_args")?;
         if custom_jvm.len() > 0 {
             for raw_arg in custom_jvm {
-                if !(raw_arg is String) {
-                    return Err("config 'jvm_args' must contain only strings");
-                }
                 jvm_args.push(substitute(raw_arg, tokens)?);
             }
         } else if let Some(default_jvm) = arguments_obj.get("default-user-jvm") {
@@ -197,11 +334,7 @@ pub fn build_spec(version_json, config, platform_info, paths, instance_layout, b
             game_args.push(substitute(raw_arg, tokens)?);
         }
     } else {
-        let custom_jvm = util::req_vec(config, "jvm_args")?;
         for raw_arg in custom_jvm {
-            if !(raw_arg is String) {
-                return Err("config 'jvm_args' must contain only strings");
-            }
             jvm_args.push(substitute(raw_arg, tokens)?);
         }
         if logging_arg != "" {
@@ -217,6 +350,14 @@ pub fn build_spec(version_json, config, platform_info, paths, instance_layout, b
                 game_args.push(substitute(raw_arg, tokens)?);
             }
         }
+    }
+
+    if server != "" && !quick_supported {
+        let parsed = parse_server_address(server.clone())?;
+        game_args.push("--server");
+        game_args.push(parsed["host"]);
+        game_args.push("--port");
+        game_args.push(`${parsed["port"]}`);
     }
 
     let main_class = base_plan["main_class"];

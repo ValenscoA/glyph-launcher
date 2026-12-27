@@ -1,0 +1,778 @@
+import { Button, CheckBox, LineEdit, ListView, Palette, ScrollView, TextEdit } from "std-widgets.slint";
+
+export struct InstanceItem {
+    name: string,
+    version-id: string,
+    version-type: string,
+    main-class: string,
+    java-required: int,
+    java-path: string,
+    java-major: int,
+    jvm-args: string,
+    window-width: int,
+    window-height: int,
+}
+
+export struct VersionItem {
+    id: string,
+    kind: string,
+    release-time: string,
+}
+
+export struct JavaItem {
+    path: string,
+    major: int,
+    version: string,
+    vendor: string,
+    arch: string,
+}
+
+export component MainWindow inherits Window {
+    title: "Glyph";
+    width: 1200px;
+    height: 800px;
+    background: Palette.background;
+    default-font-size: 14px;
+
+    in-out property <string> status-text: "Starting...";
+    in-out property <string> account-text: "Checking account...";
+    in-out property <string> data-dir-text: "";
+    in-out property <bool> busy: false;
+    in-out property <float> progress: 0.0;
+    in-out property <bool> progress-visible: false;
+    in-out property <string> log-text: "";
+    in-out property <int> current-tab: 0;
+
+    in-out property <[InstanceItem]> instances;
+    in-out property <int> selected-instance: -1;
+    in-out property <string> selected-instance-name: "";
+    in-out property <string> selected-instance-version: "";
+    in-out property <string> selected-instance-main: "";
+    in-out property <string> selected-instance-java: "";
+    in-out property <int> selected-instance-required-java: 0;
+    in-out property <string> instance-java-path: "";
+    in-out property <string> instance-jvm-args: "";
+    in-out property <string> instance-width: "0";
+    in-out property <string> instance-height: "0";
+    in-out property <bool> delete-armed: false;
+    in-out property <string> import-name: "";
+    in-out property <string> import-path: "";
+    in-out property <string> copy-target: "";
+    in-out property <string> quick-server: "";
+    in-out property <string> quick-world: "";
+
+    in-out property <string> new-instance-name: "";
+    in-out property <string> create-java-path: "";
+    in-out property <string> create-version: "";
+    in-out property <string> version-filter: "";
+    in-out property <bool> release-only: false;
+    in-out property <[VersionItem]> versions;
+
+    in-out property <[JavaItem]> java-list;
+    in-out property <string> custom-java-path: "";
+    in-out property <string> probed-java: "";
+
+    in-out property <string> config-manifest-url: "";
+    in-out property <string> config-resource-url: "";
+    in-out property <string> config-client-id: "";
+    in-out property <string> config-java-path: "";
+    in-out property <string> config-jvm-args: "";
+    in-out property <string> config-concurrency: "16";
+    in-out property <string> config-retries: "3";
+    in-out property <string> config-http-timeout: "30";
+    in-out property <string> config-download-timeout: "300";
+    in-out property <bool> config-verify-on-launch: true;
+
+    callback refresh-state();
+    callback refresh-versions();
+    callback refresh-java();
+    callback probe-java();
+    callback set-global-java();
+    callback use-java-for-instance();
+    callback select-instance(int);
+    callback select-version(string);
+    callback version-filter-changed(string);
+    callback version-type-changed(bool);
+    callback create-instance();
+    callback import-instance();
+    callback copy-instance();
+    callback confirm-delete();
+    callback save-instance-settings();
+    callback save-global-settings();
+    callback verify-instance();
+    callback preview-launch();
+    callback launch-instance();
+    callback load-logs();
+    callback clear-log();
+    callback cancel-task();
+
+    VerticalLayout {
+        padding: 0px;
+        spacing: 0px;
+
+        Rectangle {
+            height: 58px;
+            background: Palette.accent-background;
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 12px;
+                Text {
+                    text: "Glyph";
+                    color: Palette.accent-foreground;
+                    font-size: 22px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: root.account-text;
+                    color: Palette.accent-foreground;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                Button {
+                    text: "Refresh State";
+                    enabled: !root.busy;
+                    clicked => { root.refresh-state(); }
+                }
+                Button {
+                    text: "Cancel Task";
+                    enabled: root.busy;
+                    clicked => { root.cancel-task(); }
+                }
+            }
+        }
+
+        Rectangle {
+            height: 42px;
+            background: Palette.alternate-background;
+            border-width: 1px;
+            border-color: Palette.border;
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 10px;
+                Text {
+                    text: root.status-text;
+                    color: Palette.alternate-foreground;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if root.progress-visible : Rectangle {
+                    width: 220px;
+                    height: 12px;
+                    border-radius: 6px;
+                    background: Palette.border;
+                    Rectangle {
+                        x: 0px;
+                        y: 0px;
+                        height: parent.height;
+                        width: parent.width * root.progress;
+                        border-radius: 6px;
+                        background: Palette.accent-background;
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            height: 42px;
+            background: Palette.alternate-background;
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 6px;
+                Button {
+                    text: "Instances";
+                    primary: root.current-tab == 0;
+                    clicked => { root.current-tab = 0; }
+                }
+                Button {
+                    text: "Create";
+                    primary: root.current-tab == 1;
+                    clicked => { root.current-tab = 1; }
+                }
+                Button {
+                    text: "Java";
+                    primary: root.current-tab == 2;
+                    clicked => { root.current-tab = 2; }
+                }
+                Button {
+                    text: "Settings";
+                    primary: root.current-tab == 3;
+                    clicked => { root.current-tab = 3; }
+                }
+                Button {
+                    text: "Logs";
+                    primary: root.current-tab == 4;
+                    clicked => { root.current-tab = 4; }
+                }
+                Text {
+                    text: root.data-dir-text;
+                    color: Palette.alternate-foreground;
+                    horizontal-stretch: 1;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+
+        HorizontalLayout {
+            padding: 12px;
+            spacing: 12px;
+            vertical-stretch: 1;
+
+            Rectangle {
+                width: 270px;
+                background: Palette.alternate-background;
+                border-radius: 8px;
+                border-width: 1px;
+                border-color: Palette.border;
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 8px;
+                    Text {
+                        text: "Instances";
+                        font-size: 16px;
+                        font-weight: 700;
+                        color: Palette.alternate-foreground;
+                    }
+                    Button {
+                        text: "New Instance";
+                        clicked => { root.current-tab = 1; }
+                    }
+                    ListView {
+                        min-height: 180px;
+                        vertical-stretch: 1;
+                        for item[idx] in root.instances : Button {
+                            height: 36px;
+                            text: idx == root.selected-instance ? "● " + item.name : item.name;
+                            clicked => { root.select-instance(idx); }
+                        }
+                    }
+                    Text {
+                        text: root.instances.length == 0 ? "No instances yet." : root.instances.length + " instance(s)";
+                        color: Palette.alternate-foreground;
+                        font-size: 12px;
+                    }
+                }
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+                background: Palette.alternate-background;
+                border-radius: 8px;
+                border-width: 1px;
+                border-color: Palette.border;
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 8px;
+
+                    if root.current-tab == 0 : VerticalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        Text {
+                            text: "Instance";
+                            font-size: 18px;
+                            font-weight: 700;
+                            color: Palette.alternate-foreground;
+                        }
+                        if root.selected-instance < 0 : Text {
+                            text: "Select an instance from the sidebar, create a new one, or import a Glyph instance directory.";
+                            color: Palette.alternate-foreground;
+                            wrap: word-wrap;
+                        }
+                        if root.selected-instance >= 0 : VerticalLayout {
+                            spacing: 6px;
+                            alignment: start;
+                            Text {
+                                text: root.selected-instance-name + "  ·  Minecraft " + root.selected-instance-version;
+                                font-size: 16px;
+                                font-weight: 600;
+                                color: Palette.alternate-foreground;
+                            }
+                            Text {
+                                text: "Main class: " + root.selected-instance-main;
+                                color: Palette.alternate-foreground;
+                            }
+                            Text {
+                                text: "Java: " + (root.instance-java-path == "" ? "automatic discovery" : root.instance-java-path);
+                                color: Palette.alternate-foreground;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: "Required Java: " + root.selected-instance-required-java + "+";
+                                color: Palette.alternate-foreground;
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text {
+                                    text: "Quick play server:";
+                                    vertical-alignment: center;
+                                    color: Palette.alternate-foreground;
+                                }
+                                LineEdit { height: 34px;
+                                    text <=> root.quick-server;
+                                    placeholder-text: "host[:port]";
+                                    horizontal-stretch: 1;
+                                }
+                                Text {
+                                    text: "World:";
+                                    vertical-alignment: center;
+                                    color: Palette.alternate-foreground;
+                                }
+                                LineEdit { height: 34px;
+                                    text <=> root.quick-world;
+                                    placeholder-text: "world folder";
+                                    horizontal-stretch: 1;
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Button {
+                                    text: "Verify Instance";
+                                    enabled: !root.busy;
+                                    clicked => { root.verify-instance(); }
+                                }
+                                Button {
+                                    text: "Preview Launch";
+                                    enabled: !root.busy;
+                                    clicked => { root.preview-launch(); }
+                                }
+                                Button {
+                                    text: "Launch Minecraft";
+                                    primary: true;
+                                    enabled: !root.busy;
+                                    clicked => { root.launch-instance(); }
+                                }
+                                Button {
+                                    text: "Load Latest Log";
+                                    enabled: !root.busy;
+                                    clicked => { root.load-logs(); }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text {
+                                    text: "Copy to:";
+                                    vertical-alignment: center;
+                                    color: Palette.alternate-foreground;
+                                }
+                                LineEdit { height: 34px;
+                                    text <=> root.copy-target;
+                                    placeholder-text: "new instance name";
+                                    horizontal-stretch: 1;
+                                }
+                                Button {
+                                    text: "Copy Instance";
+                                    enabled: !root.busy;
+                                    clicked => { root.copy-instance(); }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                if !root.delete-armed : Button {
+                                    text: "Delete Instance";
+                                    enabled: !root.busy;
+                                    clicked => { root.delete-armed = true; }
+                                }
+                                if root.delete-armed : Button {
+                                    text: "Confirm Delete";
+                                    enabled: !root.busy;
+                                    clicked => { root.confirm-delete(); root.delete-armed = false; }
+                                }
+                                if root.delete-armed : Button {
+                                    text: "Cancel Delete";
+                                    clicked => { root.delete-armed = false; }
+                                }
+                            }
+                        }
+                        Rectangle { height: 1px; background: Palette.border; }
+                        Text {
+                            text: "Import Glyph instance directory";
+                            font-weight: 600;
+                            color: Palette.alternate-foreground;
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            LineEdit { height: 34px;
+                                text <=> root.import-name;
+                                placeholder-text: "new instance name";
+                            }
+                            LineEdit { height: 34px;
+                                text <=> root.import-path;
+                                placeholder-text: "/path/to/instance";
+                                horizontal-stretch: 1;
+                            }
+                            Button {
+                                text: "Import Instance";
+                                enabled: !root.busy;
+                                clicked => { root.import-instance(); }
+                            }
+                        }
+                    }
+
+                    if root.current-tab == 1 : VerticalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        Text {
+                            text: "Create Instance";
+                            font-size: 18px;
+                            font-weight: 700;
+                            color: Palette.alternate-foreground;
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text {
+                                text: "Name:";
+                                vertical-alignment: center;
+                                color: Palette.alternate-foreground;
+                            }
+                            LineEdit { height: 34px;
+                                text <=> root.new-instance-name;
+                                placeholder-text: "instance name";
+                                width: 200px;
+                            }
+                            Text {
+                                text: "Java (optional):";
+                                vertical-alignment: center;
+                                color: Palette.alternate-foreground;
+                            }
+                            LineEdit { height: 34px;
+                                text <=> root.create-java-path;
+                                placeholder-text: "auto-discover or /path/to/java";
+                                horizontal-stretch: 1;
+                            }
+                            Button {
+                                text: "Create Instance";
+                                primary: true;
+                                enabled: !root.busy;
+                                clicked => { root.create-instance(); }
+                            }
+                        }
+                        Text {
+                            text: "Selected version: " + (root.create-version == "" ? "(choose a version below)" : root.create-version);
+                            font-weight: 600;
+                            color: Palette.alternate-foreground;
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            LineEdit { height: 34px;
+                                text <=> root.version-filter;
+                                placeholder-text: "Filter versions by id";
+                                horizontal-stretch: 1;
+                                edited(text) => { root.version-filter-changed(text); }
+                            }
+                            CheckBox {
+                                text: "Release only";
+                                checked <=> root.release-only;
+                                toggled => { root.version-type-changed(root.release-only); }
+                            }
+                            Button {
+                                text: "Refresh Versions";
+                                enabled: !root.busy;
+                                clicked => { root.refresh-versions(); }
+                            }
+                        }
+                        if root.versions.length == 0 : Text {
+                            text: "No cached versions. Click Refresh Versions to fetch the manifest.";
+                            color: Palette.alternate-foreground;
+                        }
+                        ListView {
+                            min-height: 280px;
+                            vertical-stretch: 1;
+                            for item in root.versions : Button {
+                                height: 32px;
+                                text: item.id + "  ·  " + item.kind;
+                                clicked => { root.select-version(item.id); }
+                            }
+                        }
+                    }
+
+                    if root.current-tab == 2 : VerticalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        Text {
+                            text: "Java Manager";
+                            font-size: 18px;
+                            font-weight: 700;
+                            color: Palette.alternate-foreground;
+                        }
+                        Text {
+                            text: "Detected runtimes and custom Java path. Automatic JDK downloads are planned for M4.";
+                            color: Palette.alternate-foreground;
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            LineEdit { height: 34px;
+                                text <=> root.custom-java-path;
+                                placeholder-text: "/path/to/java or select a runtime below";
+                                horizontal-stretch: 1;
+                            }
+                            Button {
+                                text: "Probe Java";
+                                enabled: !root.busy;
+                                clicked => { root.probe-java(); }
+                            }
+                            Button {
+                                text: "Refresh Java";
+                                enabled: !root.busy;
+                                clicked => { root.refresh-java(); }
+                            }
+                        }
+                        Text {
+                            text: root.probed-java == "" ? "No custom Java probed yet." : root.probed-java;
+                            color: Palette.alternate-foreground;
+                            wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Button {
+                                text: "Set Global Java";
+                                enabled: !root.busy && root.custom-java-path != "";
+                                clicked => { root.set-global-java(); }
+                            }
+                            Button {
+                                text: "Use Java for Instance";
+                                enabled: !root.busy && root.custom-java-path != "" && root.selected-instance >= 0;
+                                clicked => { root.use-java-for-instance(); }
+                            }
+                        }
+                        ListView {
+                            min-height: 300px;
+                            vertical-stretch: 1;
+                            for item in root.java-list : Button {
+                                height: 34px;
+                                text: "Java " + item.major + "  ·  " + item.version + "  ·  " + item.path;
+                                clicked => {
+                                    root.custom-java-path = item.path;
+                                    root.probe-java();
+                                }
+                            }
+                        }
+                    }
+
+                    if root.current-tab == 3 : ScrollView {
+                        VerticalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            Text {
+                                text: "Instance Settings";
+                                font-size: 18px;
+                                font-weight: 700;
+                                color: Palette.alternate-foreground;
+                            }
+                            if root.selected-instance < 0 : Text {
+                                text: "Select an instance to edit its Java, JVM args, and window size.";
+                                color: Palette.alternate-foreground;
+                            }
+                            if root.selected-instance >= 0 : VerticalLayout {
+                                spacing: 6px;
+                                alignment: start;
+                                Text {
+                                    text: root.selected-instance-name;
+                                    font-weight: 600;
+                                    color: Palette.alternate-foreground;
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        text: "Java path:";
+                                        width: 130px;
+                                        vertical-alignment: center;
+                                        color: Palette.alternate-foreground;
+                                    }
+                                    LineEdit { height: 34px;
+                                        text <=> root.instance-java-path;
+                                        placeholder-text: "empty = automatic discovery";
+                                        horizontal-stretch: 1;
+                                    }
+                                }
+                                Text {
+                                    text: "Instance JVM args (one per line; empty uses global/default):";
+                                    color: Palette.alternate-foreground;
+                                }
+                                TextEdit {
+                                    text <=> root.instance-jvm-args;
+                                    height: 120px;
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        text: "Width:";
+                                        vertical-alignment: center;
+                                        color: Palette.alternate-foreground;
+                                    }
+                                    LineEdit { height: 34px;
+                                        text <=> root.instance-width;
+                                        width: 100px;
+                                    }
+                                    Text {
+                                        text: "Height:";
+                                        vertical-alignment: center;
+                                        color: Palette.alternate-foreground;
+                                    }
+                                    LineEdit { height: 34px;
+                                        text <=> root.instance-height;
+                                        width: 100px;
+                                    }
+                                    Button {
+                                        text: "Save Instance Settings";
+                                        enabled: !root.busy;
+                                        clicked => { root.save-instance-settings(); }
+                                    }
+                                }
+                            }
+                            Rectangle { height: 1px; background: Palette.border; }
+                            Text {
+                                text: "Global Settings";
+                                font-size: 18px;
+                                font-weight: 700;
+                                color: Palette.alternate-foreground;
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text {
+                                    text: "Manifest URL:";
+                                    width: 150px;
+                                    vertical-alignment: center;
+                                    color: Palette.alternate-foreground;
+                                }
+                                LineEdit { height: 34px;
+                                    text <=> root.config-manifest-url;
+                                    horizontal-stretch: 1;
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text {
+                                    text: "Resources URL:";
+                                    width: 150px;
+                                    vertical-alignment: center;
+                                    color: Palette.alternate-foreground;
+                                }
+                                LineEdit { height: 34px;
+                                    text <=> root.config-resource-url;
+                                    horizontal-stretch: 1;
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text {
+                                    text: "Microsoft client ID:";
+                                    width: 150px;
+                                    vertical-alignment: center;
+                                    color: Palette.alternate-foreground;
+                                }
+                                LineEdit { height: 34px;
+                                    text <=> root.config-client-id;
+                                    placeholder-text: "Entra public client GUID for login";
+                                    horizontal-stretch: 1;
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text {
+                                    text: "Global Java path:";
+                                    width: 150px;
+                                    vertical-alignment: center;
+                                    color: Palette.alternate-foreground;
+                                }
+                                LineEdit { height: 34px;
+                                    text <=> root.config-java-path;
+                                    placeholder-text: "empty = automatic discovery";
+                                    horizontal-stretch: 1;
+                                }
+                            }
+                            Text {
+                                text: "Global JVM args (one per line; used when instance args are empty):";
+                                color: Palette.alternate-foreground;
+                            }
+                            TextEdit {
+                                text <=> root.config-jvm-args;
+                                height: 100px;
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text {
+                                    text: "Concurrency:";
+                                    vertical-alignment: center;
+                                    color: Palette.alternate-foreground;
+                                }
+                                LineEdit { height: 34px; text <=> root.config-concurrency; width: 70px; }
+                                Text {
+                                    text: "Retries:";
+                                    vertical-alignment: center;
+                                    color: Palette.alternate-foreground;
+                                }
+                                LineEdit { height: 34px; text <=> root.config-retries; width: 70px; }
+                                Text {
+                                    text: "HTTP timeout:";
+                                    vertical-alignment: center;
+                                    color: Palette.alternate-foreground;
+                                }
+                                LineEdit { height: 34px; text <=> root.config-http-timeout; width: 70px; }
+                                Text {
+                                    text: "Download timeout:";
+                                    vertical-alignment: center;
+                                    color: Palette.alternate-foreground;
+                                }
+                                LineEdit { height: 34px; text <=> root.config-download-timeout; width: 70px; }
+                            }
+                            HorizontalLayout {
+                                spacing: 12px;
+                                CheckBox {
+                                    text: "Verify files before launch";
+                                    checked <=> root.config-verify-on-launch;
+                                }
+                                Button {
+                                    text: "Save Global Settings";
+                                    enabled: !root.busy;
+                                    clicked => { root.save-global-settings(); }
+                                }
+                            }
+                        }
+                    }
+
+                    if root.current-tab == 4 : VerticalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text {
+                                text: "Log Viewer";
+                                font-size: 18px;
+                                font-weight: 700;
+                                horizontal-stretch: 1;
+                                color: Palette.alternate-foreground;
+                            }
+                            Button {
+                                text: "Load Latest Log";
+                                enabled: !root.busy && root.selected-instance >= 0;
+                                clicked => { root.load-logs(); }
+                            }
+                            Button {
+                                text: "Clear Log";
+                                clicked => { root.clear-log(); }
+                            }
+                        }
+                        Text {
+                            text: "Streaming launch output is redacted before display or persistence. Sign-in remains the `glyph login` device-code flow.";
+                            color: Palette.alternate-foreground;
+                            wrap: word-wrap;
+                        }
+                        TextEdit {
+                            text <=> root.log-text;
+                            read-only: true;
+                            height: 500px;
+                            font-family: "monospace";
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

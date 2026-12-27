@@ -21,6 +21,20 @@ pub fn config_path(data_dir) {
     fs::join_path(data_dir, "config.toml")
 }
 
+pub fn prepare_data_dir(data_dir) {
+    fs::create_dir_all(data_dir)?;
+    match fs::canonicalize(data_dir) {
+        Ok(value) => Ok(value),
+        Err(_) => Ok(data_dir),
+    }
+}
+
+pub fn load_for(data_dir) {
+    let canonical = prepare_data_dir(data_dir)?;
+    let cfg = load(canonical)?;
+    Ok((canonical, cfg))
+}
+
 pub fn load(data_dir) {
     let config = defaults(data_dir);
     let path = config_path(data_dir);
@@ -112,6 +126,26 @@ pub fn validate(config) {
     if download_timeout < 1 || download_timeout > 3600 {
         return Err("config field 'download_timeout_secs' must be between 1 and 3600");
     }
+    let java_path = util::req_str(config, "java_path")?;
+    if java_path.contains("\n") || java_path.contains("\r") || java_path.contains("\0") {
+        return Err("config field 'java_path' must not contain control characters");
+    }
+    let jvm_args = util::req_vec(config, "jvm_args")?;
+    if jvm_args.len() > 256 {
+        return Err("config field 'jvm_args' must contain at most 256 entries");
+    }
+    for arg in jvm_args {
+        if !(arg is String) {
+            return Err("config field 'jvm_args' must contain only strings");
+        }
+        if arg.len() > 8192 || arg.contains("\n") || arg.contains("\r") || arg.contains("\0") {
+            return Err("config field 'jvm_args' contains an unsafe argument");
+        }
+    }
+    let verify = util::field(config, "verify_on_launch")?;
+    if !(verify is bool) {
+        return Err("config field 'verify_on_launch' must be a boolean");
+    }
     let client_id = util::req_str(config, "microsoft_client_id")?;
     if client_id != "" {
         let valid = glyph::util::regex_is_match("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", client_id)?;
@@ -142,4 +176,36 @@ pub fn save(data_dir, config) {
     };
     fs::write_string(config_path(data_dir), text)?;
     Ok(config_path(data_dir))
+}
+
+fn update_key_allowed(key) {
+    match key {
+        "manifest_url" => true,
+        "resource_base_url" => true,
+        "download_concurrency" => true,
+        "download_retries" => true,
+        "http_timeout_secs" => true,
+        "download_timeout_secs" => true,
+        "java_path" => true,
+        "microsoft_client_id" => true,
+        "jvm_args" => true,
+        "verify_on_launch" => true,
+        _ => false,
+    }
+}
+
+pub fn update(data_dir, patch) {
+    if !(patch is Object) {
+        return Err("config update must be an object");
+    }
+    let cfg = load(data_dir)?;
+    for entry in patch {
+        let key = entry.0;
+        if !update_key_allowed(key) {
+            return Err(`unknown config field '${key}'`);
+        }
+        cfg[key] = entry.1;
+    }
+    save(data_dir, cfg.clone())?;
+    Ok(cfg)
 }

@@ -1,0 +1,522 @@
+use crate::accounts;
+use crate::config;
+use crate::instance;
+use crate::installer;
+use crate::java;
+use crate::launch_flow;
+use crate::manifest;
+use crate::util;
+use glyph::log;
+use glyph::platform;
+use glyph::ui;
+
+fn empty_manifest_summary() {
+    #{
+        "latest_release": "",
+        "latest_snapshot": "",
+        "versions": [],
+    }
+}
+
+fn account_label(account) {
+    let status = "ready";
+    if let Some(needs) = util::opt_bool(account, "needs_reauth") {
+        if needs {
+            status = "re-authentication required";
+        }
+    }
+    if status == "ready" {
+        let expires = match util::opt_i64(account, "minecraft_expires_at") {
+            Some(value) => value,
+            None => 0,
+        };
+        let now = platform::now_unix();
+        if expires <= now {
+            status = "token expired; refresh on launch";
+        } else if expires - now < 300 {
+            status = "token expires soon";
+        }
+    }
+    status
+}
+
+fn account_state(data_dir) {
+    let account = #{
+        "signed_in": false,
+        "name": "",
+        "uuid": "",
+        "status": "not signed in; run 'glyph login' in a terminal",
+        "owned_minecraft": false,
+        "accounts": [],
+    };
+    let store = accounts::load_store(data_dir)?;
+    let summaries = [];
+    let active = match util::opt_str(store.clone(), "active") {
+        Some(value) => value,
+        None => "",
+    };
+    let accounts_list = util::req_vec(store.clone(), "accounts")?;
+    for entry in accounts_list {
+        let uuid = util::req_str(entry, "uuid")?;
+        let name = util::req_str(entry, "name")?;
+        let owned = match util::opt_bool(entry, "owned_minecraft") {
+            Some(value) => value,
+            None => false,
+        };
+        summaries.push(#{
+            "uuid": uuid,
+            "name": name,
+            "active": uuid == active,
+            "status": account_label(entry.clone()),
+            "owned_minecraft": owned,
+        });
+    }
+    account["accounts"] = summaries;
+    if let Some(active_account) = accounts::active_account(store)? {
+        account["signed_in"] = true;
+        account["name"] = util::req_str(active_account.clone(), "name")?;
+        account["uuid"] = util::req_str(active_account.clone(), "uuid")?;
+        account["status"] = account_label(active_account.clone());
+        account["owned_minecraft"] = match util::opt_bool(active_account, "owned_minecraft") {
+            Some(value) => value,
+            None => false,
+        };
+    }
+    Ok(account)
+}
+
+fn instance_summary(info) {
+    let settings = instance::settings_effective(info.clone())?;
+    let version_type = match util::opt_str(info.clone(), "version_type") {
+        Some(value) => value,
+        None => "release",
+    };
+    let main_class = match util::opt_str(info.clone(), "main_class") {
+        Some(value) => value,
+        None => "",
+    };
+    let java_required = match util::opt_i64(info.clone(), "java_required") {
+        Some(value) => value,
+        None => 0,
+    };
+    let created = match util::opt_i64(info, "created_unix") {
+        Some(value) => value,
+        None => 0,
+    };
+    Ok(#{
+        "name": util::req_str(info.clone(), "name")?,
+        "version_id": util::req_str(info, "version_id")?,
+        "version_type": version_type,
+        "main_class": main_class,
+        "java_required": java_required,
+        "java_path": settings["java_path"],
+        "java_major": settings["java_major"],
+        "jvm_args": settings["jvm_args"],
+        "window_width": settings["window_width"],
+        "window_height": settings["window_height"],
+        "created_unix": created,
+    })
+}
+
+fn config_state(cfg) {
+    Ok(#{
+        "data_dir": cfg["data_dir"],
+        "manifest_url": cfg["manifest_url"],
+        "resource_base_url": cfg["resource_base_url"],
+        "download_concurrency": cfg["download_concurrency"],
+        "download_retries": cfg["download_retries"],
+        "http_timeout_secs": cfg["http_timeout_secs"],
+        "download_timeout_secs": cfg["download_timeout_secs"],
+        "java_path": cfg["java_path"],
+        "microsoft_client_id": cfg["microsoft_client_id"],
+        "jvm_args": cfg["jvm_args"],
+        "verify_on_launch": cfg["verify_on_launch"],
+    })
+}
+
+fn java_summary(info) {
+    let version = match util::opt_str(info.clone(), "version") {
+        Some(value) => value,
+        None => "",
+    };
+    let vendor = match util::opt_str(info.clone(), "vendor") {
+        Some(value) => value,
+        None => "",
+    };
+    let arch = match util::opt_str(info, "arch") {
+        Some(value) => value,
+        None => "",
+    };
+    Ok(#{
+        "path": info["path"],
+        "major": info["major"],
+        "version": version,
+        "vendor": vendor,
+        "arch": arch,
+    })
+}
+
+async fn build_state(env) {
+    let data_dir = config::prepare_data_dir(env["data_dir"])?;
+    let cfg = config::load(data_dir.clone())?;
+
+    let instances = [];
+    for info in instance::list(data_dir.clone())? {
+        match instance_summary(info.clone()) {
+            Ok(summary) => instances.push(summary),
+            Err(error) => log::warn(`ignoring invalid instance metadata: ${error}`),
+        }
+    }
+
+    let versions = match manifest::cached_manifest(cfg.clone())? {
+        Some(cached) => manifest::versions_summary(cached)?,
+        None => empty_manifest_summary(),
+    };
+
+    let discovered = java::discover().await?;
+    let java_list = [];
+    for info in discovered {
+        java_list.push(java_summary(info)?);
+    }
+
+    let account = account_state(data_dir.clone())?;
+    let cfg_view = config_state(cfg.clone())?;
+    Ok(#{
+        "data_dir": data_dir,
+        "instances": instances,
+        "versions": versions,
+        "java": java_list,
+        "account": account,
+        "config": cfg_view,
+    })
+}
+
+pub fn error_envelope(message) {
+    let envelope = #{"ok": false, "error": message};
+    match json::to_string(envelope) {
+        Ok(text) => text,
+        Err(_) => "{\"ok\":false,\"error\":\"failed to serialize GUI response\"}",
+    }
+}
+
+async fn action_state(env) {
+    let state = build_state(env.clone()).await?;
+    Ok(#{"state": state})
+}
+
+async fn action_refresh_versions(env) {
+    let data_dir = config::prepare_data_dir(env["data_dir"])?;
+    let cfg = config::load(data_dir)?;
+    ui::status("Refreshing Minecraft version manifest");
+    util::check_cancelled()?;
+    let manifest_data = manifest::load_manifest(cfg, true).await?;
+    util::check_cancelled()?;
+    let _summary = manifest::versions_summary(manifest_data)?;
+    let state = build_state(env).await?;
+    Ok(#{"state": state, "message": "Version manifest refreshed"})
+}
+
+async fn action_java_discover(env) {
+    let _java = java::discover().await?;
+    let state = build_state(env).await?;
+    Ok(#{"state": state, "message": "Java runtimes refreshed"})
+}
+
+async fn action_java_probe(env, request) {
+    let path = util::req_str(request, "path")?;
+    if path == "" {
+        return Err("Java path must not be empty");
+    }
+    let info = java::probe(path).await?;
+    let summary = java_summary(info)?;
+    Ok(#{"result": summary, "message": "Java runtime probed"})
+}
+
+async fn action_instance_create(env, request) {
+    let name = util::req_str(request, "name")?;
+    let version_id = util::req_str(request, "version_id")?;
+    if version_id == "" {
+        return Err("select a Minecraft version first");
+    }
+    let java_path = match util::opt_str(request, "java_path") {
+        Some(value) => value,
+        None => "",
+    };
+    let refresh = match util::opt_bool(request, "refresh") {
+        Some(value) => value,
+        None => false,
+    };
+    let data_dir = config::prepare_data_dir(env["data_dir"])?;
+    let cfg = config::load(data_dir.clone())?;
+    instance::validate_name(name)?;
+    if instance::instance_exists(data_dir.clone(), name)? {
+        return Err(`instance '${name}' already exists`);
+    }
+    let result = installer::install_instance(data_dir, cfg, version_id, name, java_path, refresh, env.clone()).await?;
+    let state = build_state(env).await?;
+    Ok(#{
+        "state": state,
+        "result": result,
+        "message": `Installed '${name}' (Minecraft ${result["version_id"]})`,
+    })
+}
+
+async fn action_instance_import(env, request) {
+    let name = util::req_str(request, "name")?;
+    let source = util::req_str(request, "source")?;
+    let data_dir = config::prepare_data_dir(env["data_dir"])?;
+    instance::import(data_dir, name, source)?;
+    let state = build_state(env).await?;
+    Ok(#{ "state": state, "message": `Imported '${name}'` })
+}
+
+async fn action_instance_copy(env, request) {
+    let source = util::req_str(request, "source")?;
+    let target = util::req_str(request, "target")?;
+    let data_dir = config::prepare_data_dir(env["data_dir"])?;
+    instance::copy(data_dir, source, target)?;
+    let state = build_state(env).await?;
+    Ok(#{ "state": state, "message": `Copied '${source}' to '${target}'` })
+}
+
+async fn action_instance_delete(env, request) {
+    let name = util::req_str(request, "name")?;
+    let data_dir = config::prepare_data_dir(env["data_dir"])?;
+    instance::delete(data_dir, name)?;
+    let state = build_state(env).await?;
+    Ok(#{ "state": state, "message": `Deleted '${name}'` })
+}
+
+async fn action_instance_java(env, request) {
+    let name = util::req_str(request, "name")?;
+    let java_path = util::req_str(request, "java_path")?;
+    let data_dir = config::prepare_data_dir(env["data_dir"])?;
+    let cfg = config::load(data_dir.clone())?;
+    let info = instance::load(data_dir.clone(), name)?;
+    let settings = instance::settings_effective(info.clone())?;
+    let required_java = match util::opt_i64(info, "java_required") {
+        Some(value) => value,
+        None => 0,
+    };
+    let final_java_path = "";
+    let final_java_major = 0;
+    if java_path != "" {
+        let selected = java::resolve_for(required_java, java_path, cfg).await?;
+        final_java_path = selected["path"];
+        final_java_major = selected["major"];
+    }
+    let _updated = instance::set_settings(data_dir, name, final_java_path, final_java_major, settings["jvm_args"], settings["window_width"], settings["window_height"])?;
+    let state = build_state(env).await?;
+    Ok(#{ "state": state, "message": `Updated Java for '${name}'` })
+}
+
+async fn action_instance_settings(env, request) {
+    let name = util::req_str(request, "name")?;
+    let java_path = match util::opt_str(request.clone(), "java_path") {
+        Some(value) => value,
+        None => "",
+    };
+    let jvm_args = match request.get("jvm_args") {
+        Some(value) => {
+            if value is Vec {
+                value
+            } else {
+                return Err("jvm_args must be an array");
+            }
+        }
+        None => [],
+    };
+    let width = match util::opt_i64(request.clone(), "window_width") {
+        Some(value) => value,
+        None => 0,
+    };
+    let height = match util::opt_i64(request, "window_height") {
+        Some(value) => value,
+        None => 0,
+    };
+    let data_dir = config::prepare_data_dir(env["data_dir"])?;
+    let cfg = config::load(data_dir.clone())?;
+    let info = instance::load(data_dir.clone(), name)?;
+    let required_java = match util::opt_i64(info, "java_required") {
+        Some(value) => value,
+        None => 0,
+    };
+    let final_java_path = "";
+    let final_java_major = 0;
+    if java_path != "" {
+        let selected = java::resolve_for(required_java, java_path, cfg).await?;
+        final_java_path = selected["path"];
+        final_java_major = selected["major"];
+    }
+    let _updated = instance::set_settings(data_dir, name, final_java_path, final_java_major, jvm_args, width, height)?;
+    let state = build_state(env).await?;
+    Ok(#{ "state": state, "message": `Saved settings for '${name}'` })
+}
+
+async fn action_config_update(env, request) {
+    let patch = util::req_obj(request, "config")?;
+    let data_dir = config::prepare_data_dir(env["data_dir"])?;
+    if patch.contains_key("java_path") {
+        let requested = util::req_str(patch.clone(), "java_path")?;
+        if requested != "" {
+            let info = java::probe(requested).await?;
+            patch["java_path"] = info["path"];
+        }
+    }
+    let _cfg = config::update(data_dir, patch)?;
+    let state = build_state(env).await?;
+    Ok(#{ "state": state, "message": "Global settings saved" })
+}
+
+async fn action_verify(env, request) {
+    let name = util::req_str(request, "name")?;
+    let data_dir = config::prepare_data_dir(env["data_dir"])?;
+    let cfg = config::load(data_dir.clone())?;
+    let result = installer::verify_instance(data_dir, cfg, env.clone(), name).await?;
+    let state = build_state(env).await?;
+    Ok(#{ "result": result, "state": state })
+}
+
+fn action_logs(env, request) {
+    let name = util::req_str(request, "name")?;
+    let max_bytes = match util::opt_i64(request, "max_bytes") {
+        Some(value) => value,
+        None => 65536,
+    };
+    if max_bytes <= 0 || max_bytes > 16 * 1024 * 1024 {
+        return Err("log tail size must be between 1 and 16777216 bytes");
+    }
+    let data_dir = config::prepare_data_dir(env["data_dir"])?;
+    let text = instance::read_log(data_dir, name, max_bytes)?;
+    Ok(#{ "logs": text })
+}
+
+async fn action_plan(env, request) {
+    let name = util::req_str(request, "name")?;
+    let data_dir = config::prepare_data_dir(env["data_dir"])?;
+    let cfg = config::load(data_dir.clone())?;
+    let options = #{
+        "dry_run": true,
+        "java_path": match util::opt_str(request.clone(), "java_path") {
+            Some(value) => value,
+            None => "",
+        },
+        "width": 0,
+        "height": 0,
+        "server": match util::opt_str(request.clone(), "server") {
+            Some(value) => value,
+            None => "",
+        },
+        "world": match util::opt_str(request, "world") {
+            Some(value) => value,
+            None => "",
+        },
+    };
+    let prepared = launch_flow::prepare(data_dir, cfg, env.clone(), name, options).await?;
+    let spec = prepared["spec"];
+    let command_args = spec["command_args"];
+    ui::log("app", `Instance: ${prepared["instance_name"]}`);
+    ui::log("app", `Version: ${prepared["version_id"]}`);
+    ui::log("app", `Java: ${prepared["java_description"]}`);
+    ui::log("app", `Directory: ${spec["cwd"]}`);
+    ui::log("app", "Command (access token redacted):");
+    let arg_index = 0;
+    while arg_index < command_args.len() {
+        ui::log("app", `  ${command_args[arg_index]}`);
+        arg_index += 1;
+    }
+    ui::status("Launch plan ready (access token redacted)");
+    Ok(#{
+        "result": #{
+            "instance": prepared["instance_name"],
+            "version": prepared["version_id"],
+            "java": prepared["java_description"],
+            "cwd": spec["cwd"],
+            "command_args": command_args,
+        },
+        "message": "Launch plan ready",
+    })
+}
+
+async fn action_launch(env, request) {
+    let name = util::req_str(request, "name")?;
+    let data_dir = config::prepare_data_dir(env["data_dir"])?;
+    let cfg = config::load(data_dir.clone())?;
+    let options = #{
+        "dry_run": false,
+        "java_path": match util::opt_str(request.clone(), "java_path") {
+            Some(value) => value,
+            None => "",
+        },
+        "width": 0,
+        "height": 0,
+        "server": match util::opt_str(request.clone(), "server") {
+            Some(value) => value,
+            None => "",
+        },
+        "world": match util::opt_str(request, "world") {
+            Some(value) => value,
+            None => "",
+        },
+    };
+    let prepared = launch_flow::prepare(data_dir.clone(), cfg, env.clone(), name.clone(), options).await?;
+    let log_path = instance::latest_log_path(data_dir, name.clone())?;
+    let code = launch_flow::run_streaming(prepared, log_path).await?;
+    let state = build_state(env).await?;
+    Ok(#{
+        "result": #{"exit_code": code, "instance": name},
+        "state": state,
+        "message": `Minecraft exited with code ${code}`,
+    })
+}
+
+pub async fn dispatch(data_dir_arg, launcher_version, launcher_name, mc_os, mc_arch, os_version, request_json) {
+    let request = match json::from_string(request_json) {
+        Ok(value) => value,
+        Err(_) => return error_envelope("invalid GUI request JSON"),
+    };
+    if !(request is Object) {
+        return error_envelope("GUI request must be a JSON object");
+    }
+    let action = match util::req_str(request.clone(), "action") {
+        Ok(value) => value,
+        Err(error) => return error_envelope(error),
+    };
+    let env = #{
+        "data_dir": data_dir_arg,
+        "launcher_version": launcher_version,
+        "launcher_name": launcher_name,
+        "os": mc_os,
+        "arch": mc_arch,
+        "os_version": os_version,
+    };
+    let outcome = match action {
+        "state" => action_state(env.clone()).await,
+        "refresh_versions" => action_refresh_versions(env.clone()).await,
+        "java_discover" => action_java_discover(env.clone()).await,
+        "java_probe" => action_java_probe(env.clone(), request.clone()).await,
+        "instance_create" => action_instance_create(env.clone(), request.clone()).await,
+        "instance_import" => action_instance_import(env.clone(), request.clone()).await,
+        "instance_copy" => action_instance_copy(env.clone(), request.clone()).await,
+        "instance_delete" => action_instance_delete(env.clone(), request.clone()).await,
+        "instance_settings" => action_instance_settings(env.clone(), request.clone()).await,
+        "instance_java" => action_instance_java(env.clone(), request.clone()).await,
+        "config_update" => action_config_update(env.clone(), request.clone()).await,
+        "verify" => action_verify(env.clone(), request.clone()).await,
+        "logs" => action_logs(env.clone(), request.clone()),
+        "plan" => action_plan(env.clone(), request.clone()).await,
+        "launch" => action_launch(env.clone(), request.clone()).await,
+        _ => Err(`unknown GUI action '${action}'`),
+    };
+    match outcome {
+        Ok(result) => {
+            let envelope = result;
+            envelope["ok"] = true;
+            match json::to_string(envelope.clone()) {
+                Ok(text) => text,
+                Err(_) => error_envelope("failed to serialize GUI response"),
+            }
+        }
+        Err(error) => error_envelope(error),
+    }
+}

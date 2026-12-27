@@ -5,6 +5,7 @@ use glyph::crypto;
 use glyph::fs;
 use glyph::log;
 use glyph::net;
+use glyph::ui;
 
 pub fn check_item(item) {
     let path = util::req_str(item, "path")?;
@@ -30,7 +31,13 @@ pub fn verify_downloads(downloads) {
     let verified = 0;
     let missing = [];
     let mismatched = [];
-    for item in downloads {
+    let index = 0;
+    while index < total {
+        if index == 0 || index % 64 == 0 || index + 1 == total {
+            util::check_cancelled()?;
+            ui::progress(index, total, "Verifying managed files");
+        }
+        let item = downloads[index];
         let check = check_item(item)?;
         let status = check["status"];
         if status == "verified" {
@@ -40,7 +47,9 @@ pub fn verify_downloads(downloads) {
         } else {
             mismatched.push(check["path"]);
         }
+        index += 1;
     }
+    ui::progress(total, total, "Verification complete");
     Ok(#{
         "total": total,
         "verified": verified,
@@ -50,6 +59,7 @@ pub fn verify_downloads(downloads) {
 }
 
 pub async fn download_one(item, config) {
+    util::check_cancelled()?;
     let check = check_item(item)?;
     if check["status"] == "verified" {
         return Ok(#{ "status": "verified", "bytes": 0, "path": check["path"], "attempts": 0 });
@@ -60,6 +70,7 @@ pub async fn download_one(item, config) {
     let tries = retries + 1;
     let attempt = 0;
     while attempt < tries {
+        util::check_cancelled()?;
         let url = util::req_str(item, "url")?;
         let path = util::req_str(item, "path")?;
         let sha1 = util::req_str(item, "sha1")?;
@@ -75,6 +86,9 @@ pub async fn download_one(item, config) {
                 });
             }
             Err(error) => {
+                if error.contains("cancel") || util::check_cancelled().is_err() {
+                    return Err("operation cancelled");
+                }
                 if attempt + 1 >= tries {
                     return Err(`download failed for '${path}' after ${tries} attempt(s): ${error}`);
                 }
@@ -94,6 +108,10 @@ pub async fn download_all(downloads, config) {
     let verified = 0;
     let index = 0;
     while index < total {
+        util::check_cancelled()?;
+        if index == 0 || index % 256 == 0 {
+            ui::progress(index, total, "Checking managed files");
+        }
         let item = downloads[index];
         let check = check_item(item)?;
         if check["status"] == "verified" {
@@ -103,6 +121,7 @@ pub async fn download_all(downloads, config) {
         }
         index += 1;
     }
+    ui::progress(total, total, "Planning downloads");
 
     log::info(`download plan: ${total} file(s), ${verified} already verified, ${pending.len()} to fetch`);
     let concurrency = util::req_i64(config, "download_concurrency")?;
@@ -113,6 +132,7 @@ pub async fn download_all(downloads, config) {
     let offset = 0;
 
     while offset < pending.len() {
+        util::check_cancelled()?;
         let batch = [];
         let count = 0;
         while count < concurrency && offset + count < pending.len() {
@@ -141,6 +161,8 @@ pub async fn download_all(downloads, config) {
                 }
             }
         }
+        util::check_cancelled()?;
+        ui::progress(completed, total, "Downloading files");
         offset += count;
     }
 

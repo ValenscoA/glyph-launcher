@@ -34,6 +34,66 @@ fn validate_manifest(data) {
     Ok(data)
 }
 
+pub fn cached_manifest(config) {
+    let data_dir = util::req_str(config, "data_dir")?;
+    let cache = cache_path(data_dir);
+    if !fs::is_file(cache) {
+        return Ok(None);
+    }
+    let text = match fs::read_to_string(cache) {
+        Ok(value) => value,
+        Err(error) => {
+            log::warn(`cannot read cached manifest: ${error}`);
+            return Ok(None);
+        }
+    };
+    let data = match json::from_string(text) {
+        Ok(value) => value,
+        Err(error) => {
+            log::warn(`ignoring unreadable cached manifest: ${error}`);
+            return Ok(None);
+        }
+    };
+    match validate_manifest(data) {
+        Ok(valid) => Ok(Some(valid)),
+        Err(error) => {
+            log::warn(`ignoring invalid cached manifest: ${error}`);
+            Ok(None)
+        }
+    }
+}
+
+pub fn versions_summary(manifest) {
+    let latest = util::req_obj(manifest, "latest")?;
+    let versions = util::req_vec(manifest, "versions")?;
+    let rendered = [];
+    for entry in versions {
+        let kind = match util::opt_str(entry, "type") {
+            Some(value) => value,
+            None => "release",
+        };
+        let released = match util::opt_str(entry, "releaseTime") {
+            Some(value) => value,
+            None => "",
+        };
+        let compliance = match util::opt_i64(entry, "complianceLevel") {
+            Some(value) => value,
+            None => 0,
+        };
+        rendered.push(#{
+            "id": util::req_str(entry, "id")?,
+            "type": kind,
+            "release_time": released,
+            "compliance_level": compliance,
+        });
+    }
+    Ok(#{
+        "latest_release": util::req_str(latest, "release")?,
+        "latest_snapshot": util::req_str(latest, "snapshot")?,
+        "versions": rendered,
+    })
+}
+
 pub async fn load_manifest(config, refresh) {
     let data_dir = util::req_str(config, "data_dir")?;
     let cache = cache_path(data_dir);

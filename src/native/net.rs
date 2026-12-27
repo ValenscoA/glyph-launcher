@@ -91,6 +91,12 @@ async fn download_to(
     expected_size: i64,
     timeout: Duration,
 ) -> io::Result<i64> {
+    if crate::native::ui::should_cancel() {
+        return Err(io::Error::new(
+            io::ErrorKind::Interrupted,
+            "download cancelled",
+        ));
+    }
     let mut response = client()?
         .get(url)
         .header(ACCEPT_ENCODING, "identity")
@@ -125,6 +131,12 @@ async fn download_to(
             .await
             .map_err(|error| io::Error::other(format!("download failed for {url}: {error}")))?
         {
+            if crate::native::ui::should_cancel() {
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "download cancelled",
+                ));
+            }
             total = total
                 .checked_add(chunk.len() as i64)
                 .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "download too large"))?;
