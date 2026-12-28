@@ -320,6 +320,69 @@ Decision: Slint `1.19.1` is implemented as the M3 native GUI (`ui/main.slint`, `
   normalization strips forged ownership/xuid/client-id fields; local metadata
   remains non-secret, operator-writable data and never authenticates online.
 
+## 7.10 M4.4.1 cross-platform, resource embedding, and CI research (2026-12-28)
+
+- **Rune source loading:** inspected local `rune-0.14.2` `src/compile/source_loader.rs`,
+  `src/source.rs`, `src/build.rs`, and `src/compile/mod.rs`. `rune::compile::SourceLoader`
+  is publicly exported; `load(root, item, span)` resolves a module `Item` by
+  component paths and returns `rune::Source` built via `Source::with_path`.
+  This supported embedding all `rune/**/*.rn` sources in a generated static map
+  and compiling with a custom loader instead of filesystem discovery.
+  `Source::from_path`/`FileSourceLoader` remain used only for explicit
+  developer `--rune-dir` overrides.
+- **Slint backend/feature audit:** local `slint-1.19.1`, `i-slint-backend-winit-1.19.1`,
+  and `i-slint-renderer-software-1.19.1` source/metadata confirmed the project
+  uses `backend-winit` + `renderer-software` (winit 0.30.13, softbuffer 0.4.8)
+  without femtovg/skia/OpenGL native stacks; Slint 1.19.1 is the MSRV-driving
+  dependency (Rust 1.95). `slint::set_xdg_app_id` is a no-op outside
+  Unix/Linux per `i-slint-core` context source. `no-frame` is a Window
+  `in property` used at component construction; no simple runtime root setter
+  was exposed, so a native-frame fallback requires a separate shell/component
+  in M4.4.2/M4.4.3 rather than an untested toggle.
+- **Credential stores:** keyring 4.2.0 `v1` feature metadata enables
+  `apple-native-keyring-store 1.0.3` (Keychain), `windows-native-keyring-store
+  1.1.0` (Credential Manager), and `zbus-secret-service-keyring-store 1.0.1`
+  (Secret Service). No plaintext fallback exists; native Windows/macOS store
+  behavior remains unverified locally.
+- **Minecraft platform metadata:** official cached metadata for 1.20.4, 1.21.1,
+  and 26.4.1 contains `-XstartOnFirstThread` in JVM entries gated by
+  `os.name=osx`, and `natives-macos-arm64`/`natives-windows-arm64` libraries
+  (LWJGL 3.3.2/3.3.3/3.4.3); SigilNest's rule evaluator already applies those
+  per-entry rules without global flag injection. Legacy 1.7.10/1.12.2 metadata
+  lacks ARM64 natives, so those versions are documented as x64/Rosetta or
+  emulation cases and never patched with third-party native libraries.
+  `metadata::selected_classifier` handles legacy 32/64-bit native maps; modern
+  rule-based classifiers resolve with the selected Java runtime arch.
+- **Java/process portability:** Java 9+ supports `@argfile` syntax; SigilNest
+  uses it only on Windows above a 28,000-character conservative estimate,
+  quotes/escapes each non-secret argument, preserves order via direct segments
+  for `--accessToken`/`--session`, and deletes temp files after launch. Java 8
+  and non-Windows remain unchanged. Tokio 1.55 exposes
+  `Command::creation_flags` on Windows, used for `CREATE_NO_WINDOW` only on
+  captured/streamed children so CLI inherited launches keep console behavior.
+  `fs::rename`/replacement portability adds bounded Windows permission retry
+  and read-only clearing in the existing backup/rollback path.
+- **CI runner/action research:** official `actions/runner-images` README
+  (fetched 2026-12-28) lists `ubuntu-24.04`, `ubuntu-24.04-arm`,
+  `windows-2025`, `windows-11-arm`, `macos-26` (arm64), and `macos-26-intel`.
+  Action tags/SHAs and `action.yml` inputs were verified via GitHub API/raw
+  metadata: `actions/checkout` v7.0.1 (`3d3c42e5aac5ba805825da76410c181273ba90b1`),
+  `actions/upload-artifact` v7.0.2 (`cf430e030ddbb5b0abf93d22962f4752f3646cd9`),
+  `dtolnay/rust-toolchain` v1 (`d915a31d3cb64096b97269d1c7dd6373c82e7d31`),
+  `Swatinem/rust-cache` v2.9.3 (`d1527c8f67ef9af357290475d4af4b0fab8f12e0`).
+  upload-artifact v7 supports `archive: false` for single-file uploads; this is
+  required to preserve Unix executable bits inside our own tar.gz instead of
+  losing them in GitHub's automatic artifact ZIP.
+- **Local cross-compilation limits:** `cargo check --target
+  x86_64-pc-windows-msvc` failed in `ring` build because the host lacks
+  MSVC/Windows SDK headers (`lib.exe`/`assert.h`); no target C/SDK toolchain is
+  installed for Windows/macOS. Cross-target attempts are therefore recorded as
+  blocked, not compile-only verified. Native CI runners are configured for
+  actual compilation/linking/tests once pushed.
+- **Local validation tooling:** temporary Linux binaries of `actionlint`
+  1.7.12, ShellCheck 0.12.0, and PowerShell 7.7.1 parsed/validated workflow and
+  scripts (PowerShell parser only; no Windows execution).
+
 ## 8. Primary sources
 
 - Rune repository at tag `0.14.2` (commit `971350fde49f3ee8ee05f0e8f4416919f298738c`):
@@ -341,3 +404,4 @@ Decision: Slint `1.19.1` is implemented as the M3 native GUI (`ui/main.slint`, `
 - M4.2 mod loader sources: live probes of Fabric meta (`/v2/versions/loader/1.21.1`, profile JSON), Quilt meta (`/v3/versions/loader/1.21.1`, profile JSON), Forge Maven metadata (`net/minecraftforge/forge/maven-metadata.xml`), NeoForge Maven metadata (`net/neoforged/neoforge` and `net/neoforged/forge`), live Forge/NeoForge installer jars/processors on 2026-12-28, and live installs of Fabric `0.16.10`, Quilt `0.16.0`, Forge `1.21.1-52.1.22`, NeoForge `21.1.269`, Forge `1.12.2-14.23.5.2864`, and Forge `1.7.10-10.13.4.1614-1.7.10`; PrismLauncher source/format inspection for Meta/ForgeWrapper/installer context only (no source or assets copied); local Slint source for loader UI reuse.
 - M4.1 managed Java sources: live Adoptium API probes on 2026-12-28 (`/v3/info/available_releases`, `/v3/assets/latest/21/hotspot`, `/v3/assets/latest/25/hotspot`, live Temurin 21/25 Linux tar.gz archives and extracted `bin/java -version`); local crate sources for `tar 0.4.47`, `flate2 1.1.11`, `sha2 0.11.3` (already in `Cargo.lock`); Adoptium/Temurin binary archive layout inspection (542 tar entries, 205 internal relative legal-doc symlinks); `sigilnest java` live install/repair/process-test/remove runs on Linux x86_64. All JDK runtime policy and marker/selection rules are implemented in Rune; no PrismLauncher Java-manager code was copied.
 - M4.3 offline sources: PrismLauncher `develop` files `launcher/minecraft/auth/MinecraftAccount.cpp`, `launcher/minecraft/auth/AuthSession.cpp`, and `launcher/LaunchController.cpp` inspected 2026-12-28 (behavior reference only, no code copied); OpenJDK `UUID.nameUUIDFromBytes` local vectors for `OfflinePlayer:<username>`; official Minecraft EULA (`https://www.minecraft.net/en-us/eula`), Minecraft Help LAN article (`https://help.minecraft.net/hc/en-us/articles/4410317081741-Play-Minecraft-Java-Edition-on-a-Local-Area-Network-LAN`), and Minecraft Wiki `server.properties` online-mode documentation; local crate `md-5 0.11.0` (RustCrypto MIT/Apache-2.0); fixture servers/headless Slint tests and isolated Linux Wayland captures.
+- M4.4.1 sources: local Cargo registry crate source/metadata for Rune 0.14.2 (`src/compile/source_loader.rs`, `src/source.rs`, `src/build.rs`), Slint 1.19.1 / winit backend / software renderer, keyring 4.2.0 `v1` store features, tokio 1.55 process APIs, and rustls/ring/zip dependency metadata; official cached Mojang metadata supplied by the isolated M4.3.1 live data (`/tmp/m431-live/meta/versions/*.json`); GitHub API/raw action metadata and `actions/runner-images` README fetched 2026-12-28 for action SHAs/inputs and current runner labels (`ubuntu-24.04`, `ubuntu-24.04-arm`, `windows-2025`, `windows-11-arm`, `macos-26`, `macos-26-intel`); Java 9+ `@argfile` launcher documentation; local `actionlint` 1.7.12, ShellCheck 0.12.0, and PowerShell 7.7.1 parser checks.

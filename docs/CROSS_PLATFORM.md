@@ -1,0 +1,372 @@
+# Cross-platform compatibility (M4.4.1)
+
+M4.4.1 establishes the portable foundation for Linux, Windows, and macOS.
+The development machine used for this milestone is Linux x86_64; hosted CI
+results and physical Windows/macOS verification are tracked separately and
+must not be claimed until observed.
+
+## Supported and intended targets
+
+| Target | Rust target | Status at M4.4.1 |
+| --- | --- | --- |
+| Linux x86_64 | `x86_64-unknown-linux-gnu` | Primary; locally native verified |
+| Windows x86_64 | `x86_64-pc-windows-msvc` | Primary; CI runner configured, native execution pending |
+| macOS Apple Silicon | `aarch64-apple-darwin` | Primary; `macos-26` CI runner configured, native execution pending |
+| macOS Intel | `x86_64-apple-darwin` | Primary; `macos-26-intel` CI runner configured, native execution pending |
+| Linux ARM64 | `aarch64-unknown-linux-gnu` | Secondary; `ubuntu-24.04-arm` CI runner configured, native execution pending |
+| Windows ARM64 | `aarch64-pc-windows-msvc` | Secondary; `windows-11-arm` CI runner configured, native execution pending |
+
+The owner's MacBook architecture is identified with `uname -m` and
+`sysctl -in hw.optional.arm64` on macOS (see `docs/TESTING-MACOS.md`). Never
+assume it is Intel or Apple Silicon until checked.
+
+## Compatibility matrix
+
+Statuses are explicit: **Native verified** means executed on that platform
+here; **CI verified** requires observed GitHub-hosted workflow results (none
+exist yet for M4.4.1); **Compile-only verified** requires a successful target
+compile check without linking; **Fixture verified** means deterministic local
+fixtures exercise the code path; **Implemented, unverified** means code and
+configuration exist but that target has not run it; **Blocked** means a
+required local toolchain/SDK is unavailable; **Unsupported** and
+**Not implemented** are deliberate gaps.
+
+| Area | Linux x86_64 | Linux ARM64 | Windows x86_64 | Windows ARM64 | macOS ARM64 | macOS x86_64 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Dependency compatibility | Native verified | Implemented, unverified | Implemented, unverified (no Windows SDK locally) | Implemented, unverified | Implemented, unverified | Implemented, unverified |
+| Compilation | Native verified | Blocked locally (no cross C sysroot); CI runner configured | Blocked locally (no MSVC/SDK headers); CI runner configured | Blocked locally; CI runner configured | Blocked locally (no macOS SDK); CI runner configured | Blocked locally; CI runner configured |
+| Linking | Native verified (`cargo build --release`) | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
+| Rust unit tests | Native verified (61) | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
+| CLI integration tests | Native verified (30) | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
+| Rune self-tests | Native verified (227) | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
+| Release build | Native verified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
+| Resource discovery (embedded Rune) | Native verified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
+| GUI startup | Native verified (isolated Wayland) | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
+| GUI interaction | Fixture verified (Slint testing) + Linux native window; Windows/macOS unverified | Fixture verified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
+| Window decorations | Native verified (custom frameless under Wayland/X11) | Implemented, unverified | Implemented, unverified; custom frameless, native fallback not implemented | Implemented, unverified | Implemented, unverified; custom frameless, native fallback not implemented | Implemented, unverified |
+| HiDPI scaling / Retina | Implemented, unverified (Linux scale-factor not exhaustively tested) | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
+| Theme detection (dark/light/system) | Fixture verified + isolated GUI; live portal changes unverified | Fixture verified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
+| Java discovery | Native verified + fixture verified | Fixture verified | Implemented, unverified (java.exe, PATH/JAVA_HOME/registry roots) | Implemented, unverified | Implemented, unverified (`java_home -V`, Contents/Home) | Implemented, unverified |
+| Managed Java installation | Native verified (live Temurin 21/25 in M4.3.1) | Implemented, unverified | Implemented, unverified (ZIP/Temurin, arch validation) | Implemented, unverified | Implemented, unverified (Contents/Home layout) | Implemented, unverified |
+| Minecraft native libraries | Native verified (1.7.10/1.12.2/1.20.4/1.21.1/26.4.1 + loaders) | Implemented, unverified; metadata-dependent | Implemented, unverified; metadata-dependent | Implemented, unverified; modern metadata only | Implemented, unverified; modern metadata only | Implemented, unverified |
+| Offline accounts | Native verified | Fixture verified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
+| Offline launch planning | Native verified | Fixture verified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
+| Microsoft authentication | Implemented, unverified (live M2 pending; mock fixture verified) | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
+| OS credential storage | Fixture verified + optional native Secret Service unit; live M2 pending | Implemented, unverified | Implemented, unverified (Credential Manager) | Implemented, unverified | Implemented, unverified (Keychain) | Implemented, unverified |
+| Vanilla Minecraft | Native verified (offline startup 1.7.10–26.4.1; full lifecycle 26.4.1) | Implemented, unverified | Implemented, unverified | Implemented, unverified (modern metadata only) | Implemented, unverified (modern metadata; legacy needs Rosetta x64) | Implemented, unverified |
+| Fabric | Native verified (0.20.1 / 1.21.1 startup) | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
+| Quilt | Native verified (0.30.2 / 1.21.1 startup) | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
+| Forge | Native verified (52.1.22 / 1.21.1 startup) | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
+| NeoForge | Native verified (21.1.269 / 1.21.1 startup incl. ignoreList fix) | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
+| Single-player gameplay | Native verified (26.4.1 create/load/save/quit/reopen, M4.3.1) | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
+| Packaging | Native verified (local packaging script, archive extraction, SHA256SUMS, isolated smoke) | CI tar.gz configured | CI ZIP configured | CI ZIP configured | CI tar.gz configured | CI tar.gz configured |
+| Code signing | Not implemented | Not implemented | Not implemented | Not implemented | Not implemented | Not implemented |
+| Installer behavior | Not implemented | Not implemented | Not implemented | Not implemented | Not implemented | Not implemented |
+
+## Dependency audit
+
+All direct versions are locked in `Cargo.lock`; CI uses `--locked`. The
+repository MSRV is **Rust 1.95**, set by Slint 1.19.1; Rune 0.14.2 requires
+1.88, keyring 4.2.0 1.88, zip 9.10.1 1.89, and the remaining direct crates
+1.85 or older. Local toolchain: rustc/cargo 1.99.1.
+
+| Dependency | Locked | MSRV | License | Platform notes |
+| --- | --- | --- | --- | --- |
+| Rune / rune-modules | 0.14.2 | 1.88 | MIT OR Apache-2.0 | Pure Rust runtime; embedded sources via custom `SourceLoader`; `time`/`json`/`toml` modules. |
+| Slint | 1.19.1 | 1.95 | GPL-3-only OR royalty-free/commercial | `std`, `backend-winit`, `renderer-software`, `compat-1-2`; winit 0.30.13/softbuffer 0.4.8; no femtovg/skia/OpenGL requirement. Linux needs X11/Wayland dev packages at build time; Windows/macOS use native windowing. |
+| tokio | 1.55.0 | 1.85 | MIT | `macros`, `rt-multi-thread`, `fs`, `time`, `process`, `net`, `io-util`; Windows process creation uses `CREATE_NO_WINDOW` for captured/streamed children. |
+| reqwest / rustls / ring | 0.12.28 / 0.23.49 / 0.17.14 | reqwest 1.64, rustls 1.71, ring 1.66 | MIT/Apache-2.0; Apache-2.0/ISC/MIT; Apache-2.0 AND ISC | `rustls-tls` uses webpki-roots and ring; no OpenSSL/system TLS dependency. ring builds C/asm on build host. |
+| keyring | 4.2.0 (`v1`) | 1.88 | MIT OR Apache-2.0 | v1 enables Apple Keychain, Windows Credential Manager, Linux Secret Service; no plaintext fallback. Windows/macOS native code unverified locally. |
+| zip | 9.10.1 | 1.89 | MIT | `deflate` only; pure-Rust flate2 backend; bounded, rejects traversal/symlinks/reserved names/case collisions. |
+| tar / flate2 | 0.4.47 / 1.1.11 | 1.65 / 1.67 | MIT OR Apache-2.0 | Pure Rust decompression; safe managed-JDK extraction; Unix symlink support validated, Windows rejects symlinks. |
+| sha1 / sha2 / md-5 | 0.11.0 / 0.11.3 / 0.11.0 | 1.85 / 1.88 / 1.85 | MIT OR Apache-2.0 | RustCrypto; no native crypto backend. |
+| getrandom | 0.4.4 | 1.85 | MIT OR Apache-2.0 | OS RNG on all targets. |
+| chrono | 0.4.46 | 1.62 | MIT OR Apache-2.0 | `clock`, `std`; no locale native deps. |
+| image | 0.25.10 | 1.88 | MIT OR Apache-2.0 | `png` only; pure Rust codecs; avatar PNG decode/crop. |
+| tracing / tracing-subscriber | 0.1.45 / 0.3.24 | 1.71 | MIT | Host logging. |
+| anyhow / serde_json / regex | 1.0.105 / 1.0.157 / 1.13.2 | 1.68 / — / 1.65 | MIT OR Apache-2.0 | Pure Rust. |
+| slint-build / i-slint-backend-testing | 1.19.1 | 1.95 | Slint license options | Build/dev only; not shipped in release binary. |
+
+No dependency upgrades were made in M4.4.1; `Cargo.lock` remains reproducible
+and pinned. `utf8`/Unicode path handling relies on Rust `PathBuf`/`OsString`
+and Rune UTF-8 strings; non-UTF-8 Unix paths are represented lossily at the
+Rune bridge (a documented pre-existing UI/config boundary).
+
+## Platform abstraction audit
+
+`src/native/platform.rs` centralizes host detection and filesystem/system
+locations exposed to Rune as `sigilnest::platform::*`:
+
+- `os_name()` (`env::consts::OS`), `process_arch()` (launcher process
+  architecture normalized to `x86_64`/`arm64`/`x86`/`arm32`),
+  `native_arch()` (hardware-aware: macOS `sysctl hw.optional.arm64`, Windows
+  `PROCESSOR_ARCHITEW6432`/`PROCESSOR_ARCHITECTURE`, fallback process arch).
+- `exe_suffix()`, `path_separator()` (`;` Windows, `:` otherwise), and
+  `normalize_mc_os`/`normalize_mc_arch` (Minecraft `osx`, `arm64` mapping).
+- `detect_os_version()` (Linux `/proc/sys/kernel/osrelease`, macOS `sw_vers`,
+  Windows `ver` with `CREATE_NO_WINDOW`).
+- `standard_dir(kind)` for `data`, `legacy_data`, `config`, `cache`, `temp`.
+  Current runtime layout remains data-dir-based for migration compatibility:
+  Linux uses XDG data/config/cache conventions; Windows data is
+  `%APPDATA%\SigilNest` (`%LOCALAPPDATA%`/`%USERPROFILE%` fallbacks); macOS
+  data is `~/Library/Application Support/SigilNest`. `config`/`cache` report
+  platform-appropriate roots for future migration, while existing config,
+  avatars, instances, and downloads remain under the data dir. Large Windows
+  caches/downloads are not silently relocated from Roaming to Local AppData;
+  migration to a split layout is deferred to packaging (M4.4.2) with safe
+  compatibility handling.
+- `java_candidates()`: `SIGILNEST_JAVA_HOME`/`GLYPH_JAVA_HOME`/`JAVA_HOME`,
+  `PATH`, Linux JVM roots and user SDK dirs, macOS `/Library/Java/...`,
+  `/opt/homebrew`, `~/Library/Java/...`, `/usr/libexec/java_home -V`, and
+  Windows Program Files/Local AppData roots plus `reg query` JavaHome keys;
+  bounded depth/candidates and `java.exe` on Windows.
+- `open_http_url()`/`open_path()`: Linux `xdg-open`, macOS `open`, Windows
+  `rundll32 url.dll,FileProtocolHandler` for validated HTTP(S) URLs and
+  `explorer` for paths; inputs reject control characters and non-HTTP(S) URLs.
+- Java runtime architecture is normalized in `rune/java.rn` (`normalize_runtime_arch`);
+  `probe` falls back to `-XshowSettings:properties -version` for `os.arch`;
+  managed downloads reject a probed runtime arch that differs from the host
+  target. Launch planning derives library/rule context from the selected Java
+  runtime architecture, so Rosetta/emulated Java selects matching natives.
+
+Host `HostInfo` passes normalized Minecraft OS/arch/version into the fixed
+Rune entrypoint signature; Rune exposes native functions for the remaining
+capabilities without scattering OS conditionals through launcher policy.
+
+## Filesystem portability
+
+- Native path operations use `Path`/`PathBuf`; Rune uses
+  `sigilnest::fs::join_path`/`parent_dir`/`file_name`; no manual `/`
+  concatenation for native paths.
+- Atomic writes use sibling temp files + rename with a rollback backup
+  fallback; Windows replacement retries transient
+  `PermissionDenied`/`WouldBlock` up to four times with bounded backoff and
+  clears a read-only destination before fallback. Existing interrupted-swap
+  recovery and exclusive locks are preserved.
+- Archive extraction (`src/native/archive.rs`) rejects absolute paths,
+  drive/colon paths, `..`, controls, Windows reserved device names
+  (`CON`, `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, `CLOCK$`, `COM1-9`,
+  `LPT1-9`), trailing dots/spaces, duplicate/case-insensitive collisions,
+  symlinks in ZIP, hardlinks/unsafe symlinks in tar, existing destinations,
+  and over-size/too-many entries. `read_zip_text` normalizes separators before
+  lookup on Windows.
+- `util::validate_id` rejects Windows-reserved/trailing-dot identifiers
+  portably; instance/account duplicate checks remain case-insensitive where
+  required. Unicode/space paths are exercised by integration and native smoke
+  tests. macOS Unicode normalization (HFS+/APFS normalization collisions) and
+  non-UTF-8 Unix paths are documented residuals rather than silently
+  transformed.
+- Linux symlink safety, private permissions, XDG paths, Wayland/X11 support,
+  and existing lock/rollback behavior are preserved.
+
+## Java runtime portability
+
+- Managed runtime marker/install/repair/remove, Adoptium metadata URL/checksum
+  validation, exact archive size, SHA-256 verification, safe extraction,
+  `Contents/Home` macOS layout detection, legacy `.glyph-java.json`
+  recognition, and offline selection are preserved.
+- Windows: `java.exe` discovery via PATH/JAVA_HOME/standard roots/registry;
+  probing uses `java.exe`; GUI launches prefer sibling `javaw.exe` when
+  present (tests/selftest only locally; Windows native unverified); captured
+  child processes use `CREATE_NO_WINDOW` so GUI probing/processors do not flash
+  console windows while CLI inherited launches keep terminal output.
+- macOS: standard `/Library/Java/JavaVirtualMachines`, `Contents/Home/bin/java`
+  walk, `/usr/libexec/java_home -V` discovery, executable permission
+  preservation through tar extraction.
+- Architecture: distinct hardware (`native_arch`), launcher process
+  (`process_arch`), selected Java (`probe.arch`), and Minecraft native arch
+  (launch library context) are tracked; incompatible downloaded JDK arch is
+  rejected. `javaw.exe` is used only for GUI launches; probes/processors use
+  `java.exe`.
+- Locked runtime removal reports an actionable close-process/retry error
+  instead of an opaque failure. Windows/macOS native runtime behavior remains
+  unverified until hosted/physical testing.
+
+## Minecraft launch portability
+
+- Structured `Command` argument arrays throughout (no shell interpolation);
+  spaces, Unicode, quotes, parentheses, and special path characters preserved.
+- Classpath separator from `platform::path_separator()`; Java executable from
+  Java selection (`javaw.exe` preference only for Windows GUI); working
+  directory is the instance `minecraft` dir; native extraction uses safe ZIP.
+- Library/classifier selection uses Rune rules with OS/arch/version and
+  feature context; legacy `natives` maps choose 32/64-bit classifiers; modern
+  libraries use rule-based classifiers including `macos-arm64`/`windows-arm64`.
+- Official metadata for 1.20.4/1.21.1/26.4.1 contains the macOS
+  `-XstartOnFirstThread` JVM argument behind `os.name=osx` rules; SigilNest
+  evaluates those rules per entry and does not inject the flag globally.
+- Windows command-line limits: `launch::should_use_argument_file` activates a
+  Java argument-file plan only on Windows with Java 9+ when estimated command
+  length exceeds 28,000 characters. `argument_file_segments` preserves exact
+  argument order using direct segments for `--accessToken`/`--session` and any
+  protected token-bearing argument; non-secret segments are written to
+  temporary files under `data_dir/tmp`, quoted/escaped per Java argfile syntax,
+  and deleted after the child exits (including error/cancel paths after
+  spawn). Legacy Java 8 and non-Windows launches are unchanged. Token values
+  never enter argument files. Windows native execution of this path is
+  unverified; selftests cover threshold, quoting, ordering, and secret
+  separation.
+- macOS first-thread behavior and metadata flags were verified from official
+  metadata, not live macOS execution.
+
+## Minecraft native library compatibility
+
+| Target | Representative metadata findings | Support status |
+| --- | --- | --- |
+| Linux x86_64 | Verified list includes `natives-linux`/`linux/x64` | Native verified M4.3.1 |
+| Linux ARM64 | ARM64 availability depends on Mojang metadata/libraries; recent LWJGL 3.3.x may not publish linux-arm64 natives | Implemented, unverified; metadata limits apply; no third-party substitution |
+| Windows x86_64 | `natives-windows`/`windows/x64` present; modern metadata also includes `windows-arm64` libraries | Implemented, unverified natively |
+| Windows ARM64 | 1.21.1/26.4.1 metadata includes `windows-arm64` LWJGL artifacts; legacy 1.7.10/1.12.2 do not | Modern Implemented, unverified; legacy unsupported natively (x64 emulation only) |
+| macOS ARM64 | 1.20.4/1.21.1/26.4.1 metadata includes `natives-macos-arm64`; legacy 1.7.10/1.12.2 lack ARM64 natives | Modern Implemented, unverified; legacy requires x86_64 launcher/Java via Rosetta; not silently substituted |
+| macOS x86_64 | `natives-macos` x86_64 artifacts available | Implemented, unverified natively |
+
+SigilNest never downloads or substitutes unverified third-party native
+libraries. When metadata lacks a matching architecture, planning/compatibility
+must report or document the limitation rather than claiming support.
+
+## Mod loader portability
+
+Existing Rune loader logic (`rune/loader.rn`) is unchanged in policy: Maven
+coordinate/path generation, shared library cache, sidecar checksums, installer
+extraction, processors, backups/rollback, offline profiles, and the NeoForge
+`-DignoreList` client-jar normalization fix are preserved. Cross-platform
+paths rely on `platform::path_separator()`, Java executable resolution,
+portable process execution, and data-dir-relative work directories. Installer
+processors remain unsandboxed third-party Java code with documented trust
+boundaries; offline mode never runs processors/downloads. Portable fixture
+tests now use the Rust test helper rather than Bash scripts. Linux live
+verification from M4.3.1 covers Fabric 0.20.1, Quilt 0.30.2, Forge 52.1.22,
+NeoForge 21.1.269 on 1.21.1 (plus earlier legacy Forge installs); Windows/
+macOS/ARM64 loader execution remains unverified until CI/physical testing.
+
+## Slint GUI compatibility
+
+Pinned Slint 1.19.1 uses `backend-winit` and `renderer-software` only
+(no femtovg/skia/OpenGL stack), with embedded compiled artwork and
+`no-frame: true` custom titlebar. Linux Wayland/X11 (including isolated
+headless Sway) is verified; `set_xdg_app_id` is a no-op on non-Linux per
+Slint context source, and Windows/macOS taskbar/bundle identity is deferred to
+M4.4.2/M4.4.3 packaging.
+
+- HiDPI/Retina scaling, system light/dark theme detection, clipboard,
+  keyboard shortcuts, resize/move/drag, and opacity/transparency use Slint
+  APIs; Linux behavior and headless Slint fixture tests pass, Windows/macOS
+  Retina/theme/window behavior is **Implemented, unverified**.
+- Custom frameless window uses Slint `no-frame` and titlebar buttons. Windows
+  Snap Layouts/native titlebar conventions and macOS traffic-light/app-menu
+  conventions are **Implemented, unverified** and detailed polish is deferred
+  to M4.4.2/M4.4.3. Graceful native-decoration fallback: because `no-frame`
+  is a Slint Window property bound at component construction, the fallback
+  path is to expose a native-frame launcher shell in M4.4.2/M4.4.3 (native
+  window controls + hidden custom titlebar) or compile a native-frame variant;
+  no silent OS-specific half-frame workaround was added in M4.4.1.
+- Native file/folder picker dialogs are **Not implemented**; the current UI
+  uses validated path text fields and `platform::open_path`. No new GUI
+  toolkit/dialog dependency was introduced.
+
+## Rune resource distribution strategy
+
+**Chosen strategy: embed all trusted Rune sources into the executable.** `build.rs`
+walks `rune/**/*.rn` and generates `OUT_DIR/rune_embedded.rs` using
+`include_str!`; `src/host.rs` compiles the embedded `main.rn` with a custom
+`rune::compile::SourceLoader` (`EmbeddedRuneLoader`) that resolves module
+items only from the generated static map. The release binary contains Rune
+sources, Slint compiled UI, and SVG/icon assets; it does not need the Git
+repository, Cargo build directory, working directory, or `SIGILNEST_RUNE_DIR`.
+
+- No automatic search of CWD or executable-relative/compile-time repository
+  paths remains (the debug-only manifest fallback was removed).
+- Explicit `--rune-dir <dir>` / `SIGILNEST_RUNE_DIR` / `GLYPH_RUNE_DIR`
+  developer overrides remain available and must point to a directory with
+  `main.rn`; they are documented as development-only and are not loaded
+  automatically.
+- Isolated tests copy the binary outside the source tree and run from an
+  unrelated working directory with all Rune override variables unset:
+  `version`, `--help`, `self-test`, `config init`, offline account add/list,
+  and native smoke fixture planning all pass. Slint assets are embedded by
+  `slint-build`, so no external runtime asset directory is required.
+
+## Credential storage status
+
+`keyring` 4.2.0 `v1` enables platform-native stores: Secret Service on Linux
+(D-Bus; desktop keyring must be available), Windows Credential Manager on
+Windows, and Keychain on macOS. Service names remain `sigilnest` with legacy
+`glyph-launcher` migration only after write/readback verification; logout
+clears both. Missing/unavailable/locked keyrings fail cleanly with no
+plaintext fallback; local offline accounts and cached offline Microsoft play
+never access the keyring. Debug-only test hooks remain `cfg(debug_assertions)`
+gated and stripped from children. Live Microsoft authentication remains
+pending M2; CI uses mocks only and never credentials. Windows/macOS keyring
+native behavior is unverified locally; test-backend fixtures are verified.
+
+## Portable integration testing
+
+`tests/helpers/sigilnest_test_helper.rs` is an original Rust helper compiled
+by `build.rs` into the Cargo output directory and used by unit/CLI tests as a
+cross-platform fake Java/process executable. It supports fake Java version
+output, release metadata discovery fixtures, argument/environment/CWD capture,
+controlled exit codes, stdout/stderr streaming, delayed execution,
+cancellation/timeout tests, and processor output/argument fixtures. Shell
+script fake JDKs were removed from the integration tests; remaining Unix-only
+gates are limited to genuine platform behavior (symlinks/permissions and the
+Linux `unshare -Urn` network-namespace test). Portable process tests cover
+capture, streaming redaction/logging, timeout, cancellation, malformed
+environment rejection, and output limits without Bash.
+
+## Local M4.4.1 validation (Linux x86_64)
+
+Run after the last code edit for M4.4.1:
+
+- `cargo fmt --check` — pass.
+- `cargo clippy --locked --all-targets -- -D warnings` — pass.
+- `cargo test --locked` — **61 unit tests, 30 CLI integration tests** pass.
+- `cargo build --locked`, `cargo check --locked --release`,
+  `cargo build --locked --release` — pass.
+- `cargo run --locked -- --data-dir /tmp/sigilnest-m441-selftest self-test`
+  — **227 checks passed**.
+- `cargo run --locked -- --help` — pass.
+- `scripts/test-native-linux.sh target/release/sigilnest` — 26 pass, 0 fail,
+  1 optional GUI skip without display; with isolated headless Sway and
+  `--gui` — **27 pass, 0 fail, 0 skip**.
+- `scripts/package-ci-artifact.sh` built `dist/sigilnest-linux-x86_64-ci.tar.gz`;
+  archive extracted outside the repository, `sha256sum -c SHA256SUMS` passed
+  for every file, and the extracted binary ran from an unrelated CWD with no
+  `SIGILNEST_RUNE_DIR` (version, help, 227-check self-test, config init,
+  offline account add/list, and archive-bundled native smoke script).
+- Isolated Wayland GUI: window `app_id=com.sigilnest.launcher`, focused,
+  1280x800, rect `x=0 y=0`, empty stderr with `default_border none`;
+  offline local account indicator visible in `/tmp/sigilnest-m441-gui.png`
+  and frameless capture `/tmp/sigilnest-m441-gui-frameless.png`.
+- `actionlint` 1.7.12 on `.github/workflows/ci.yml` — pass; ShellCheck
+  0.12.0 on Unix scripts — pass; PowerShell 7.7.1 parser on both `.ps1`
+  scripts — pass; `bash -n` — pass.
+- Cross-compilation attempts: `cargo check --locked --target
+  x86_64-pc-windows-msvc` failed in `ring` build (no `lib.exe`; then
+  `clang-cl` failed missing Windows SDK `assert.h`); macOS/ARM64 targets lack
+  corresponding SDK/C headers locally. These are **Blocked**, not compile-only
+  success; hosted native runners will execute them when pushed.
+
+## Known blockers, limitations, and next milestones
+
+- Hosted GitHub Actions execution has **not** been observed yet; workflow
+  syntax and local script checks are validated separately (`docs/CI.md`).
+  Windows/macOS native compilation/linking and all hosted runners remain
+  unverified until pushed.
+- Local cross-compilation checks for Windows/macOS targets were blocked by
+  unavailable target C/SDK headers/toolchains (MSVC/Windows SDK and macOS SDK);
+  this is not claimed as compile-only success.
+- Unsigned CI artifacts: code signing, macOS notarization, Windows installer,
+  macOS `.app`/DMG, and Linux distribution packaging are **Not implemented**
+  (planned M4.4.2–M4.4.4).
+- Legacy Minecraft versions on Apple Silicon/Windows ARM64 may lack native
+  ARM64 libraries; only modern metadata with matching classifiers is
+  compatible without emulation. No third-party native substitution is done.
+- Windows Job Objects/process-tree termination beyond direct child kill and
+  Unix process-group cleanup remain unverified/unimplemented; direct child
+  kill-on-timeout/cancel and handle cleanup are preserved. This is a residual
+  to verify on physical Windows if processor trees become long-lived.
+- Native file dialogs, signed/notarized bundles, localized macOS app menu,
+  Windows Snap Layouts integration, and full physical-device gameplay matrix
+  are deferred to M4.4.2–M4.4.5.
+- Live Microsoft authentication/authenticated Minecraft launch remains pending
+  M2; CI never uses real accounts or secrets.

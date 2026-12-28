@@ -420,3 +420,7 @@ Remaining unverified/blocked after M4.3.1:
   operations are blocked at the shared native boundary and Rune workflow
   guards. Actual Minecraft/loader network traffic observed during live startup
   is separate from launcher traffic.
+- Since M4.4.1, trusted Rune sources are embedded in the executable by default
+  (see `docs/CROSS_PLATFORM.md`); offline/distributed builds no longer require
+  the repository or a `--rune-dir`/`SIGILNEST_RUNE_DIR` override. Explicit
+  overrides remain developer-only.

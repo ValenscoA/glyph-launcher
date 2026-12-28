@@ -1,0 +1,118 @@
+# M4.4.1 cross-platform and CI security audit
+
+Scope: M4.4.1 cross-platform compatibility and continuous integration changes
+on top of M4.3.1 (Linux x86_64 only). This audit covers resource discovery,
+filesystem/archive portability, process handling, Java/launch argument files,
+embedded Rune execution, credential boundaries, and CI/artifact security.
+Physical Windows/macOS and hosted CI execution remain unverified.
+
+## Findings and status
+
+### Resolved in M4.4.1
+
+1. **Repository-dependent Rune discovery (High, distribution/trust):**
+   release builds previously required `--rune-dir`/repository layout or
+   debug-only compile-time manifest paths. Resolved by embedding all Rune
+   sources via generated static `include_str!` map and compiling with a
+   custom `rune::compile::SourceLoader` restricted to embedded entries.
+   Default execution no longer searches CWD, the repository, or the build
+   directory; explicit `--rune-dir`/environment override is validated
+   (`main.rn` must exist) and documented as developer-only. Isolated copied
+   binary and extracted CI artifact smoke tests pass.
+2. **Windows archive/path collisions (Medium):** ZIP extraction lacked a
+   case-insensitive collision check, and `read_zip_text` used native-separator
+   `PathBuf` display strings for ZIP entry lookup. Resolved with
+   case-insensitive collision tracking in ZIP and tar extraction, normalized
+   `/` lookup, additional Windows device names (`CONIN$`/`CONOUT$`/`CLOCK$`),
+   and portable reserved/trailing-dot identifier rejection. Existing
+   traversal/symlink/duplicate/overwrite/size protections remain intact and
+   regression tests pass.
+3. **Windows atomic replacement/reliability (Medium):** added bounded
+   transient retry (`PermissionDenied`/`WouldBlock`) and read-only destination
+   clearing before the existing backup/rollback fallback; non-Windows behavior
+   is unchanged. Unix temp-file/fsync/rename guarantees remain intact.
+4. **Cross-platform fake-Java tests depended on Bash (Medium, test
+   reliability):** replaced shell scripts with an original Rust helper
+   compiled into Cargo's output directory by `build.rs`, supporting argument/
+   CWD/environment capture, exit codes, stdout/stderr streaming, sleep,
+   timeout/cancellation, and processor fixtures. Remaining Unix-only gates are
+   limited to symlink/permissions/network-namespace behavior.
+5. **Java architecture/launch mismatch risk (Medium):** Java probe now
+   normalizes runtime architecture and falls back to JVM properties; managed
+   download rejects an archive whose probed architecture differs from the
+   host target; launch planning uses selected Java runtime architecture for
+   rule/library/native resolution; Windows GUI launch selects sibling
+   `javaw.exe` when present while probes/processors keep `java.exe`.
+6. **Windows command-line limits and secret persistence (Medium):** added a
+   Java 9+ Windows-only argument-file path over a conservative 28,000-char
+   estimate. Order is preserved, `--accessToken`/`--session` values and any
+   protected token-bearing argument stay on the direct command line, argfile
+   quoting escapes backslashes/quotes and rejects control/newline chars, and
+   temporary files are deleted after process exit/error. Selftests cover
+   threshold, ordering, quoting, and secret separation; Windows native
+   execution is unverified.
+7. **Windows console flashing (Low/Medium):** captured/streamed child
+   processes use `CREATE_NO_WINDOW`; inherited CLI launches keep terminal
+   output. Tokio 1.55 API verified from local source; Windows native behavior
+   unverified.
+8. **CI supply-chain and artifact safety (High, configuration):** workflow uses
+   top-level `contents: read`, no `pull_request_target`, no secrets,
+   `persist-credentials: false`, pinned immutable action SHAs verified from
+   upstream API/action metadata, `--locked` builds, `fail-fast: false`, cache
+   writes only on `refs/heads/main`, and fixed matrix values (no untrusted PR
+   interpolation in shell commands). Artifacts contain only binary, LICENSE,
+   THIRD-PARTY, platform testing guide, smoke script, build-info, SHA256SUMS;
+   retention 14 days; no release/signing workflow.
+
+### Residual risks / explicitly unverified
+
+- **Hosted CI execution (High for milestone completion):** workflow has not
+  run on GitHub. Local `actionlint`, ShellCheck, PowerShell parser, and Linux
+  script/artifact tests passed, but Windows/macOS/Linux hosted jobs and
+  secondary ARM64 runners remain unverified. Do not mark M4.4.1 hosted CI
+  complete until observed.
+- **Local cross-compilation (Medium):** Windows/macOS target checks are blocked
+  by unavailable MSVC/Windows SDK and macOS SDK/C headers on the Linux host;
+  Windows/macOS-only Rust code was reviewed but not type-checked/compiled
+  locally. CI native runners will provide the first real compile/link result.
+- **Unsigned artifacts (Medium, expected):** development binaries are
+  unsigned/unnotarized. Physical test instructions do not disable Gatekeeper,
+  SmartScreen, or antivirus; signing/notarization/installers are later
+  milestones.
+- **Windows process-tree termination (Low/Medium):** direct child kill and
+  timeout/cancellation are preserved; Windows Job Objects/process-tree
+  termination beyond direct child kill and Unix process-group cleanup are not
+  implemented/verified. Java Minecraft/loader processors typically use one
+  process, but this remains a residual for long-lived child trees.
+- **Legacy ARM64 Minecraft natives (Medium, compatibility):** 1.7.10/1.12.2
+  metadata lacks macOS ARM64/Windows ARM64 native libraries; only modern
+  metadata with matching classifiers is supported natively. Emulation/Rosetta
+  requires matching x64 launcher/Java; no untrusted third-party natives are
+  substituted.
+- **Windows/macOS keyring and GUI behavior (Medium):** keyring v1 store
+  crates and Slint winit/software renderer are selected correctly in source
+  metadata, but native Keychain/Credential Manager, HiDPI/Retina, native
+  titlebar conventions, Snap Layouts, and macOS menu behavior require
+  physical/hosted verification. Native file dialogs are not implemented.
+- **Non-UTF-8 Unix paths (Low):** the Rune bridge uses lossy UTF-8 conversion
+  for `PathBuf` display; Unicode/space paths are tested, non-UTF-8 Unix paths
+  are a documented boundary.
+- **Live Microsoft authentication (existing):** remains pending M2; CI never
+  uses real accounts, tokens, client secrets, or production keyring entries.
+- **Argument-file cleanup failure:** temporary non-secret argfiles are deleted
+  after spawn/exit; a crash before cleanup could leave non-secret argument
+  files under `data_dir/tmp`, never auth tokens. No data-dir cleanup sweep was
+  added in M4.4.1.
+
+## Verification performed locally
+
+- `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`,
+  `cargo test --locked` (61 unit, 30 CLI), debug/release builds, Rune self-test
+  (227 checks), `--help`.
+- Isolated release artifact extraction outside repository, `SHA256SUMS`
+  verification, unrelated-CWD execution (version/help/self-test/config/offline
+  account), native smoke script with and without isolated Wayland GUI.
+- `actionlint` 1.7.12 on CI workflow; ShellCheck 0.12.0 on Unix scripts;
+  PowerShell 7.7.1 parser on both `.ps1` scripts; `bash -n`.
+- Failed local cross-target checks recorded in `docs/CROSS_PLATFORM.md` and
+  `docs/CI.md`; not reported as success.

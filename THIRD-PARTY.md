@@ -1,0 +1,67 @@
+# Third-party components and attribution
+
+SigilNest is licensed **GPL-3.0-only**. This file summarizes direct and
+important transitive dependencies used by the application, native host,
+GUI, and test/build tooling. It is a practical attribution summary, not legal
+advice; the authoritative license texts are shipped by each upstream project
+and remain in the corresponding crate sources.
+
+## Application dependencies
+
+| Component | Version (Cargo.lock) | License | Purpose / platform notes |
+| --- | --- | --- | --- |
+| Rune (`rune`, `rune-modules`) | 0.14.2 (`=`) | MIT OR Apache-2.0 | Embedded Rune language/runtime and official modules. MSRV 1.88. |
+| Slint (`slint`, `i-slint-*`, `slint-build`) | 1.19.1 (`=`) | GPL-3.0-only OR Slint Royalty-free 2.0 OR Slint Software 3.0 | Native GUI, `backend-winit` + `renderer-software`. MSRV 1.95. Project uses GPL-3.0-only option. |
+| tokio | 1.55.0 | MIT | Async runtime, process, filesystem, networking, timers. MSRV 1.85. |
+| reqwest / rustls / ring | 0.12.28 / 0.23.49 / 0.17.14 | MIT OR Apache-2.0 / Apache-2.0 OR ISC OR MIT / Apache-2.0 AND ISC | HTTPS client using rustls + webpki-roots + ring; no OpenSSL native dependency. |
+| keyring | 4.2.0 | MIT OR Apache-2.0 | OS credential storage. Enabled `v1` feature selects Apple Keychain (`apple-native-keyring-store` 1.0.3), Windows Credential Manager (`windows-native-keyring-store` 1.1.0), and Linux Secret Service (`zbus-secret-service-keyring-store` 1.0.1, zbus 5.19.0). |
+| zip | 9.10.1 | MIT | Bounded ZIP extraction/read. Deflate only via pure-Rust `flate2` backend. MSRV 1.89. |
+| tar | 0.4.47 | MIT OR Apache-2.0 | Managed JDK tar.gz extraction with strict entry/symlink validation. |
+| flate2 | 1.1.11 | MIT OR Apache-2.0 | Gzip/deflate via `rust_backend` (miniz_oxide), no C zlib. |
+| sha1 / sha2 / md-5 | 0.11.0 / 0.11.3 / 0.11.0 | MIT OR Apache-2.0 | Protocol-compatible SHA-1 integrity, SHA-256 integrity, generic offline UUID MD5. |
+| getrandom | 0.4.4 | MIT OR Apache-2.0 | OS-backed random for account IDs and UUIDv4. |
+| chrono | 0.4.46 | MIT OR Apache-2.0 | Local timestamp formatting, clock/std only. |
+| image | 0.25.10 | MIT OR Apache-2.0 | PNG-only decode/re-encode/crop of cached profile skin heads. |
+| regex | 1.13.2 | MIT OR Apache-2.0 | Validated patterns exposed to Rune. |
+| serde_json | 1.0.157 | MIT OR Apache-2.0 | Host JSON bridge/state. |
+| anyhow | 1.0.105 | MIT OR Apache-2.0 | Host error context. |
+| tracing / tracing-subscriber | 0.1.45 / 0.3.24 | MIT | Host logging. |
+
+## GUI and platform transitive components
+
+- Slint uses `winit` 0.30.13 (Apache-2.0), `softbuffer` 0.4.8
+  (MIT OR Apache-2.0), and Slint's software renderer (same Slint license
+  options). SVG/icon resources are compiled into the binary by
+  `slint-build`; no runtime GUI webview or Qt/Electron/Tauri stack is used.
+- Linux windowing may dynamically use X11/Wayland/XKB libraries through
+  Slint/winit. They are not bundled in CI artifacts unless provided by the
+  target system; install distribution packages as documented in
+  `docs/TESTING-LINUX.md`.
+- Windows uses Win32 APIs through `winit`, `windows-native-keyring-store`,
+  and Rust standard library. macOS uses Cocoa/Metal/AppKit through
+  `winit`/Slint and Keychain through `apple-native-keyring-store`.
+- `ring` may compile small C/assembly components for TLS; build machines
+  need a working C/assembly toolchain (MSVC Build Tools on Windows, Xcode
+  command-line tools on macOS, C compiler/binutils on Linux).
+
+## Test/build-only dependencies
+
+- `i-slint-backend-testing` 1.19.1 (dev, same Slint license options) drives
+  headless GUI smoke tests.
+- `slint-build` 1.19.1 (build, same Slint license options) compiles
+  `ui/main.slint`.
+- `tests/helpers/sigilnest_test_helper.rs` is an original SigilNest test
+  fixture compiled by `build.rs` into the Cargo output directory for
+  cross-platform fake-Java/process tests. It is not included in release
+  artifacts.
+
+## Attribution notes
+
+Rune and Rust crate licenses are compatible with GPL-3.0-only distribution
+of the combined application. Slint is used under its GPL-3.0-only option.
+SigilNest's own original SVG/GPL artwork and branding remain GPL-3.0-only.
+PrismLauncher source was consulted for behavior only; no PrismLauncher code or
+branding assets were copied. Full dependency license texts can be regenerated
+from `Cargo.lock` and the crate sources (for example with `cargo metadata` and
+`cargo tree`) for packaging milestones; CI development artifacts include this
+summary, `LICENSE`, and the source repository link.
