@@ -169,10 +169,10 @@ Validated locally on Linux:
   headless Sway; `scripts/package-ci-artifact.sh` produced a Linux tar.gz
   whose extracted `SHA256SUMS` verified and whose binary/smoke script passed
   outside the repository.
-- No hosted rerun has executed yet (the first hosted run failed before tests as
-  documented above). Local verification after fixes: Rust 1.101.0
+- Local verification after initial fixes: Rust 1.101.0
   `fmt`/`clippy --all-targets -D warnings`/61 unit + 30 CLI tests/release
-  build pass; Rust 1.95 `cargo check --locked --all-targets` passes.
+  build pass; Rust 1.95 `cargo check --locked --all-targets` passes. Hosted
+  run `52349147028` later passed all seven jobs; see the final section above.
 - macOS and Windows integration-test fixtures were additionally audited for
   path separators/Toml escaping (migration path assertions use TOML escaping,
   process CWD comparison canonicalizes captured paths, and the keyring
@@ -239,13 +239,48 @@ Local validation after fixes: Rust 1.101.0 fmt, Clippy all targets,
 `cargo check --locked --all-targets` pass. Hosted rerun awaits owner
 approval/push; do not mark Windows/macOS CI green until observed.
 
-**Hosted GitHub Actions execution status: runs observed, not yet green.**
-Run `52318337683` failed Clippy/MSRV; run `52323605277` passed Linux x86_64/
-ARM64 and MSRV after fixes; run `52329588171` again passed Linux x86_64/ARM64
-and MSRV, while Windows failed a GUI TOML-path assertion and macOS failed
-integration fixtures/mock servers. Third-round fixes are committed locally and
-await owner push/approval; do not mark Windows/macOS CI green until a hosted
-rerun passes.
+## Final hosted CI run (run 52349147028, commit 5309531)
+
+**All seven jobs passed:** `msrv-1.95`, `linux-x86_64`, `linux-aarch64`,
+`windows-x86_64`, `windows-aarch64`, `macos-aarch64`, `macos-x86_64`.
+Run URL: https://github.com/ValenscoA/sigilnest/actions/runs/52349147028
+
+Each platform job passed 61 Rust unit + 30 CLI tests, 228 Rune self-tests,
+debug/release builds, native smoke (Linux 26 pass/1 optional GUI skip,
+Windows 27/1, macOS 28/1), packaging, checksum generation, and upload.
+Additional fixes across run 4/5/6:
+- macOS accepted sockets inherit `O_NONBLOCK` from nonblocking listeners;
+  handlers now clear nonblocking mode and mock servers use per-connection
+  threads with transient-accept continuation.
+- Debug keyring test backend rejects non-directory roots instead of treating
+  probes/deletes as missing (Windows path semantics).
+- Managed Java tests canonicalize GUI paths and use Java 99 for the
+  auto-install fixture (host macOS images may provide JDK 27).
+- Windows Forge plan assertion normalizes classpath separators.
+- Platform job timeout raised to 75 minutes for the slow Intel macOS release
+  build (completed in 1h6m).
+
+All six raw artifacts were downloaded with the GitHub API, matched API byte
+sizes, archive SHA-256s computed, archive integrity checked, and embedded
+`SHA256SUMS` verified; Windows native-smoke binary SHA-256 matched the archive
+`SHA256SUMS`. The `macos-x86_64` Intel job was the slow outlier; all other
+jobs completed in 1–17 minutes.
+
+| Artifact | Bytes | Archive SHA-256 |
+| --- | ---: | --- |
+| `sigilnest-linux-x86_64-ci.tar.gz` | 16,885,214 | `2dd71f963bae4aa134d29532986d9add2c2da4b8245d298ed44fc37ea55a77b6` |
+| `sigilnest-linux-aarch64-ci.tar.gz` | 16,194,177 | `9b211c2db4b58303ab17174da13f0cd52607ebc3889f9d345462954b33a70ba2` |
+| `sigilnest-macos-aarch64-ci.tar.gz` | 13,591,282 | `87c431f2cdf7ed4a7ac4e48bc7d0fbb826c2a4fe19829042a3cd41f1e66e4b2d` |
+| `sigilnest-macos-x86_64-ci.tar.gz` | 14,305,124 | `9fbe91905799e5b20f194d881fa07185dccc4dfe6035d5b99f3513b3719dd15f` |
+| `sigilnest-windows-x86_64-ci.zip` | 15,638,918 | `90f0fa23267cb8e917e211311d9f5f7c726e93302309d4445c5d3ad4705a92e2` |
+| `sigilnest-windows-aarch64-ci.zip` | 15,071,522 | `86d5a5c0d9b772201aba9e8f26a7c04daa83d07a3ebc5abca85c4623ea7e1ac7` |
+
+**Hosted GitHub Actions execution status: all seven jobs green** for commit
+`5309531` in run `52349147028`. Run `52318337683` failed Clippy/MSRV; run
+`52323605277` passed Linux/MSRV; run `52329588171` passed Linux/MSRV and
+exposed Windows TOML/macOS fixture issues; run `52334995930` and
+`52340827745` narrowed remaining Windows keyring/Forge and macOS mock-server
+issues; run `52349147028` passed all seven and verified all six artifacts.
 
 ## Owner commands
 
@@ -276,22 +311,30 @@ gh run view <run-id> --log-failed
 gh run view <run-id> --log
 ```
 
-Download one artifact (artifact name includes archive extension):
+**Important download behavior:** artifacts are uploaded with `archive: false`
+and raw tar.gz/zip bytes. `gh run download` tries to extract the artifact as a
+ZIP; it therefore fails on raw `.tar.gz` artifacts (`not a valid zip file`) and
+for `.zip` artifacts it extracts the archive contents directly into `-D`.
+Use the artifacts API (`GET .../artifacts/<id>/zip` returns the raw uploaded
+bytes) for reliable exact-file downloads:
 
 ```bash
-gh run download <run-id> -n sigilnest-windows-x86_64-ci.zip -D ./artifacts
-gh run download <run-id> -n sigilnest-macos-aarch64-ci.tar.gz -D ./artifacts
-gh run download <run-id> -n sigilnest-macos-x86_64-ci.tar.gz -D ./artifacts
-gh run download <run-id> -n sigilnest-linux-x86_64-ci.tar.gz -D ./artifacts
-gh run download <run-id> -n sigilnest-linux-aarch64-ci.tar.gz -D ./artifacts
-gh run download <run-id> -n sigilnest-windows-aarch64-ci.zip -D ./artifacts
+REPO=ValenscoA/sigilnest
+RUN=52349147028
+gh api "repos/$REPO/actions/runs/$RUN/artifacts" \
+  --jq '.artifacts[] | [.id,.name,.size_in_bytes] | @tsv'
+# Example raw downloads (artifact IDs are run-specific):
+gh api "repos/$REPO/actions/artifacts/18072492769/zip" > sigilnest-linux-x86_64-ci.tar.gz
+gh api "repos/$REPO/actions/artifacts/18072702585/zip" > sigilnest-linux-aarch64-ci.tar.gz
+gh api "repos/$REPO/actions/artifacts/18074145953/zip" > sigilnest-macos-aarch64-ci.tar.gz
+gh api "repos/$REPO/actions/artifacts/18078065992/zip" > sigilnest-macos-x86_64-ci.tar.gz
+gh api "repos/$REPO/actions/artifacts/18074865218/zip" > sigilnest-windows-x86_64-ci.zip
+gh api "repos/$REPO/actions/artifacts/18074905064/zip" > sigilnest-windows-aarch64-ci.zip
 ```
 
-Or download all artifacts for a run:
-
-```bash
-gh run download <run-id> -D ./artifacts
-```
+For Windows ZIPs, `gh run download 52349147028 -n
+sigilnest-windows-x86_64-ci.zip -D .\sigilnest-test` also works and places the
+extracted files directly in `.\\sigilnest-test`.
 
 Rerun failed jobs only (after fixing or for transient failures):
 

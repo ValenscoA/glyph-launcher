@@ -25,20 +25,26 @@ Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, OSArchit
 
 ## 2. Download and extract the artifact
 
-From GitHub CLI (replace `<run-id>`):
+From GitHub CLI, download the raw ZIP for run `52349147028` (artifact IDs are
+run-specific; list them with
+`gh api repos/ValenscoA/sigilnest/actions/runs/52349147028/artifacts`):
 
 ```powershell
-gh run download <run-id> -n sigilnest-windows-x86_64-ci.zip -D .\sigilnest-artifacts
-```
-
-Or download `sigilnest-windows-x86_64-ci.zip` from the run's Artifacts
-section in the browser. Extract it to a disposable folder, for example:
-
-```powershell
-Expand-Archive .\sigilnest-artifacts\sigilnest-windows-x86_64-ci.zip -DestinationPath .\sigilnest-test
+# x86_64
+gh api repos/ValenscoA/sigilnest/actions/artifacts/18074865218/zip > .\sigilnest-windows-x86_64-ci.zip
+Expand-Archive .\sigilnest-windows-x86_64-ci.zip -DestinationPath .\sigilnest-test
+# ARM64 alternative:
+# gh api repos/ValenscoA/sigilnest/actions/artifacts/18074905064/zip > .\sigilnest-windows-aarch64-ci.zip
+# Expand-Archive .\sigilnest-windows-aarch64-ci.zip -DestinationPath .\sigilnest-test
 Set-Location .\sigilnest-test
 Get-ChildItem
 ```
+
+Alternatively `gh run download 52349147028 -n sigilnest-windows-x86_64-ci.zip -D .\sigilnest-test`
+works for ZIP artifacts and places the extracted files directly in
+`.\sigilnest-test` (do not run `Expand-Archive` on that directory). Or
+download the ZIP from the run's Artifacts section in the browser and expand
+it to a disposable folder.
 
 Inside are `sigilnest.exe`, `LICENSE`, `THIRD-PARTY.md`,
 `TESTING-WINDOWS.md`, `build-info.txt`, and `SHA256SUMS`.

@@ -422,6 +422,16 @@ Decision: Slint `1.19.1` is implemented as the M3 native GUI (`ui/main.slint`, `
   macOS fixture route/platform assertions, and threaded/error-resilient mock
   servers; local 61 unit + 30 CLI + 228 Rune checks and MSRV check pass.
   Hosted rerun pending approval.
+- **Final hosted CI observations (run 52349147028):** all seven jobs passed
+  (MSRV 1.95, Linux x86_64/ARM64, Windows x86_64/ARM64, macOS ARM64/x86_64).
+  Iteration 2 fixed macOS nonblocking-accepted-socket semantics and Windows
+  keyring test backend errors, Java 99 fixture selection, canonical GUI Java
+  paths, and Windows path assertions; iteration 3 raised platform timeout to
+  75 minutes for the slow Intel macOS release build. All six artifacts were
+  API-downloaded, size/SHA-256 verified, archive contents and `SHA256SUMS`
+  checked, and Windows smoke binary hash matched; Linux extracted artifact ran
+  independently. Download docs corrected for raw `.tar.gz` (`gh api` vs
+  `gh run download`).
 
 ## 8. Primary sources
 

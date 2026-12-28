@@ -171,7 +171,32 @@ Physical Windows/macOS and hosted CI execution remain unverified.
   `cargo check --locked --all-targets` passes. Hosted rerun awaits owner
   approval/push; Windows/macOS remain unverified on hosted CI.
 
-## Verification performed locally
+## Final hosted CI verification (run 52349147028, commit 5309531)
+
+- All seven jobs passed: `msrv-1.95`, `linux-x86_64`, `linux-aarch64`,
+  `windows-x86_64`, `windows-aarch64`, `macos-aarch64`, `macos-x86_64`.
+  Workflow: https://github.com/ValenscoA/sigilnest/actions/runs/52349147028
+- Linux/Windows/macOS jobs passed 61 unit + 30 CLI tests, 228 Rune checks,
+  debug/release builds, native smoke (Linux 26 pass/1 skip, Windows 27/1,
+  macOS 28/1), packaging, and upload.
+- Iteration 2 fixes: cleared inherited `O_NONBLOCK` on accepted mock HTTP
+  sockets (macOS BSD accept semantics), per-connection mock handlers and
+  transient-accept continuation, keyring debug backend rejects non-directory
+  roots on Windows, Java 99 auto-install fixture avoids host JDK 27, GUI Java
+  path canonicalization, Windows processor/classpath separator assertions.
+- Iteration 3 fixes: raised platform job timeout to 75 minutes for the slow
+  Intel macOS release build (completed 1h6m; other jobs 1–17m).
+- All six artifacts were downloaded via the artifacts API; sizes matched API
+  metadata, archive SHA-256s computed, archive integrity/unsafe-path checks
+  passed, embedded `SHA256SUMS` verified for every file, build-info commit
+  matched `5309531`, and Windows native-smoke binary SHA-256 matched the
+  artifact's `SHA256SUMS`. Extracted Linux x86_64 artifact ran from an
+  unrelated CWD (`version`, 228-check `self-test`, native smoke 26 pass/1 skip).
+- Download caveat documented: raw `.tar.gz` artifacts uploaded with
+  `archive: false` cannot be fetched with `gh run download` (it tries to unzip
+  them); use the artifacts API `/zip` endpoint or browser. Testing guides and
+  `docs/CI.md` updated.
+
 ## Verification performed locally
 
 - `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`,

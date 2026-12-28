@@ -31,23 +31,22 @@ sw_vers
 
 ## 2. Download and extract
 
-With GitHub CLI (replace `<run-id>`):
+With GitHub CLI, download the raw `.tar.gz` through the artifacts API for run
+`52349147028` (artifact IDs are run-specific; `gh run download` tries to unzip
+raw `.tar.gz` artifacts and fails, so use `gh api`):
 
 ```bash
-gh run download <run-id> -n sigilnest-macos-aarch64-ci.tar.gz -D ./sigilnest-artifacts
+mkdir -p ./sigilnest-artifacts ./sigilnest-test
+gh api repos/ValenscoA/sigilnest/actions/artifacts/18074145953/zip > ./sigilnest-artifacts/sigilnest-macos-aarch64-ci.tar.gz
 # Intel alternative:
-# gh run download <run-id> -n sigilnest-macos-x86_64-ci.tar.gz -D ./sigilnest-artifacts
-```
-
-Or download the matching `.tar.gz` from the run's Artifacts section in a
-browser. Extract with Finder or Terminal:
-
-```bash
-mkdir -p ./sigilnest-test
+# gh api repos/ValenscoA/sigilnest/actions/artifacts/18078065992/zip > ./sigilnest-artifacts/sigilnest-macos-x86_64-ci.tar.gz
 tar -xzf ./sigilnest-artifacts/sigilnest-macos-aarch64-ci.tar.gz -C ./sigilnest-test
 cd ./sigilnest-test
 ls -la
 ```
+
+Or download the matching `.tar.gz` from the run's Artifacts section in a
+browser, then extract it the same way.
 
 The archive contains `sigilnest`, `LICENSE`, `THIRD-PARTY.md`,
 `TESTING-MACOS.md`, `build-info.txt`, and `SHA256SUMS`. Confirm executable

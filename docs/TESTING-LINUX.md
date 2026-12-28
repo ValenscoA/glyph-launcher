@@ -63,13 +63,17 @@ Download a CI artifact (if testing the packaged artifact rather than a local
 build):
 
 ```bash
-gh run download <run-id> -n sigilnest-linux-x86_64-ci.tar.gz -D /tmp/sigilnest-ci
-mkdir -p /tmp/sigilnest-ci-extracted
+mkdir -p /tmp/sigilnest-ci /tmp/sigilnest-ci-extracted
+gh api repos/ValenscoA/sigilnest/actions/artifacts/18072492769/zip > /tmp/sigilnest-ci/sigilnest-linux-x86_64-ci.tar.gz
+# ARM64 alternative: artifact 18072702585 / sigilnest-linux-aarch64-ci.tar.gz
 tar -xzf /tmp/sigilnest-ci/sigilnest-linux-x86_64-ci.tar.gz -C /tmp/sigilnest-ci-extracted
 cd /tmp/sigilnest-ci-extracted
 sha256sum -c SHA256SUMS
 bash ./scripts/test-native-linux.sh ./sigilnest
 ```
+
+`gh run download` does not work directly for raw `.tar.gz` artifacts (it tries
+to unzip them); use the artifacts API or the browser download.
 
 The extracted CI archive includes its smoke script and shared library under
 `./scripts/`.
