@@ -291,7 +291,7 @@ export component LauncherView inherits Rectangle {
                                 y: (parent.height - self.height) / 2;
                                 size: 34px;
                                 name: "layers";
-                                tint: Theme.accent;
+                                tint: Theme.accent-text;
                             }
                         }
 
@@ -471,8 +471,8 @@ export component LauncherView inherits Rectangle {
             background: Theme.bg-panel;
 
             if root.has-selection : VerticalLayout {
-                padding-left: 20px;
-                padding-right: 20px;
+                padding-left: 16px;
+                padding-right: 16px;
                 padding-top: 18px;
                 padding-bottom: 16px;
                 spacing: 0px;
@@ -495,9 +495,14 @@ export component LauncherView inherits Rectangle {
                         spacing: 3px;
                         alignment: center;
 
-                        InstanceIcon {
-                            icon-size: 96px;
-                            variant: root.selected-icon-variant;
+                        HorizontalLayout {
+                            height: 96px;
+                            alignment: center;
+
+                            InstanceIcon {
+                                icon-size: 96px;
+                                variant: root.selected-icon-variant;
+                            }
                         }
 
                         Text {
@@ -510,7 +515,15 @@ export component LauncherView inherits Rectangle {
                         }
 
                         Text {
-                            text: "Minecraft " + root.selected-version + " · " + (root.selected-loader-version == "" ? root.selected-loader : root.selected-loader + " " + root.selected-loader-version) + " · " + root.selected-type;
+                            text: "Minecraft " + root.selected-version + " · " + root.selected-type;
+                            color: Theme.text-muted;
+                            font-size: Theme.font-size-caption;
+                            horizontal-alignment: center;
+                            overflow: elide;
+                        }
+
+                        if root.selected-loader != "Vanilla" || root.selected-loader-version != "" : Text {
+                            text: root.selected-loader-version == "" ? root.selected-loader : root.selected-loader + " " + root.selected-loader-version;
                             color: Theme.text-muted;
                             font-size: Theme.font-size-caption;
                             horizontal-alignment: center;
@@ -565,12 +578,12 @@ export component LauncherView inherits Rectangle {
                     }
                 }
 
-                GridLayout {
-                    spacing-horizontal: 6px;
-                    spacing-vertical: 6px;
-                    width: parent.width;
+                VerticalLayout {
+                    spacing: 6px;
 
-                    Row {
+                    HorizontalLayout {
+                        spacing: 6px;
+
                         ActionButton {
                             icon: "pencil";
                             label: "Edit";
@@ -590,7 +603,10 @@ export component LauncherView inherits Rectangle {
                             clicked => { root.export-instance(); }
                         }
                     }
-                    Row {
+
+                    HorizontalLayout {
+                        spacing: 6px;
+
                         ActionButton {
                             icon: "duplicate";
                             label: "Duplicate";

@@ -73,8 +73,8 @@ export component ActionButton inherits Rectangle {
             name: root.icon;
             tint: !root.enabled ? Theme.text-faint
                 : root.danger ? (touch.has_hover ? Theme.danger-hover : Theme.danger)
-                : touch.has_hover ? Theme.accent-hover
-                : Theme.accent;
+                : touch.has_hover ? Theme.accent-text-hover
+                : Theme.accent-text;
         }
 
         Text {

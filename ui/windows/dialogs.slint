@@ -172,7 +172,7 @@ export component CreateInstanceDialog inherits Rectangle {
                     width: parent.width - 16px;
                     height: parent.height;
                     text: root.create-version == "" ? "Select" : root.create-version;
-                    color: root.create-version != "" ? Theme.accent : Theme.text-faint;
+                    color: root.create-version != "" ? Theme.accent-text : Theme.text-faint;
                     font-size: 12px;
                     font-weight: 600;
                     vertical-alignment: center;
@@ -280,7 +280,7 @@ export component CreateInstanceDialog inherits Rectangle {
                             width: parent.width - 100px;
                             height: parent.height;
                             text: version.id;
-                            color: root.create-version == version.id ? Theme.accent : Theme.text;
+                            color: root.create-version == version.id ? Theme.accent-text : Theme.text;
                             font-size: 13px;
                             font-weight: root.create-version == version.id ? 600 : 400;
                             vertical-alignment: center;
@@ -375,7 +375,7 @@ export component CreateInstanceDialog inherits Rectangle {
                                     width: parent.width - 92px;
                                     height: parent.height;
                                     text: loader-version.version;
-                                    color: root.create-loader-version == loader-version.version ? Theme.accent : Theme.text;
+                                    color: root.create-loader-version == loader-version.version ? Theme.accent-text : Theme.text;
                                     font-size: 12px;
                                     font-weight: root.create-loader-version == loader-version.version ? 600 : 400;
                                     vertical-alignment: center;
@@ -387,7 +387,7 @@ export component CreateInstanceDialog inherits Rectangle {
                                     width: 74px;
                                     height: parent.height;
                                     text: loader-version.stable ? "Stable" : "Experimental";
-                                    color: loader-version.stable ? Theme.accent : Theme.text-faint;
+                                    color: loader-version.stable ? Theme.accent-text : Theme.text-faint;
                                     font-size: 11px;
                                     vertical-alignment: center;
                                     horizontal-alignment: right;
@@ -820,7 +820,7 @@ export component LoginDialog inherits Rectangle {
             alignment: center;
             spacing: 10px;
 
-            SigilNestIcon { size: 30px; name: "login"; tint: Theme.accent; }
+            SigilNestIcon { size: 30px; name: "login"; tint: Theme.accent-text; }
             Text {
                 text: "Requesting a Microsoft device code…";
                 color: Theme.text;
@@ -878,7 +878,7 @@ export component LoginDialog inherits Rectangle {
                     width: parent.width;
                     height: parent.height;
                     text: root.login-code;
-                    color: Theme.accent;
+                    color: Theme.accent-text;
                     font-family: Theme.font-mono;
                     font-size: 28px;
                     font-weight: 700;
@@ -935,16 +935,16 @@ export component ShortcutsDialog inherits Rectangle {
                 spacing: 6px;
                 alignment: start;
 
-                HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Ctrl + ,"; color: Theme.accent; font-family: Theme.font-mono; font-size: 12px; } Text { text: "Open Global Settings"; color: Theme.text; font-size: 12px; horizontal-stretch: 1; } }
-                HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Ctrl + N"; color: Theme.accent; font-family: Theme.font-mono; font-size: 12px; } Text { text: "Create a new instance"; color: Theme.text; font-size: 12px; horizontal-stretch: 1; } }
-                HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Ctrl + I"; color: Theme.accent; font-family: Theme.font-mono; font-size: 12px; } Text { text: "Import an instance"; color: Theme.text; font-size: 12px; horizontal-stretch: 1; } }
-                HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Ctrl + E"; color: Theme.accent; font-family: Theme.font-mono; font-size: 12px; } Text { text: "Edit the selected instance"; color: Theme.text; font-size: 12px; horizontal-stretch: 1; } }
-                HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Ctrl + L"; color: Theme.accent; font-family: Theme.font-mono; font-size: 12px; } Text { text: "Open the selected instance log console"; color: Theme.text; font-size: 12px; horizontal-stretch: 1; } }
-                HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Arrow Keys"; color: Theme.accent; font-family: Theme.font-mono; font-size: 12px; } Text { text: "Navigate instances in the library"; color: Theme.text; font-size: 12px; horizontal-stretch: 1; } }
-                HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Enter"; color: Theme.accent; font-family: Theme.font-mono; font-size: 12px; } Text { text: "Launch the selected instance"; color: Theme.text; font-size: 12px; horizontal-stretch: 1; } }
-                HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Double-click"; color: Theme.accent; font-family: Theme.font-mono; font-size: 12px; } Text { text: "Launch an instance tile"; color: Theme.text; font-size: 12px; horizontal-stretch: 1; } }
-                HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Right-click"; color: Theme.accent; font-family: Theme.font-mono; font-size: 12px; } Text { text: "Open the instance context menu"; color: Theme.text; font-size: 12px; horizontal-stretch: 1; } }
-                HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Esc"; color: Theme.accent; font-family: Theme.font-mono; font-size: 12px; } Text { text: "Close dialogs or menus, return to library"; color: Theme.text; font-size: 12px; horizontal-stretch: 1; } }
+                HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Ctrl + ,"; color: Theme.accent-text; font-family: Theme.font-mono; font-size: 12px; } Text { text: "Open Global Settings"; color: Theme.text; font-size: 12px; horizontal-stretch: 1; } }
+                HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Ctrl + N"; color: Theme.accent-text; font-family: Theme.font-mono; font-size: 12px; } Text { text: "Create a new instance"; color: Theme.text; font-size: 12px; horizontal-stretch: 1; } }
+                HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Ctrl + I"; color: Theme.accent-text; font-family: Theme.font-mono; font-size: 12px; } Text { text: "Import an instance"; color: Theme.text; font-size: 12px; horizontal-stretch: 1; } }
+                HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Ctrl + E"; color: Theme.accent-text; font-family: Theme.font-mono; font-size: 12px; } Text { text: "Edit the selected instance"; color: Theme.text; font-size: 12px; horizontal-stretch: 1; } }
+                HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Ctrl + L"; color: Theme.accent-text; font-family: Theme.font-mono; font-size: 12px; } Text { text: "Open the selected instance log console"; color: Theme.text; font-size: 12px; horizontal-stretch: 1; } }
+                HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Arrow Keys"; color: Theme.accent-text; font-family: Theme.font-mono; font-size: 12px; } Text { text: "Navigate instances in the library"; color: Theme.text; font-size: 12px; horizontal-stretch: 1; } }
+                HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Enter"; color: Theme.accent-text; font-family: Theme.font-mono; font-size: 12px; } Text { text: "Launch the selected instance"; color: Theme.text; font-size: 12px; horizontal-stretch: 1; } }
+                HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Double-click"; color: Theme.accent-text; font-family: Theme.font-mono; font-size: 12px; } Text { text: "Launch an instance tile"; color: Theme.text; font-size: 12px; horizontal-stretch: 1; } }
+                HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Right-click"; color: Theme.accent-text; font-family: Theme.font-mono; font-size: 12px; } Text { text: "Open the instance context menu"; color: Theme.text; font-size: 12px; horizontal-stretch: 1; } }
+                HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Esc"; color: Theme.accent-text; font-family: Theme.font-mono; font-size: 12px; } Text { text: "Close dialogs or menus, return to library"; color: Theme.text; font-size: 12px; horizontal-stretch: 1; } }
             }
         }
 

@@ -50,6 +50,7 @@ The project is pre-1.0 and the initial CLI proof of concept is the current miles
 - `src/migration.rs`: host default data-directory migration bootstrap (locking, validated atomic rename/cross-filesystem copy, marker for Rune path rewrite); not launcher policy.
 - `rune/migration.rn`: one-time stored Java-path/shortcut rewrite after host migration.
 - `assets/branding/`: generated SigilNest PNG/ICO/ICNS icons and ownership/generation documentation.
+- Instance default artwork: `ui/assets/instance-{release,snapshot,legacy,modded,fabric,quilt,forge,neoforge}.svg`; `src/gui.rs::resolve_icon_variant` maps `auto` to loader-specific variants 9-12 for Fabric/Quilt/Forge/NeoForge while explicit custom icon names always win.
 - `docs/REBRANDING.md`: rebranding scope, migration/compatibility guarantees, residual legacy references, external GitHub rename instructions.
 - `docs/RESEARCH.md`: verified upstream findings and constraints.
 - `docs/ARCHITECTURE.md`: architectural decisions, boundaries, data flow, and known limitations.

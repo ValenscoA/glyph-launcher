@@ -59,7 +59,7 @@ export component MenuItem inherits Rectangle {
         y: (parent.height - self.height) / 2;
         size: 17px;
         name: root.icon;
-        tint: !root.enabled ? Theme.text-faint : root.danger ? Theme.danger : root.active ? Theme.accent : Theme.text-muted;
+        tint: !root.enabled ? Theme.text-faint : root.danger ? Theme.danger : root.active ? Theme.accent-text : Theme.text-muted;
     }
 
     Text {

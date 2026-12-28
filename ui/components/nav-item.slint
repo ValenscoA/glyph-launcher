@@ -62,7 +62,7 @@ export component NavItem inherits Rectangle {
         y: (parent.height - self.height) / 2;
         size: 18px;
         name: root.icon;
-        tint: root.active ? Theme.accent : touch.has_hover && !root.disabled ? Theme.text : Theme.text-muted;
+        tint: root.active ? Theme.accent-text : touch.has_hover && !root.disabled ? Theme.text : Theme.text-muted;
     }
 
     Text {

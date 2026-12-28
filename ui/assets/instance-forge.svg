@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <!-- Original SigilNest Forge-default instance artwork. GPL-3.0-only. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#35231d"/><stop offset="1" stop-color="#160e0c"/></linearGradient>
+    <linearGradient id="metal" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#75615a"/><stop offset="1" stop-color="#3d302d"/></linearGradient>
+    <linearGradient id="hot" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffd48a"/><stop offset="0.5" stop-color="#ff8a3d"/><stop offset="1" stop-color="#d94a1d"/></linearGradient>
+    <linearGradient id="side" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b55a2d"/><stop offset="1" stop-color="#71301c"/></linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#bg)"/>
+  <rect x="4.5" y="4.5" width="119" height="119" rx="27.5" fill="none" stroke="#ffffff" stroke-opacity="0.10"/>
+  <circle cx="93" cy="31" r="22" fill="#ff8a3d" opacity="0.10"/>
+  <ellipse cx="64" cy="105" rx="37" ry="9" fill="#000000" opacity="0.34"/>
+  <path d="M39 34 L89 34 L95 43 L89 52 L39 52 L33 43 Z" fill="url(#metal)"/>
+  <path d="M43 52 L85 52 L78 63 L74 84 L86 94 L42 94 L54 84 L50 63 Z" fill="url(#hot)"/>
+  <path d="M43 52 L85 52 L78 63 L50 63 Z" fill="url(#metal)"/>
+  <path d="M50 63 L78 63 L74 84 L54 84 Z" fill="url(#side)"/>
+  <path d="M42 94 L86 94 L92 102 L36 102 Z" fill="url(#metal)"/>
+  <path d="M48 38 L80 38 M43 43 L85 43 M44 95 L84 95" stroke="#b7a39a" stroke-width="2" stroke-linecap="round" opacity="0.55"/>
+  <path d="M60 68 L64 74 L68 68 L68 80 L64 76 L60 80 Z" fill="#ffd28a" opacity="0.92"/>
+  <path d="M35 25 L40 32 M96 55 L102 60 M32 62 L37 59 M91 25 L95 20" stroke="#ffb46a" stroke-width="2.4" stroke-linecap="round" opacity="0.85"/>
+  <circle cx="97" cy="39" r="2.5" fill="#ffd28a" opacity="0.9"/>
+  <circle cx="28" cy="48" r="2" fill="#ff9850" opacity="0.85"/>
+  <path d="M36 21 L58 33 L54 36 L32 24 Z" fill="#ffffff" opacity="0.13"/>
+</svg>

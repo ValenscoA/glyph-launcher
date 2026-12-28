@@ -832,6 +832,10 @@ fn resolve_icon_variant(version_type: &str, loader: &str, icon: &str) -> i32 {
         "ember" => 6,
         "violet" => 7,
         "gold" => 8,
+        _ if loader == "Fabric" => 9,
+        _ if loader == "Quilt" => 10,
+        _ if loader == "Forge" => 11,
+        _ if loader == "NeoForge" => 12,
         _ if !loader.is_empty() && loader != "Vanilla" => 2,
         _ if version_type == "snapshot" => 1,
         _ if version_type == "release" => 0,
@@ -2784,8 +2788,13 @@ mod tests {
     fn resolves_icons_colors_and_avatar_heads() {
         assert_eq!(resolve_icon_variant("release", "Vanilla", "auto"), 0);
         assert_eq!(resolve_icon_variant("snapshot", "Vanilla", "auto"), 1);
-        assert_eq!(resolve_icon_variant("release", "Fabric", "auto"), 2);
+        assert_eq!(resolve_icon_variant("release", "Fabric", "auto"), 9);
+        assert_eq!(resolve_icon_variant("release", "Quilt", "auto"), 10);
+        assert_eq!(resolve_icon_variant("release", "Forge", "auto"), 11);
+        assert_eq!(resolve_icon_variant("release", "NeoForge", "auto"), 12);
         assert_eq!(resolve_icon_variant("old_beta", "Vanilla", "auto"), 3);
+        assert_eq!(resolve_icon_variant("release", "Forge", "gold"), 8);
+        assert_eq!(resolve_icon_variant("release", "Fabric", "modded"), 2);
         assert_eq!(resolve_icon_variant("release", "Vanilla", "modded"), 2);
         assert_eq!(resolve_icon_variant("release", "Vanilla", "gold"), 8);
         assert_eq!(
@@ -3409,6 +3418,24 @@ mod tests {
         wait_for_idle(&app);
         assert_eq!(app.ui.get_selected_loader(), "Fabric");
         assert_eq!(app.ui.get_selected_loader_version(), "0.16.10");
+        assert_eq!(
+            app.ui.get_selected_icon_variant(),
+            2,
+            "explicit custom icon must survive a loader change"
+        );
+        instance_meta["icon"] = json!("auto");
+        fs::write(
+            &instance_meta_path,
+            serde_json::to_vec(&instance_meta).unwrap(),
+        )
+        .unwrap();
+        app.ui.invoke_refresh_state();
+        wait_for_idle(&app);
+        assert_eq!(
+            app.ui.get_selected_icon_variant(),
+            9,
+            "auto Fabric instances use Fabric-default artwork"
+        );
 
         app.ui.set_create_dialog_open(true);
         app.ui.invoke_create_dialog_opened();
@@ -3437,6 +3464,11 @@ mod tests {
         wait_for_idle(&app);
         assert_eq!(app.ui.get_selected_loader(), "Vanilla");
         assert_eq!(app.ui.get_selected_loader_version(), "");
+        assert_eq!(
+            app.ui.get_selected_icon_variant(),
+            0,
+            "auto Vanilla release instances use Vanilla release artwork"
+        );
         let removed_meta: Value =
             serde_json::from_slice(&fs::read(&instance_meta_path).unwrap()).unwrap();
         assert_eq!(removed_meta["loader"], json!("Vanilla"));

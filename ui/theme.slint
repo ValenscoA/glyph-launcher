@@ -10,6 +10,9 @@ export global Theme {
     in-out property <color> accent: #92e358;
     out property <color> accent-hover: dark ? accent.mix(#ffffff, 0.12) : accent.mix(#000000, 0.08);
     out property <color> accent-pressed: accent.mix(#000000, 0.16);
+    // Foreground accent text/icons use a darker green on light surfaces for readability.
+    out property <color> accent-text: dark ? #92e358 : #2f6412;
+    out property <color> accent-text-hover: dark ? accent-text.mix(#ffffff, 0.12) : accent-text.mix(#000000, 0.12);
     in-out property <color> text-on-accent: #10170c;
 
     // Window and surfaces. Translucent variants keep readable alpha on capable compositors.
@@ -32,8 +35,8 @@ export global Theme {
     out property <color> border-strong: dark ? #50505a : #bebec8;
     out property <color> divider: dark ? #333338 : #e2e2e8;
     out property <color> text: dark ? #f2f2f2 : #1c1c1e;
-    out property <color> text-muted: dark ? #a1a1aa : #5f5f6a;
-    out property <color> text-faint: dark ? #74747e : #8a8a95;
+    out property <color> text-muted: dark ? #b2b2bc : #4f4f5a;
+    out property <color> text-faint: dark ? #8d8d98 : #6c6c77;
     out property <color> danger: dark ? #f07178 : #c93a43;
     out property <color> danger-hover: dark ? #ff858c : #a72d35;
     out property <color> warning: dark ? #f2c14e : #a96a00;

@@ -634,7 +634,7 @@ export component SettingsView inherits Rectangle {
                                     spacing: 8px;
                                     cross-axis-alignment: center;
 
-                                    SigilNestIcon { size: 14px; name: "check"; tint: Theme.accent; }
+                                    SigilNestIcon { size: 14px; name: "check"; tint: Theme.accent-text; }
                                     Text {
                                         text: root.probed-java;
                                         color: Theme.text;
@@ -774,7 +774,7 @@ export component SettingsView inherits Rectangle {
 
                                                 Text {
                                                     text: "Java " + java.major + " · " + java.version + (java.vendor != "" ? " · " + java.vendor : "") + " · " + java.arch + (java.managed ? (java.healthy ? " · managed" : " · managed · needs repair") : "");
-                                                    color: root.config-java-path == java.path ? Theme.accent : Theme.text;
+                                                    color: root.config-java-path == java.path ? Theme.accent-text : Theme.text;
                                                     font-size: 12px;
                                                     font-weight: 600;
                                                     overflow: elide;
@@ -1015,7 +1015,7 @@ export component SettingsView inherits Rectangle {
                                                 width: parent.width - 250px;
                                                 height: 20px;
                                                 text: account.name;
-                                                color: account.active ? Theme.accent : Theme.text;
+                                                color: account.active ? Theme.accent-text : Theme.text;
                                                 font-size: Theme.font-size-ui;
                                                 font-weight: 600;
                                                 vertical-alignment: center;
@@ -1050,7 +1050,7 @@ export component SettingsView inherits Rectangle {
                                                     width: parent.width;
                                                     height: parent.height;
                                                     text: "Active";
-                                                    color: Theme.accent;
+                                                    color: Theme.accent-text;
                                                     font-size: 12px;
                                                     font-weight: 700;
                                                     vertical-alignment: center;

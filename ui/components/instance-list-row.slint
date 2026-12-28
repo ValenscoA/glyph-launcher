@@ -89,7 +89,7 @@ export component InstanceListRow inherits Rectangle {
         width: parent.width - 110px;
         height: 20px;
         text: root.item.name;
-        color: root.item.selected ? Theme.accent : Theme.text;
+        color: root.item.selected ? Theme.accent-text : Theme.text;
         font-size: Theme.font-size-ui;
         font-weight: root.item.selected ? 700 : 500;
         vertical-alignment: center;
@@ -114,7 +114,7 @@ export component InstanceListRow inherits Rectangle {
         y: (parent.height - self.height) / 2;
         size: 16px;
         name: "chevron-right";
-        tint: root.item.selected ? Theme.accent : Theme.text-faint.with-alpha(0.7);
+        tint: root.item.selected ? Theme.accent-text : Theme.text-faint.with-alpha(0.7);
     }
 
     if focus-scope.has-focus : Rectangle {

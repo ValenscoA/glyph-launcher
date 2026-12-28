@@ -854,7 +854,7 @@ export component MainWindow inherits Window {
                     if root.busy : SigilNestIcon {
                         size: 17px;
                         name: "refresh";
-                        tint: Theme.accent;
+                        tint: Theme.accent-text;
                     }
 
                     Text {
@@ -1014,7 +1014,7 @@ export component MainWindow inherits Window {
                         width: parent.width - 96px;
                         height: 19px;
                         text: account.name;
-                        color: account.active ? Theme.accent : Theme.text;
+                        color: account.active ? Theme.accent-text : Theme.text;
                         font-size: Theme.font-size-body;
                         font-weight: 600;
                         vertical-alignment: center;
@@ -1036,7 +1036,7 @@ export component MainWindow inherits Window {
                         y: (parent.height - self.height) / 2;
                         size: 16px;
                         name: "check";
-                        tint: Theme.accent;
+                        tint: Theme.accent-text;
                     }
                     account-touch := TouchArea {
                         width: 100%;

@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <!-- Original SigilNest NeoForge-default instance artwork. GPL-3.0-only. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#18284f"/><stop offset="1" stop-color="#0b1229"/></linearGradient>
+    <linearGradient id="cyan" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#a8f4ff"/><stop offset="1" stop-color="#38a9ef"/></linearGradient>
+    <linearGradient id="blue" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6b8dff"/><stop offset="1" stop-color="#3a4ec9"/></linearGradient>
+    <linearGradient id="violet" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#d3b6ff"/><stop offset="1" stop-color="#8c66d8"/></linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#bg)"/>
+  <rect x="4.5" y="4.5" width="119" height="119" rx="27.5" fill="none" stroke="#ffffff" stroke-opacity="0.12"/>
+  <circle cx="94" cy="31" r="21" fill="#5bcfff" opacity="0.11"/>
+  <ellipse cx="64" cy="105" rx="37" ry="9" fill="#000000" opacity="0.30"/>
+  <path d="M64 18 L96 37 L96 73 L64 92 L32 73 L32 37 Z" fill="url(#blue)" opacity="0.26"/>
+  <path d="M64 25 L89 40 L89 69 L64 84 L39 69 L39 40 Z" fill="none" stroke="url(#cyan)" stroke-width="3" opacity="0.90"/>
+  <path d="M64 34 L80 44 L80 64 L64 74 L48 64 L48 44 Z" fill="url(#blue)"/>
+  <path d="M64 34 L80 44 L64 54 L48 44 Z" fill="url(#cyan)"/>
+  <path d="M48 44 L64 54 L64 74 L48 64 Z" fill="#4668dc"/>
+  <path d="M80 44 L64 54 L64 74 L80 64 Z" fill="#3242aa"/>
+  <path d="M64 54 L64 74" stroke="#b8f4ff" stroke-width="2" opacity="0.50"/>
+  <path d="M64 86 L78 94 L64 102 L50 94 Z" fill="url(#violet)"/>
+  <path d="M64 90 L71 94 L64 98 L57 94 Z" fill="#f1e3ff" opacity="0.72"/>
+  <path d="M45 95 L64 106 L86 94" fill="none" stroke="#79b8ff" stroke-width="2.2" stroke-linecap="round" opacity="0.62"/>
+  <path d="M28 45 L34 49 M98 74 L103 77 M35 77 L39 74 M92 30 L98 27" stroke="#8bd7ff" stroke-width="2" stroke-linecap="round" opacity="0.82"/>
+  <circle cx="101" cy="46" r="2.4" fill="#b9edff" opacity="0.9"/>
+  <path d="M36 23 L58 35 L54 38 L32 26 Z" fill="#ffffff" opacity="0.15"/>
+</svg>

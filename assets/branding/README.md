@@ -55,3 +55,10 @@ an ICNS packer or the equivalent container code.
 
 The existing non-branded instance artwork (`instance-*.svg`) and fallback
 avatar artwork (`avatar-fallback*.svg`) remain original GPL-3.0-only assets.
+Loader-default instance artwork added for M4.2.1 refinement:
+`ui/assets/instance-fabric.svg` (teal/peach woven motif),
+`ui/assets/instance-quilt.svg` (plum patchwork/stitch motif),
+`ui/assets/instance-forge.svg` (charcoal/ember anvil motif), and
+`ui/assets/instance-neoforge.svg` (navy/cyan geometric core motif). These are
+assigned only for `auto` icons and never override explicitly selected custom
+instance icons.
