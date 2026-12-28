@@ -121,17 +121,41 @@ Physical Windows/macOS and hosted CI execution remain unverified.
   `cargo +1.95.0 check --locked --all-targets` passes. MSRV remains 1.95.
 - Local regression verification after fixes: Rust 1.101.0 `fmt --check`,
   `clippy --all-targets -D warnings`, 61 unit + 30 CLI tests, debug/release
-  builds, and Rune self-test (227 checks) pass; Rust 1.95
+  builds, and Rune self-test (228 checks) pass; Rust 1.95
   `cargo +1.95.0 check --locked --all-targets` passes; Linux native smoke and
   packaged archive SHA256SUMS verification pass; actionlint/ShellCheck/
-  PowerShell parser pass. Hosted rerun not yet executed; fixes remain
-  unverified on hosted Windows/macOS/Linux until owner pushes and CI runs.
+  PowerShell parser pass. Second hosted run `52323605277` passed
+  `msrv-1.95`, `linux-x86_64`, and `linux-aarch64`;
+  Windows/macOS failed unit tests; second-round fixes await owner push/rerun.
+
+## Second hosted CI run findings (run 52323605277, commit 613e6d93)
+
+- `msrv-1.95`, `linux-x86_64`, and `linux-aarch64` passed completely,
+  including release builds, native smoke, packaging, and upload.
+- Windows x86_64/ARM64 unit tests failed on forward-slash path literals
+  (`fs`, `platform` tests), Linux-only shortcut content expectation in the
+  GUI smoke test, and a poisoned UI test mutex cascading from the GUI panic.
+  Fixed with `Path::join` component construction, platform-specific shortcut
+  assertion, and poison-recovering test locks; GUI config path assertions use
+  TOML escaping.
+- macOS ARM64/Intel unit tests failed because `HostInfo` passes Minecraft OS
+  name `osx` while `instance::create_shortcut`/extension accepted only
+  `macos`, causing shortcut creation to fail, plus the same poisoned UI lock.
+  Normalized `osx` to `macos` in Rune shortcut APIs, added a Rune self-test,
+  updated platform assertions, and made test locks poison-recovering.
+- Additional fixture portability fixes: Windows TOML escaping in migration GUI
+  assertions, canonical CWD comparison, keyring migration test un-gated on all
+  platforms, and macOS `/usr/libexec/java_home` fallback when stub `java`
+  fails. Local verification after fixes: Rust 1.101 fmt/Clippy/61 unit + 30
+  CLI tests/debug+release/Rune 228 checks pass; Rust 1.95 `cargo check`
+  passes; Linux native smoke passes; static checks pass. Hosted rerun pending
+  owner approval/push.
 
 ## Verification performed locally
 
 - `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`,
   `cargo test --locked` (61 unit, 30 CLI), debug/release builds, Rune self-test
-  (227 checks), `--help`.
+  (228 checks), `--help`.
 - Isolated release artifact extraction outside repository, `SHA256SUMS`
   verification, unrelated-CWD execution (version/help/self-test/config/offline
   account), native smoke script with and without isolated Wayland GUI.

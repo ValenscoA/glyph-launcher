@@ -398,7 +398,21 @@ Decision: Slint `1.19.1` is implemented as the M3 native GUI (`ui/main.slint`, `
   same semver range, crates.io checksum `73072a94...`) was selected via
   `cargo update -p parlance --precise 0.1.1`, and `cargo +1.95.0 check --locked
   --all-targets` passed locally. CI stable toolchain is pinned to 1.101.0 for
-  reproducibility; a hosted rerun remains pending.
+  reproducibility; hosted run `52323605277` later passed Linux x86_64/ARM64 and
+  MSRV 1.95, while Windows/macOS unit-test fixes await rerun.
+
+- **Second hosted CI observations (run 52323605277):** Linux x86_64, Linux
+  ARM64, and Rust 1.95 MSRV jobs passed. Windows/macOS failed unit tests:
+  Windows path string comparisons needed native `Path::join` components and
+  platform-specific GUI shortcut assertions; macOS exposed a real Rune bug
+  where host `osx` was rejected by `instance::create_shortcut`/extension that
+  only accepted `macos`; both platforms also cascaded a poisoned UI test mutex.
+  Fixes were implemented (path construction, `osx` normalization with Rune
+  regression, poison-recovering test locks, TOML escaping/canonical CWD/
+  keyring fixture portability, macOS java_home fallback) and verified locally;
+  hosted rerun pending approval.
+- **Second CI follow-up:** see `docs/CI.md` run `52323605277`; local tests now
+  run 61 unit, 30 CLI, 228 Rune checks.
 
 ## 8. Primary sources
 

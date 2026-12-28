@@ -23,45 +23,55 @@ assume it is Intel or Apple Silicon until checked.
 ## Compatibility matrix
 
 Statuses are explicit: **Native verified** means executed on that platform
-here; **CI verified** requires observed GitHub-hosted workflow results (none
-exist yet for M4.4.1); **Compile-only verified** requires a successful target
-compile check without linking; **Fixture verified** means deterministic local
-fixtures exercise the code path; **Implemented, unverified** means code and
-configuration exist but that target has not run it; **Blocked** means a
+here; **CI verified** requires observed GitHub-hosted workflow results (run
+`52323605277` verified Linux x86_64/ARM64 and MSRV 1.95; Windows/macOS rerun
+pending after unit-test fixes); **Compile-only verified** requires a
+successful target compile check without linking; **Fixture verified** means
+deterministic local fixtures exercise the code path; **Implemented, unverified**
+means code and configuration exist but that target has not run it; **Blocked**
+means a
 required local toolchain/SDK is unavailable; **Unsupported** and
 **Not implemented** are deliberate gaps.
 
 | Area | Linux x86_64 | Linux ARM64 | Windows x86_64 | Windows ARM64 | macOS ARM64 | macOS x86_64 |
 | --- | --- | --- | --- | --- | --- | --- |
-| Dependency compatibility | Native verified | Implemented, unverified | Implemented, unverified (no Windows SDK locally) | Implemented, unverified | Implemented, unverified | Implemented, unverified |
-| Compilation | Native verified | Blocked locally (no cross C sysroot); CI runner configured | Blocked locally (no MSVC/SDK headers); CI runner configured | Blocked locally; CI runner configured | Blocked locally (no macOS SDK); CI runner configured | Blocked locally; CI runner configured |
-| Linking | Native verified (`cargo build --release`) | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
-| Rust unit tests | Native verified (61) | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
-| CLI integration tests | Native verified (30) | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
-| Rune self-tests | Native verified (227) | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
-| Release build | Native verified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
-| Resource discovery (embedded Rune) | Native verified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
+| Dependency compatibility | Native verified | CI verified | Implemented, unverified (no Windows SDK locally) | Implemented, unverified | Implemented, unverified | Implemented, unverified |
+| Compilation | Native verified | CI verified | Blocked locally (no MSVC/SDK headers); CI runner configured | Blocked locally; CI runner configured | Blocked locally (no macOS SDK); CI runner configured | Blocked locally; CI runner configured |
+| Linking | Native verified (`cargo build --release`) | CI verified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
+| Rust unit tests | Native verified (61) | CI verified (61) | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
+| CLI integration tests | Native verified (30) | CI verified (30) | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
+| Rune self-tests | Native verified (228) | CI verified (228) | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
+| Release build | Native verified | CI verified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
+| Resource discovery (embedded Rune) | Native verified | CI verified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
 | GUI startup | Native verified (isolated Wayland) | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
-| GUI interaction | Fixture verified (Slint testing) + Linux native window; Windows/macOS unverified | Fixture verified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
+| GUI interaction | Fixture verified (Slint testing) + Linux native window; Windows/macOS unverified | CI verified (Slint testing; no native window) | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
 | Window decorations | Native verified (custom frameless under Wayland/X11) | Implemented, unverified | Implemented, unverified; custom frameless, native fallback not implemented | Implemented, unverified | Implemented, unverified; custom frameless, native fallback not implemented | Implemented, unverified |
 | HiDPI scaling / Retina | Implemented, unverified (Linux scale-factor not exhaustively tested) | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
 | Theme detection (dark/light/system) | Fixture verified + isolated GUI; live portal changes unverified | Fixture verified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
-| Java discovery | Native verified + fixture verified | Fixture verified | Implemented, unverified (java.exe, PATH/JAVA_HOME/registry roots) | Implemented, unverified | Implemented, unverified (`java_home -V`, Contents/Home) | Implemented, unverified |
+| Java discovery | Native verified + fixture verified | CI verified (smoke 26 pass / 1 optional GUI skip) | Implemented, unverified (java.exe, PATH/JAVA_HOME/registry roots) | Implemented, unverified | Implemented, unverified (`java_home -V`, Contents/Home) | Implemented, unverified |
 | Managed Java installation | Native verified (live Temurin 21/25 in M4.3.1) | Implemented, unverified | Implemented, unverified (ZIP/Temurin, arch validation) | Implemented, unverified | Implemented, unverified (Contents/Home layout) | Implemented, unverified |
 | Minecraft native libraries | Native verified (1.7.10/1.12.2/1.20.4/1.21.1/26.4.1 + loaders) | Implemented, unverified; metadata-dependent | Implemented, unverified; metadata-dependent | Implemented, unverified; modern metadata only | Implemented, unverified; modern metadata only | Implemented, unverified |
-| Offline accounts | Native verified | Fixture verified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
-| Offline launch planning | Native verified | Fixture verified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
+| Offline accounts | Native verified | CI verified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
+| Offline launch planning | Native verified | CI verified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
 | Microsoft authentication | Implemented, unverified (live M2 pending; mock fixture verified) | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
-| OS credential storage | Fixture verified + optional native Secret Service unit; live M2 pending | Implemented, unverified | Implemented, unverified (Credential Manager) | Implemented, unverified | Implemented, unverified (Keychain) | Implemented, unverified |
+| OS credential storage | Fixture verified + optional native Secret Service unit; live M2 pending | CI verified (test backend) | Implemented, unverified (Credential Manager) | Implemented, unverified | Implemented, unverified (Keychain) | Implemented, unverified |
 | Vanilla Minecraft | Native verified (offline startup 1.7.10–26.4.1; full lifecycle 26.4.1) | Implemented, unverified | Implemented, unverified | Implemented, unverified (modern metadata only) | Implemented, unverified (modern metadata; legacy needs Rosetta x64) | Implemented, unverified |
 | Fabric | Native verified (0.20.1 / 1.21.1 startup) | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
 | Quilt | Native verified (0.30.2 / 1.21.1 startup) | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
 | Forge | Native verified (52.1.22 / 1.21.1 startup) | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
 | NeoForge | Native verified (21.1.269 / 1.21.1 startup incl. ignoreList fix) | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
 | Single-player gameplay | Native verified (26.4.1 create/load/save/quit/reopen, M4.3.1) | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
-| Packaging | Native verified (local packaging script, archive extraction, SHA256SUMS, isolated smoke) | CI tar.gz configured | CI ZIP configured | CI ZIP configured | CI tar.gz configured | CI tar.gz configured |
+| Packaging | Native verified (local packaging script, archive extraction, SHA256SUMS, isolated smoke) | CI verified (`sigilnest-linux-aarch64-ci.tar.gz`) | CI ZIP configured | CI ZIP configured | CI tar.gz configured | CI tar.gz configured |
 | Code signing | Not implemented | Not implemented | Not implemented | Not implemented | Not implemented | Not implemented |
 | Installer behavior | Not implemented | Not implemented | Not implemented | Not implemented | Not implemented | Not implemented |
+
+Latest hosted CI results (run `52323605277`, commit `613e6d93`):
+`msrv-1.95`, `linux-x86_64`, and `linux-aarch64` passed completely (61 unit +
+30 CLI tests, 228 Rune checks, debug/release builds, native smoke 26 pass/1
+optional GUI skip, packaging, and upload). Windows x86_64/ARM64 and macOS
+ARM64/Intel failed unit tests on path-separator assertions, platform-specific
+shortcut assertions, and macOS `osx` shortcut normalization; fixes are
+committed locally and hosted rerun is pending owner approval/push.
 
 ## Dependency audit
 
@@ -330,7 +340,7 @@ Run after the last code edit for M4.4.1:
 - `cargo build --locked`, `cargo check --locked --release`,
   `cargo build --locked --release` — pass.
 - `cargo run --locked -- --data-dir /tmp/sigilnest-m441-selftest self-test`
-  — **227 checks passed**.
+  — **228 checks passed**.
 - `cargo run --locked -- --help` — pass.
 - `scripts/test-native-linux.sh target/release/sigilnest` — 26 pass, 0 fail,
   1 optional GUI skip without display; with isolated headless Sway and
@@ -338,7 +348,7 @@ Run after the last code edit for M4.4.1:
 - `scripts/package-ci-artifact.sh` built `dist/sigilnest-linux-x86_64-ci.tar.gz`;
   archive extracted outside the repository, `sha256sum -c SHA256SUMS` passed
   for every file, and the extracted binary ran from an unrelated CWD with no
-  `SIGILNEST_RUNE_DIR` (version, help, 227-check self-test, config init,
+  `SIGILNEST_RUNE_DIR` (version, help, 228-check self-test, config init,
   offline account add/list, and archive-bundled native smoke script).
 - Isolated Wayland GUI: window `app_id=com.sigilnest.launcher`, focused,
   1280x800, rect `x=0 y=0`, empty stderr with `default_border none`;
@@ -351,18 +361,25 @@ Run after the last code edit for M4.4.1:
   x86_64-pc-windows-msvc` failed in `ring` build (no `lib.exe`; then
   `clang-cl` failed missing Windows SDK `assert.h`); macOS/ARM64 targets lack
   corresponding SDK/C headers locally. These are **Blocked**, not compile-only
-  success; hosted native runners will execute them when pushed.
+  success; hosted run `52323605277` executed Linux x86_64/ARM64; Windows/macOS
+  jobs ran unit tests but failed before builds/smoke, with fixes pending rerun.
 - First hosted run `52318337683` findings and fixes are recorded in
   `docs/CI.md` (missing Ubuntu fontconfig/freetype dev packages, Clippy
-  1.101 Windows/macOS-only lint fixes, and `parlance` 0.1.1 MSRV pin). Hosted
-  rerun remains pending owner push/approval.
+  1.101 Windows/macOS-only lint fixes, and `parlance` 0.1.1 MSRV pin).
+  Second hosted run `52323605277` passed `msrv-1.95`, `linux-x86_64`, and
+  `linux-aarch64` completely; Windows/macOS failed unit tests on path
+  separators, platform-specific shortcut assertions, and macOS `osx`
+  shortcut normalization. Those fixes are committed locally and are awaiting
+  hosted rerun approval/push.
 
 ## Known blockers, limitations, and next milestones
 
-- Hosted GitHub Actions execution has **not** been observed yet; workflow
-  syntax and local script checks are validated separately (`docs/CI.md`).
-  Windows/macOS native compilation/linking and all hosted runners remain
-  unverified until pushed.
+- Hosted GitHub Actions run `52323605277` was observed: `msrv-1.95`,
+  `linux-x86_64`, and `linux-aarch64` passed; Windows/macOS failed unit tests
+  and their fixes await hosted rerun/push. No hosted Windows/macOS job has yet
+  passed, and physical Windows/macOS runs remain unverified (`docs/CI.md`).
+  Windows/macOS native compilation/linking and hosted Windows/macOS jobs remain
+  unverified until a rerun passes.
 - Local cross-compilation checks for Windows/macOS targets were blocked by
   unavailable target C/SDK headers/toolchains (MSVC/Windows SDK and macOS SDK);
   this is not claimed as compile-only success.
