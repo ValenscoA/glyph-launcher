@@ -163,20 +163,30 @@ smoke_find_java() {
         elif [ -x "$JAVA_HOME/bin/java.exe" ]; then
             candidate="$JAVA_HOME/bin/java.exe"
         fi
+        if [ -n "$candidate" ] && "$candidate" -version >/dev/null 2>&1; then
+            printf '%s' "$candidate"
+            return 0
+        fi
+        candidate=""
     fi
-    if [ -z "$candidate" ] && command -v java >/dev/null 2>&1; then
+    if command -v java >/dev/null 2>&1; then
         candidate="$(command -v java)"
+        if [ -n "$candidate" ] && "$candidate" -version >/dev/null 2>&1; then
+            printf '%s' "$candidate"
+            return 0
+        fi
+        candidate=""
     fi
-    if [ -z "$candidate" ] && [ -x /usr/libexec/java_home ]; then
+    if [ -x /usr/libexec/java_home ]; then
         local java_home=""
         java_home="$(/usr/libexec/java_home 2>/dev/null || true)"
         if [ -n "$java_home" ] && [ -x "$java_home/bin/java" ]; then
             candidate="$java_home/bin/java"
+            if "$candidate" -version >/dev/null 2>&1; then
+                printf '%s' "$candidate"
+                return 0
+            fi
         fi
-    fi
-    if [ -n "$candidate" ] && "$candidate" -version >/dev/null 2>&1; then
-        printf '%s' "$candidate"
-        return 0
     fi
     return 1
 }
