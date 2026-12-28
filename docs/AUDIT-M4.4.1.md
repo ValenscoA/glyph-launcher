@@ -151,6 +151,27 @@ Physical Windows/macOS and hosted CI execution remain unverified.
   passes; Linux native smoke passes; static checks pass. Hosted rerun pending
   owner approval/push.
 
+## Third hosted CI run findings (run 52329588171, commit 3a0358b5)
+
+- `msrv-1.95`, `linux-x86_64`, and `linux-aarch64` passed completely;
+  Linux artifacts uploaded (x86_64 16,883,081 bytes; ARM64 16,194,474 bytes).
+- Windows x86_64/ARM64 failed `gui::tests::headless_gui_smoke_test` because
+  Rune's TOML serializer emits Windows backslash paths as literal single-quoted
+  strings while the test only accepted doubled-backslash basic strings. Added
+  `toml_contains_value` handling both forms in GUI and CLI tests.
+- macOS ARM64/Intel passed unit tests (61) and failed 17 CLI integration
+  tests: `osx:only:1` was intentionally unroutable and only selected on macOS,
+  causing 404 downloads and a managed-file count difference; fixture/auth mock
+  servers also used single nonblocking accept threads that stopped on transient
+  accept errors and serialized handlers. Added a matching `x.jar` route with
+  platform-aware assertions/count and hardened mock servers with per-connection
+  handler threads plus transient-accept continuation.
+- Local verification after fixes: Rust 1.101.0 fmt/Clippy all targets -D
+  warnings/61 unit + 30 CLI tests pass; Rune self-test 228 checks; Rust 1.95
+  `cargo check --locked --all-targets` passes. Hosted rerun awaits owner
+  approval/push; Windows/macOS remain unverified on hosted CI.
+
+## Verification performed locally
 ## Verification performed locally
 
 - `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`,

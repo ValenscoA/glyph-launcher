@@ -65,13 +65,15 @@ required local toolchain/SDK is unavailable; **Unsupported** and
 | Code signing | Not implemented | Not implemented | Not implemented | Not implemented | Not implemented | Not implemented |
 | Installer behavior | Not implemented | Not implemented | Not implemented | Not implemented | Not implemented | Not implemented |
 
-Latest hosted CI results (run `52323605277`, commit `613e6d93`):
+Latest hosted CI results (run `52329588171`, commit `3a0358b5`):
 `msrv-1.95`, `linux-x86_64`, and `linux-aarch64` passed completely (61 unit +
 30 CLI tests, 228 Rune checks, debug/release builds, native smoke 26 pass/1
-optional GUI skip, packaging, and upload). Windows x86_64/ARM64 and macOS
-ARM64/Intel failed unit tests on path-separator assertions, platform-specific
-shortcut assertions, and macOS `osx` shortcut normalization; fixes are
-committed locally and hosted rerun is pending owner approval/push.
+optional GUI skip, packaging, and upload). Windows x86_64/ARM64 failed a GUI
+TOML path assertion (Windows literal-string serialization); macOS ARM64/Intel
+failed 17 integration tests because the fixture `osx:only:1` library had no
+route on macOS and mock HTTP servers were fragile. Fixes are committed locally
+and hosted rerun is pending owner approval/push. Run `52323605277` findings
+and prior fixes remain recorded in `docs/CI.md`.
 
 ## Dependency audit
 
@@ -374,12 +376,13 @@ Run after the last code edit for M4.4.1:
 
 ## Known blockers, limitations, and next milestones
 
-- Hosted GitHub Actions run `52323605277` was observed: `msrv-1.95`,
-  `linux-x86_64`, and `linux-aarch64` passed; Windows/macOS failed unit tests
-  and their fixes await hosted rerun/push. No hosted Windows/macOS job has yet
-  passed, and physical Windows/macOS runs remain unverified (`docs/CI.md`).
-  Windows/macOS native compilation/linking and hosted Windows/macOS jobs remain
-  unverified until a rerun passes.
+- Hosted GitHub Actions run `52329588171` was observed: `msrv-1.95`,
+  `linux-x86_64`, and `linux-aarch64` passed; Windows failed a GUI TOML path
+  assertion and macOS failed integration fixtures/mock servers, with fixes
+  awaiting hosted rerun/push. No hosted Windows/macOS job has yet passed, and
+  physical Windows/macOS runs remain unverified (`docs/CI.md`). Windows/macOS
+  native compilation/linking and hosted Windows/macOS jobs remain unverified
+  until a rerun passes.
 - Local cross-compilation checks for Windows/macOS targets were blocked by
   unavailable target C/SDK headers/toolchains (MSVC/Windows SDK and macOS SDK);
   this is not claimed as compile-only success.

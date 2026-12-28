@@ -413,6 +413,15 @@ Decision: Slint `1.19.1` is implemented as the M3 native GUI (`ui/main.slint`, `
   hosted rerun pending approval.
 - **Second CI follow-up:** see `docs/CI.md` run `52323605277`; local tests now
   run 61 unit, 30 CLI, 228 Rune checks.
+- **Third hosted CI observations (run 52329588171):** Linux x86_64/ARM64 and
+  MSRV 1.95 passed again. Windows failed GUI TOML-path assertion because
+  `toml::to_string` uses single-quoted literal strings for Windows paths;
+  macOS passed unit tests but 17 CLI fixtures failed because the `osx:only:1`
+  library had no route on macOS and mock HTTP servers could terminate on
+  transient accept errors. Fixed with dual-form TOML assertions, a matching
+  macOS fixture route/platform assertions, and threaded/error-resilient mock
+  servers; local 61 unit + 30 CLI + 228 Rune checks and MSRV check pass.
+  Hosted rerun pending approval.
 
 ## 8. Primary sources
 

@@ -222,15 +222,30 @@ passes (26 pass, 1 optional GUI skip without display); actionlint, ShellCheck,
 PowerShell parser, YAML and bash syntax pass. Hosted rerun remains pending
 owner approval/push; do not mark Windows/macOS CI green until observed.
 
+## Third hosted CI run (run 52329588171, commit 3a0358b5)
+
+Outcome: **msrv-1.95, linux-x86_64, and linux-aarch64 passed completely**;
+Windows x86_64/ARM64 and macOS ARM64/Intel failed. Linux artifacts uploaded:
+`sigilnest-linux-x86_64-ci.tar.gz` (16,883,081 bytes) and
+`sigilnest-linux-aarch64-ci.tar.gz` (16,194,474 bytes).
+
+| Job(s) | Failing tests | Root cause | Fix |
+| --- | --- | --- | --- |
+| `windows-x86_64`, `windows-aarch64` | `gui::tests::headless_gui_smoke_test` | Windows config TOML uses single-quoted literal strings for backslash paths (`java_path = 'C:\...'`); assertion only checked doubled-backslash basic strings. | Shared `toml_contains_value` helper accepts both escaped basic and literal TOML string forms in GUI and CLI tests; production config remains valid TOML. |
+| `macos-aarch64`, `macos-x86_64` | 17 CLI integration tests (all fixture install/auth/launch tests) | Fixture version includes `osx:only:1` rule library intentionally unroutable on Linux; macOS correctly selects it, so installs failed HTTP 404 and managed-file count differs. Mock fixture/auth servers also used single accept threads that terminated on transient accept errors and serialized handlers. | Serve a matching SHA-1/size `x.jar` route and assert platform-specific presence/count; mock servers spawn per-connection handler threads and continue past transient accept errors. |
+
+Local validation after fixes: Rust 1.101.0 fmt, Clippy all targets,
+61 unit + 30 CLI tests, Rune self-test 228 checks, and Rust 1.95
+`cargo check --locked --all-targets` pass. Hosted rerun awaits owner
+approval/push; do not mark Windows/macOS CI green until observed.
+
 **Hosted GitHub Actions execution status: runs observed, not yet green.**
-Run `52318337683` failed Clippy/MSRV; run `52323605277` passed `msrv-1.95`,
-`linux-x86_64`, and `linux-aarch64`, and failed Windows/macOS unit tests
-(path separators/platform shortcut assertions/macOS `osx` shortcut handling).
-Fixes for the second round are committed locally and await owner push/approval;
-do not mark Windows/macOS CI green until a hosted rerun passes. Observed
-downloadable artifacts from run `52323605277`:
-`sigilnest-linux-x86_64-ci.tar.gz` (16,885,508 bytes) and
-`sigilnest-linux-aarch64-ci.tar.gz` (16,194,109 bytes).
+Run `52318337683` failed Clippy/MSRV; run `52323605277` passed Linux x86_64/
+ARM64 and MSRV after fixes; run `52329588171` again passed Linux x86_64/ARM64
+and MSRV, while Windows failed a GUI TOML-path assertion and macOS failed
+integration fixtures/mock servers. Third-round fixes are committed locally and
+await owner push/approval; do not mark Windows/macOS CI green until a hosted
+rerun passes.
 
 ## Owner commands
 
