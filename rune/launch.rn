@@ -206,6 +206,25 @@ fn context_with_features(platform_info, features) {
     }
 }
 
+pub fn ensure_client_jar_ignored(jvm_args, client_jar) {
+    let client_name = match fs::file_name(client_jar) {
+        Some(value) => value,
+        None => return Ok(jvm_args),
+    };
+    let index = 0;
+    while index < jvm_args.len() {
+        let arg = jvm_args[index];
+        if arg.starts_with("-DignoreList=") && arg.len() >= 13 {
+            let entries = arg[13..].split(",").collect::<Vec>();
+            if !util::contains_string(entries, client_name.clone()) {
+                jvm_args[index] = arg + "," + client_name.clone();
+            }
+        }
+        index += 1;
+    }
+    Ok(jvm_args)
+}
+
 pub fn build_spec(version_json, config, platform_info, paths, instance_layout, base_plan, java_path, auth, options) {
     let width = options["width"];
     let height = options["height"];
@@ -383,6 +402,7 @@ pub fn build_spec(version_json, config, platform_info, paths, instance_layout, b
         game_args.push(`${parsed["port"]}`);
     }
 
+    jvm_args = ensure_client_jar_ignored(jvm_args, base_plan["client_jar"])?;
     let main_class = base_plan["main_class"];
     let command_args = [];
     for arg in jvm_args {

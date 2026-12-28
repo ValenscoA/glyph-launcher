@@ -5131,6 +5131,39 @@ fn cached_microsoft_profile_offline_play_and_no_silent_downgrade() {
         .any(|line| line == "ARG=AuthPlayer"));
     assert!(explicit_captured.lines().any(|line| line == "ARG=0"));
 
+    // Failed ownership verification must also refuse offline play without fabricating authority.
+    let mut store: Value =
+        serde_json::from_str(&fs::read_to_string(&accounts_path).unwrap()).unwrap();
+    store["accounts"][0]["owned_minecraft"] = json!(false);
+    store["accounts"][0]["needs_reauth"] = json!(false);
+    fs::write(&accounts_path, serde_json::to_vec(&store).unwrap()).unwrap();
+    let no_entitlement_capture = temp.path.join("msa-no-entitlement-capture.txt");
+    let mut no_entitlement_env = outage_env.to_vec();
+    no_entitlement_env.push((
+        "SIGILNEST_TEST_CAPTURE",
+        no_entitlement_capture.to_str().unwrap(),
+    ));
+    no_entitlement_env.push(("SIGILNEST_TEST_EXIT", "0"));
+    let no_entitlement = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &["launch", "fixture", "--offline"],
+        &no_entitlement_env,
+    );
+    assert_eq!(no_entitlement.status.code(), Some(1));
+    let no_entitlement_stderr = String::from_utf8_lossy(&no_entitlement.stderr);
+    assert!(
+        no_entitlement_stderr.contains("cannot launch offline"),
+        "stderr: {no_entitlement_stderr}"
+    );
+    assert!(!no_entitlement_capture.exists());
+    let mut store: Value =
+        serde_json::from_str(&fs::read_to_string(&accounts_path).unwrap()).unwrap();
+    store["accounts"][0]["owned_minecraft"] = json!(true);
+    store["accounts"][0]["needs_reauth"] = json!(false);
+    store["accounts"][0]["minecraft_expires_at"] = json!(0);
+    fs::write(&accounts_path, serde_json::to_vec(&store).unwrap()).unwrap();
+
     // Explicit revocation/expired grant must not offer or silently perform offline play.
     auth_server.set_reject_refresh(true);
     let revoke_capture = temp.path.join("msa-revoke-capture.txt");
@@ -5161,4 +5194,396 @@ fn cached_microsoft_profile_offline_play_and_no_silent_downgrade() {
     );
     assert!(!revoke_capture.exists());
     assert_eq!(auth_server.refresh_calls(), 1);
+}
+
+#[test]
+fn m431_offline_accounts_multi_select_persist_rename_remove_and_unavailable_keyring() {
+    let temp = TempDir::new("m431-accounts");
+    let data_dir = temp.path.join("data");
+    let jdk = fake_jdk(&temp.path);
+    fs::create_dir_all(data_dir.join("instances/keepme/minecraft/saves/world")).unwrap();
+    let world = data_dir.join("instances/keepme/minecraft/saves/world/level.dat");
+    fs::write(&world, b"preserve-this-world").unwrap();
+    fs::write(
+        data_dir.join("accounts.json"),
+        r#"{"schema":1,"active":"11111111111111111111111111111111","accounts":[{"uuid":"11111111111111111111111111111111","name":"LegacyMS","xuid":"1","user_type":"msa","client_id":"00001111-aaaa-2222-bbbb-3333cccc4444","minecraft_expires_at":0,"owned_minecraft":true,"needs_reauth":false,"added_at":1}]}"#,
+    )
+    .unwrap();
+    let keyring_blocker = temp.path.join("keyring-blocker");
+    fs::write(&keyring_blocker, b"not-a-directory").unwrap();
+    let keyring_block = keyring_blocker.to_str().unwrap();
+    let blocked_keyring = [("SIGILNEST_KEYRING_TEST_DIR", keyring_block)];
+
+    let info = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &["accounts", "info", "LegacyMS"],
+        &blocked_keyring,
+    );
+    assert_success(
+        &info,
+        "legacy Microsoft account info with unavailable keyring",
+    );
+    let info_stdout = String::from_utf8_lossy(&info.stdout);
+    assert!(info_stdout.contains("Type:               microsoft"));
+    assert!(info_stdout.contains("Offline eligible:   true"));
+    assert_no_secrets(&info_stdout, "account info");
+
+    let select_legacy = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &["accounts", "select", "LegacyMS"],
+        &blocked_keyring,
+    );
+    assert_success(&select_legacy, "select legacy Microsoft account");
+    let store: Value =
+        serde_json::from_str(&fs::read_to_string(data_dir.join("accounts.json")).unwrap()).unwrap();
+    assert_eq!(store["schema"], json!(2));
+    assert_eq!(store["accounts"][0]["account_type"], json!("microsoft"));
+    assert_eq!(
+        store["accounts"][0]["account_id"],
+        json!("11111111111111111111111111111111")
+    );
+
+    let add_steve = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &["accounts", "add-offline", "Steve"],
+        &blocked_keyring,
+    );
+    assert_success(
+        &add_steve,
+        "add first offline account with unavailable keyring",
+    );
+    let add_alex = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &["accounts", "add-offline", "Alex"],
+        &blocked_keyring,
+    );
+    assert_success(
+        &add_alex,
+        "add second offline account with unavailable keyring",
+    );
+    let duplicate_microsoft_name = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &["accounts", "add-offline", "LegacyMS"],
+        &blocked_keyring,
+    );
+    assert_eq!(duplicate_microsoft_name.status.code(), Some(1));
+    let duplicate_case = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &["accounts", "add-offline", "steve"],
+        &blocked_keyring,
+    );
+    assert_eq!(duplicate_case.status.code(), Some(1));
+
+    let store: Value =
+        serde_json::from_str(&fs::read_to_string(data_dir.join("accounts.json")).unwrap()).unwrap();
+    assert_eq!(store["accounts"].as_array().unwrap().len(), 3);
+    let steve_id = store["accounts"][1]["account_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let alex_id = store["accounts"][2]["account_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(store["accounts"][0]["account_type"], json!("microsoft"));
+    assert_eq!(store["accounts"][1]["account_type"], json!("offline"));
+    assert_eq!(store["accounts"][2]["account_type"], json!("offline"));
+    assert_eq!(
+        store["accounts"][1]["uuid"],
+        json!("5627dd98e6be3c21b8a8e92344183641")
+    );
+    assert_eq!(
+        store["accounts"][2]["uuid"],
+        json!("36532b5ec4423dbba24cc7e55d0f979a")
+    );
+    assert_eq!(store["active"], json!(alex_id));
+    assert_eq!(store["accounts"][1]["owned_minecraft"], json!(false));
+    assert_eq!(store["accounts"][1]["xuid"], json!(""));
+    assert_eq!(store["accounts"][1]["client_id"], json!(""));
+    assert!(!store.to_string().contains("refresh_token"));
+    assert!(!store.to_string().contains("access_token"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(data_dir.join("accounts.json"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+    assert_eq!(fs::read(&keyring_blocker).unwrap(), b"not-a-directory");
+
+    // New process reads persisted accounts and selects by name, stable id, and UUID.
+    let list = run_sigilnest(&data_dir, &jdk, &["accounts", "list"], &blocked_keyring);
+    assert_success(&list, "list multiple accounts after restart");
+    let list_stdout = String::from_utf8_lossy(&list.stdout);
+    assert!(list_stdout.contains("LegacyMS"));
+    assert!(list_stdout.contains("Steve"));
+    assert!(list_stdout.contains("Alex"));
+    assert!(list_stdout.contains("[microsoft]"));
+    assert!(list_stdout.contains("[offline]"));
+    assert_no_secrets(&list_stdout, "accounts list");
+
+    let select_steve = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &["accounts", "select", "Steve"],
+        &blocked_keyring,
+    );
+    assert_success(&select_steve, "select offline account by name");
+    let select_alex_id = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &["accounts", "select", &alex_id],
+        &blocked_keyring,
+    );
+    assert_success(&select_alex_id, "select offline account by stable id");
+    let select_legacy = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &["accounts", "select", "11111111111111111111111111111111"],
+        &blocked_keyring,
+    );
+    assert_success(&select_legacy, "select Microsoft account by UUID");
+    let select_alex = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &["accounts", "select", "Alex"],
+        &blocked_keyring,
+    );
+    assert_success(&select_alex, "reselect offline account");
+    let store: Value =
+        serde_json::from_str(&fs::read_to_string(data_dir.join("accounts.json")).unwrap()).unwrap();
+    assert_eq!(store["active"], json!(alex_id));
+
+    let rename = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &["accounts", "rename", &steve_id, "SteveTwo"],
+        &blocked_keyring,
+    );
+    assert_success(&rename, "rename offline account by stable id");
+    let store: Value =
+        serde_json::from_str(&fs::read_to_string(data_dir.join("accounts.json")).unwrap()).unwrap();
+    assert_eq!(store["accounts"][1]["name"], json!("SteveTwo"));
+    assert_eq!(store["accounts"][1]["account_id"], json!(steve_id));
+    assert_ne!(
+        store["accounts"][1]["uuid"],
+        json!("5627dd98e6be3c21b8a8e92344183641")
+    );
+    assert_eq!(
+        store["active"],
+        json!(alex_id),
+        "rename preserves active account"
+    );
+    assert_eq!(fs::read(&world).unwrap(), b"preserve-this-world");
+
+    let remove_nonactive = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &["accounts", "remove", "SteveTwo"],
+        &blocked_keyring,
+    );
+    assert_success(&remove_nonactive, "remove non-active offline account");
+    let store: Value =
+        serde_json::from_str(&fs::read_to_string(data_dir.join("accounts.json")).unwrap()).unwrap();
+    assert_eq!(
+        store["active"],
+        json!(alex_id),
+        "removing non-active account keeps active account"
+    );
+    assert_eq!(store["accounts"].as_array().unwrap().len(), 2);
+
+    let remove_active = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &["accounts", "remove", "Alex"],
+        &blocked_keyring,
+    );
+    assert_success(&remove_active, "remove active offline account");
+    let store: Value =
+        serde_json::from_str(&fs::read_to_string(data_dir.join("accounts.json")).unwrap()).unwrap();
+    assert_eq!(store["active"], json!("11111111111111111111111111111111"));
+    assert_eq!(store["accounts"].as_array().unwrap().len(), 1);
+
+    let add_final = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &["accounts", "add-offline", "FinalLocal"],
+        &blocked_keyring,
+    );
+    assert_success(&add_final, "add local account with unavailable keyring");
+    let remove_final = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &["accounts", "remove", "FinalLocal"],
+        &blocked_keyring,
+    );
+    assert_success(
+        &remove_final,
+        "remove local account with unavailable keyring",
+    );
+    let store: Value =
+        serde_json::from_str(&fs::read_to_string(data_dir.join("accounts.json")).unwrap()).unwrap();
+    assert_eq!(store["active"], json!("11111111111111111111111111111111"));
+
+    // Removing a Microsoft account still requires keyring cleanup; an unavailable keyring
+    // fails cleanly without dropping metadata while credentials may remain.
+    let remove_microsoft = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &["accounts", "remove", "LegacyMS"],
+        &blocked_keyring,
+    );
+    assert_eq!(remove_microsoft.status.code(), Some(1));
+    let store: Value =
+        serde_json::from_str(&fs::read_to_string(data_dir.join("accounts.json")).unwrap()).unwrap();
+    assert_eq!(store["accounts"].as_array().unwrap().len(), 1);
+    assert_eq!(store["accounts"][0]["account_type"], json!("microsoft"));
+    assert_eq!(store["active"], json!("11111111111111111111111111111111"));
+    assert_eq!(fs::read(&world).unwrap(), b"preserve-this-world");
+    assert_eq!(fs::read(&keyring_blocker).unwrap(), b"not-a-directory");
+    assert_eq!(count_files(&temp.path.join("keyring")), 0);
+}
+
+fn run_sigilnest_netns(
+    data_dir: &Path,
+    java_home: &Path,
+    args: &[&str],
+    extra_env: &[(&str, &str)],
+) -> Output {
+    let mut command = Command::new("unshare");
+    command
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args(["-Urn", env!("CARGO_BIN_EXE_sigilnest")])
+        .arg("--data-dir")
+        .arg(data_dir);
+    command.args(args);
+    clear_project_env(&mut command, java_home);
+    for (key, value) in extra_env {
+        command.env(key, value);
+    }
+    command
+        .output()
+        .expect("run sigilnest inside isolated network namespace")
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn m431_offline_operations_succeed_inside_network_namespace_without_network() {
+    let probe = Command::new("unshare").args(["-Urn", "true"]).status();
+    if !probe.map(|status| status.success()).unwrap_or(false) {
+        return;
+    }
+    let temp = TempDir::new("m431-netns");
+    let data_dir = temp.path.join("data");
+    let jdk = fake_jdk_with_script(&temp.path);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let base_url = format!("http://{addr}");
+    let (routes, _) = build_fixture(
+        &base_url,
+        build_zip(&[("native/libtest.so", b"native-bytes")]),
+    );
+    let server = FixtureServer::start(listener, routes);
+    write_fixture_config(&data_dir, &server.base_url);
+    let install = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &["install", "test-release", "--instance", "fixture"],
+        &[],
+    );
+    assert_success(&install, "install fixture before network-namespace test");
+    let requests_before = server.requests();
+    let netns_env = [
+        ("SIGILNEST_KEYRING_TEST_DIR", "/dev/null"),
+        ("SIGILNEST_MINECRAFT_ACCESS_TOKEN", "override-secret-token"),
+        (
+            "SIGILNEST_MINECRAFT_UUID",
+            "fedcba9876543210fedcba9876543210",
+        ),
+        ("SIGILNEST_MINECRAFT_USERNAME", "OverrideUser"),
+    ];
+
+    let add = run_sigilnest_netns(
+        &data_dir,
+        &jdk,
+        &["accounts", "add-offline", "Steve"],
+        &netns_env,
+    );
+    assert_success(&add, "offline account creation inside network namespace");
+    let list = run_sigilnest_netns(&data_dir, &jdk, &["accounts", "list"], &netns_env);
+    assert_success(&list, "offline account list inside network namespace");
+    assert!(String::from_utf8_lossy(&list.stdout).contains("Steve"));
+
+    let ready = run_sigilnest_netns(
+        &data_dir,
+        &jdk,
+        &["instance", "offline-ready", "fixture"],
+        &netns_env,
+    );
+    assert_success(&ready, "offline readiness inside network namespace");
+    let plan = run_sigilnest_netns(
+        &data_dir,
+        &jdk,
+        &["plan", "fixture", "--offline"],
+        &netns_env,
+    );
+    assert_success(&plan, "offline plan inside network namespace");
+    let plan_stdout = String::from_utf8_lossy(&plan.stdout);
+    assert!(plan_stdout.contains("Mode:      offline"));
+    assert!(plan_stdout.contains("Steve"));
+    assert!(!plan_stdout.contains("OverrideUser"));
+    assert!(!plan_stdout.contains("override-secret-token"));
+
+    let capture = temp.path.join("netns-capture.txt");
+    let mut launch_env = netns_env.to_vec();
+    launch_env.push(("SIGILNEST_TEST_CAPTURE", capture.to_str().unwrap()));
+    launch_env.push(("SIGILNEST_TEST_EXIT", "0"));
+    let launch = run_sigilnest_netns(
+        &data_dir,
+        &jdk,
+        &["launch", "fixture", "--offline"],
+        &launch_env,
+    );
+    assert_success(&launch, "offline launch inside network namespace");
+    let captured = fs::read_to_string(&capture).unwrap();
+    assert!(captured.lines().any(|line| line == "ARG=Steve"));
+    assert!(captured.lines().any(|line| line == "ARG=0"));
+    assert!(!captured.contains("OverrideUser"));
+
+    let prepare = run_sigilnest_netns(
+        &data_dir,
+        &jdk,
+        &["instance", "prepare-offline", "fixture"],
+        &netns_env,
+    );
+    assert_success(
+        &prepare,
+        "prepare-offline from cached resources without network",
+    );
+
+    let config_on = run_sigilnest_netns(
+        &data_dir,
+        &jdk,
+        &["config", "set", "offline_mode", "true"],
+        &netns_env,
+    );
+    assert_success(&config_on, "enable offline mode inside network namespace");
+    let blocked = run_sigilnest_netns(&data_dir, &jdk, &["manifest", "--refresh"], &netns_env);
+    assert_eq!(blocked.status.code(), Some(1));
+    let blocked_stderr = String::from_utf8_lossy(&blocked.stderr);
+    assert!(blocked_stderr.contains("offline mode is enabled"));
+    assert_eq!(
+        server.requests(),
+        requests_before,
+        "isolated offline operations must not contact fixture server"
+    );
 }

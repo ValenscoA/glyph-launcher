@@ -418,30 +418,28 @@ pub fn remove_account(store, identity) {
         None => "",
     };
     let active_norm = normalize_uuid_text(active);
-    let should_reassign = active == "";
-    if !should_reassign {
-        let removed_index = 0;
-        while removed_index < removed_ids.len() {
-            if removed_ids[removed_index] == active_norm {
-                should_reassign = true;
-                break;
-            }
-            removed_index += 1;
+    let active_removed = false;
+    let removed_index = 0;
+    while removed_index < removed_ids.len() {
+        if removed_ids[removed_index] == active_norm {
+            active_removed = true;
+            break;
         }
+        removed_index += 1;
     }
-    if !should_reassign {
-        let index = 0;
-        while index < remaining.len() {
-            let account = remaining[index];
-            let id = account_id(account)?;
-            let uuid = normalize_uuid_text(util::req_str(account, "uuid")?);
-            if active_norm == id || active_norm == uuid {
-                should_reassign = true;
-                break;
-            }
-            index += 1;
+    let active_present = false;
+    let index = 0;
+    while index < remaining.len() {
+        let account = remaining[index];
+        let id = account_id(account)?;
+        let uuid = normalize_uuid_text(util::req_str(account, "uuid")?);
+        if active_norm == id || active_norm == uuid {
+            active_present = true;
+            break;
         }
+        index += 1;
     }
+    let should_reassign = active == "" || active_removed || !active_present;
     if should_reassign {
         if remaining.len() > 0 {
             store["active"] = account_id(remaining[0])?;
