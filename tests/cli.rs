@@ -57,13 +57,23 @@ impl FixtureServer {
             while !stop_thread.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((stream, _)) => {
+                        if stop_thread.load(Ordering::Relaxed) {
+                            break;
+                        }
                         requests_thread.fetch_add(1, Ordering::SeqCst);
-                        handle_connection(stream, &routes);
+                        let routes = Arc::clone(&routes);
+                        thread::spawn(move || handle_connection(stream, &routes));
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                         thread::sleep(Duration::from_millis(5));
                     }
-                    Err(_) => break,
+                    Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(_) => {
+                        if stop_thread.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        thread::sleep(Duration::from_millis(5));
+                    }
                 }
             }
         });
@@ -891,6 +901,11 @@ fn toml_escaped_path(path: &Path) -> String {
         .replace('"', "\\\"")
 }
 
+fn toml_contains_value(text: &str, value: &str) -> bool {
+    let escaped = value.replace('\\', "\\\\").replace('"', "\\\"");
+    text.contains(&escaped) || text.contains(value)
+}
+
 fn default_app_names() -> (&'static str, &'static str) {
     if cfg!(windows) || cfg!(target_os = "macos") {
         ("SigilNest", "Glyph")
@@ -1022,12 +1037,14 @@ fn build_fixture_with_java(
 
     let client_bytes = b"fixture-client-jar".to_vec();
     let library_bytes = b"fixture-library-jar".to_vec();
+    let osx_only_bytes = b"x".to_vec();
     let logging_bytes = b"<Configuration/>".to_vec();
     routes.insert("/client.jar".to_string(), client_bytes.clone());
     routes.insert(
         "/libraries/a/b/1/b-1.jar".to_string(),
         library_bytes.clone(),
     );
+    routes.insert("/libraries/o/s/x.jar".to_string(), osx_only_bytes.clone());
     routes.insert("/logs/client.xml".to_string(), logging_bytes.clone());
 
     let mut libraries = vec![
@@ -1046,8 +1063,8 @@ fn build_fixture_with_java(
             "downloads": {"artifact": {
                 "path": "o/s/x.jar",
                 "url": format!("{server_base}/libraries/o/s/x.jar"),
-                "sha1": "e".repeat(40),
-                "size": 1
+                "sha1": sha1_hex(&osx_only_bytes),
+                "size": osx_only_bytes.len()
             }}
         }),
     ];
@@ -1192,11 +1209,24 @@ impl AuthMockServer {
         let handle = thread::spawn(move || {
             while !stop_thread.load(Ordering::Relaxed) {
                 match listener.accept() {
-                    Ok((stream, _)) => handle_auth_connection(stream, &state_thread, &base_thread),
+                    Ok((stream, _)) => {
+                        if stop_thread.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        let state = Arc::clone(&state_thread);
+                        let base_url = base_thread.clone();
+                        thread::spawn(move || handle_auth_connection(stream, &state, &base_url));
+                    }
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                         thread::sleep(Duration::from_millis(5));
                     }
-                    Err(_) => break,
+                    Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(_) => {
+                        if stop_thread.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        thread::sleep(Duration::from_millis(5));
+                    }
                 }
             }
         });
@@ -1800,10 +1830,13 @@ fn migration_rewrites_stored_java_paths_and_shortcuts() {
     assert_eq!(fs::read(&new_java).unwrap(), b"fake-java");
     let config_text = fs::read_to_string(current.join("config.toml")).unwrap();
     assert!(
-        config_text.contains(&toml_escaped_path(&new_java)),
+        toml_contains_value(&config_text, &new_java.to_string_lossy()),
         "config java_path should be rewritten: {config_text}"
     );
-    assert!(!config_text.contains(&toml_escaped_path(&legacy)));
+    assert!(!toml_contains_value(
+        &config_text,
+        &legacy.to_string_lossy()
+    ));
     let instance: Value = serde_json::from_slice(
         &fs::read(current.join("instances/migrated/instance.json")).unwrap(),
     )
@@ -2045,10 +2078,18 @@ fn fixture_install_verify_plan_and_tamper_recovery() {
     assert_eq!(instance_json["java_major"], 17);
 
     assert!(data_dir.join("libraries/a/b/1/b-1.jar").is_file());
-    assert!(
-        !data_dir.join("libraries/o/s/x.jar").exists(),
-        "osx-only library must not download"
-    );
+    let osx_only_library = data_dir.join("libraries/o/s/x.jar");
+    if cfg!(target_os = "macos") {
+        assert!(
+            osx_only_library.is_file(),
+            "osx-only library must download on macOS"
+        );
+    } else {
+        assert!(
+            !osx_only_library.exists(),
+            "osx-only library must not download"
+        );
+    }
     assert!(data_dir.join("libraries/n/l/n.jar").is_file());
     assert!(data_dir.join("versions/test-release/client.jar").is_file());
     assert!(data_dir.join("assets/indexes/test-assets.json").is_file());
@@ -2074,7 +2115,10 @@ fn fixture_install_verify_plan_and_tamper_recovery() {
 
     let verify = run_sigilnest(&data_dir, &jdk, &["verify", "fixture"], &[]);
     assert_success(&verify, "verify");
-    assert!(String::from_utf8_lossy(&verify.stdout).contains("Verified 7 / 7 managed file(s)."));
+    let managed_count = if cfg!(target_os = "macos") { 8 } else { 7 };
+    assert!(String::from_utf8_lossy(&verify.stdout).contains(&format!(
+        "Verified {managed_count} / {managed_count} managed file(s)."
+    )));
 
     let session_env = [
         (
@@ -3566,7 +3610,7 @@ fn instance_management_settings_quick_play_and_java_manager() {
     assert_success(&set_java, "java set");
     let config_text = fs::read_to_string(data_dir.join("config.toml")).unwrap();
     assert!(
-        config_text.contains(&java_canonical.replace('\\', "\\\\")),
+        toml_contains_value(&config_text, &java_canonical),
         "config: {config_text}"
     );
     let auto_java = run_sigilnest(&data_dir, &jdk, &["java", "auto"], &[]);

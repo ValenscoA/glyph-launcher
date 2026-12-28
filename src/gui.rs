@@ -2953,6 +2953,11 @@ mod tests {
         digest.iter().map(|byte| format!("{byte:02x}")).collect()
     }
 
+    fn toml_contains_value(text: &str, value: &str) -> bool {
+        let escaped = value.replace('\\', "\\\\").replace('"', "\\\"");
+        text.contains(&escaped) || text.contains(value)
+    }
+
     struct TestDir(PathBuf);
 
     impl TestDir {
@@ -3519,7 +3524,7 @@ mod tests {
         wait_for_idle(&app);
         let config_text = fs::read_to_string(data_dir.join("config.toml")).unwrap();
         let fake_java_path = fake_java_canonical.to_string_lossy().to_string();
-        assert!(config_text.contains(&fake_java_path.replace('\\', "\\\\")));
+        assert!(toml_contains_value(&config_text, &fake_java_path));
 
         click_accessible(&app.ui, "Select Java 21 managed for global default");
         click_accessible(&app.ui, "Use Global");
@@ -3530,7 +3535,7 @@ mod tests {
             .into_owned();
         let config_text = fs::read_to_string(data_dir.join("config.toml")).unwrap();
         assert!(
-            config_text.contains(&managed_java_path.replace('\\', "\\\\")),
+            toml_contains_value(&config_text, &managed_java_path),
             "config: {config_text}"
         );
         click_accessible(&app.ui, "Repair Selected");
