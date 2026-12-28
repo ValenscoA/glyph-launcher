@@ -40,6 +40,12 @@ and remain in the corresponding crate sources.
 - Windows uses Win32 APIs through `winit`, `windows-native-keyring-store`,
   and Rust standard library. macOS uses Cocoa/Metal/AppKit through
   `winit`/Slint and Keychain through `apple-native-keyring-store`.
+- `parlance` is a transitive text-layout dependency of Slint's `fontique`
+  0.12.0; Cargo.lock pins 0.1.1 (MSRV 1.88) instead of 0.1.2 (MSRV 1.96) so
+  the project's declared Rust 1.95 MSRV remains valid. On Linux,
+  `yeslogic-fontconfig-sys` 6.0.2 links system fontconfig/freetype; those
+  system libraries are not bundled in the artifact and must be provided by
+  the distribution. On macOS/Windows Slint/Winit use native text/font APIs.
 - `ring` may compile small C/assembly components for TLS; build machines
   need a working C/assembly toolchain (MSVC Build Tools on Windows, Xcode
   command-line tools on macOS, C compiler/binutils on Linux).

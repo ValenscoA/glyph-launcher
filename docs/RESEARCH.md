@@ -383,6 +383,23 @@ Decision: Slint `1.19.1` is implemented as the M3 native GUI (`ui/main.slint`, `
   1.7.12, ShellCheck 0.12.0, and PowerShell 7.7.1 parsed/validated workflow and
   scripts (PowerShell parser only; no Windows execution).
 
+
+- **First hosted CI observations (run 52318337683):** clean Ubuntu runners
+  lacked `fontconfig` pkg-config metadata, blocking Slint/fontique's
+  `yeslogic-fontconfig-sys` build; `pkg-config libfontconfig1-dev
+  libfreetype-dev` are required build packages and `libfontconfig.so.1` is a
+  Linux runtime dependency (`ldd` confirmed). Rust 1.101 Clippy added
+  `never_loop`/unreachable analysis for Windows-only tar symlink code and
+  `permissions_set_readonly_false` for the Windows-only read-only helper;
+  both were fixed with cfg-gated Unix symlink processing and a documented
+  Windows-only allow. macOS Clippy found the Linux-only network-namespace
+  test helper dead code; it is now cfg-gated. The MSRV job failed because
+  locked transitive `parlance 0.1.2` requires Rust 1.96; `0.1.1` (MSRV 1.88,
+  same semver range, crates.io checksum `73072a94...`) was selected via
+  `cargo update -p parlance --precise 0.1.1`, and `cargo +1.95.0 check --locked
+  --all-targets` passed locally. CI stable toolchain is pinned to 1.101.0 for
+  reproducibility; a hosted rerun remains pending.
+
 ## 8. Primary sources
 
 - Rune repository at tag `0.14.2` (commit `971350fde49f3ee8ee05f0e8f4416919f298738c`):

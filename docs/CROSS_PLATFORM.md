@@ -74,11 +74,13 @@ repository MSRV is **Rust 1.95**, set by Slint 1.19.1; Rune 0.14.2 requires
 | --- | --- | --- | --- | --- |
 | Rune / rune-modules | 0.14.2 | 1.88 | MIT OR Apache-2.0 | Pure Rust runtime; embedded sources via custom `SourceLoader`; `time`/`json`/`toml` modules. |
 | Slint | 1.19.1 | 1.95 | GPL-3-only OR royalty-free/commercial | `std`, `backend-winit`, `renderer-software`, `compat-1-2`; winit 0.30.13/softbuffer 0.4.8; no femtovg/skia/OpenGL requirement. Linux needs X11/Wayland dev packages at build time; Windows/macOS use native windowing. |
+| parlance | 0.1.1 (pinned lock) | 1.88 | MIT OR Apache-2.0 | Transitive via Slint fontique; 0.1.1 pinned instead of 0.1.2 (which requires Rust 1.96) so declared MSRV 1.95 remains valid. |
 | tokio | 1.55.0 | 1.85 | MIT | `macros`, `rt-multi-thread`, `fs`, `time`, `process`, `net`, `io-util`; Windows process creation uses `CREATE_NO_WINDOW` for captured/streamed children. |
 | reqwest / rustls / ring | 0.12.28 / 0.23.49 / 0.17.14 | reqwest 1.64, rustls 1.71, ring 1.66 | MIT/Apache-2.0; Apache-2.0/ISC/MIT; Apache-2.0 AND ISC | `rustls-tls` uses webpki-roots and ring; no OpenSSL/system TLS dependency. ring builds C/asm on build host. |
 | keyring | 4.2.0 (`v1`) | 1.88 | MIT OR Apache-2.0 | v1 enables Apple Keychain, Windows Credential Manager, Linux Secret Service; no plaintext fallback. Windows/macOS native code unverified locally. |
 | zip | 9.10.1 | 1.89 | MIT | `deflate` only; pure-Rust flate2 backend; bounded, rejects traversal/symlinks/reserved names/case collisions. |
 | tar / flate2 | 0.4.47 / 1.1.11 | 1.65 / 1.67 | MIT OR Apache-2.0 | Pure Rust decompression; safe managed-JDK extraction; Unix symlink support validated, Windows rejects symlinks. |
+| fontconfig (Linux system) | system `libfontconfig1` / `libfreetype6` | — | system licenses | `yeslogic-fontconfig-sys` 6.0.2 is built on Linux via pkg-config; CI installs `pkg-config libfontconfig1-dev libfreetype-dev`; runtime binary links `libfontconfig.so.1` and `libfreetype.so.6`. Not used on macOS/Windows. |
 | sha1 / sha2 / md-5 | 0.11.0 / 0.11.3 / 0.11.0 | 1.85 / 1.88 / 1.85 | MIT OR Apache-2.0 | RustCrypto; no native crypto backend. |
 | getrandom | 0.4.4 | 1.85 | MIT OR Apache-2.0 | OS RNG on all targets. |
 | chrono | 0.4.46 | 1.62 | MIT OR Apache-2.0 | `clock`, `std`; no locale native deps. |
@@ -318,7 +320,12 @@ environment rejection, and output limits without Bash.
 Run after the last code edit for M4.4.1:
 
 - `cargo fmt --check` — pass.
-- `cargo clippy --locked --all-targets -- -D warnings` — pass.
+- `cargo clippy --locked --all-targets -- -D warnings` — pass with the
+  workstation toolchain and with Rust 1.101.0 (the CI stable toolchain).
+- `cargo +1.95.0 check --locked --all-targets` (separate target directory,
+  MSRV) — pass after pinning `parlance` 0.1.1 in `Cargo.lock`. `parlance
+  0.1.2` requires Rust 1.96 and was the only MSRV-blocking crate; 0.1.1
+  requires Rust 1.88 and remains semver-compatible with fontique's requirement.
 - `cargo test --locked` — **61 unit tests, 30 CLI integration tests** pass.
 - `cargo build --locked`, `cargo check --locked --release`,
   `cargo build --locked --release` — pass.
@@ -345,6 +352,10 @@ Run after the last code edit for M4.4.1:
   `clang-cl` failed missing Windows SDK `assert.h`); macOS/ARM64 targets lack
   corresponding SDK/C headers locally. These are **Blocked**, not compile-only
   success; hosted native runners will execute them when pushed.
+- First hosted run `52318337683` findings and fixes are recorded in
+  `docs/CI.md` (missing Ubuntu fontconfig/freetype dev packages, Clippy
+  1.101 Windows/macOS-only lint fixes, and `parlance` 0.1.1 MSRV pin). Hosted
+  rerun remains pending owner push/approval.
 
 ## Known blockers, limitations, and next milestones
 

@@ -104,6 +104,29 @@ Physical Windows/macOS and hosted CI execution remain unverified.
   files under `data_dir/tmp`, never auth tokens. No data-dir cleanup sweep was
   added in M4.4.1.
 
+## First hosted CI run findings (run 52318337683)
+
+- Linux x86_64/aarch64 Clippy: missing Ubuntu `fontconfig` pkg-config
+  development packages. Fixed by adding `pkg-config libfontconfig1-dev
+  libfreetype-dev` to both Linux CI apt steps.
+- Windows x86_64/aarch64 Clippy: Rust 1.101 flagged Windows-only unreachable/
+  never-loop symlink code in `archive.rs` and `permissions_set_readonly_false`
+  in Windows-only readonly clearing. Fixed by cfg-gating tar symlink linking
+  to Unix with an explicit non-Unix no-op, and a targeted documented allow on
+  the cfg(Windows) helper.
+- macOS Clippy: Linux-only `run_sigilnest_netns` helper was dead code under
+  `-D warnings`. Fixed with `#[cfg(target_os = "linux")]`.
+- MSRV 1.95: `parlance 0.1.2` requires Rust 1.96; compatible `0.1.1`
+  (MSRV 1.88, same semver range) pinned in `Cargo.lock`; local
+  `cargo +1.95.0 check --locked --all-targets` passes. MSRV remains 1.95.
+- Local regression verification after fixes: Rust 1.101.0 `fmt --check`,
+  `clippy --all-targets -D warnings`, 61 unit + 30 CLI tests, debug/release
+  builds, and Rune self-test (227 checks) pass; Rust 1.95
+  `cargo +1.95.0 check --locked --all-targets` passes; Linux native smoke and
+  packaged archive SHA256SUMS verification pass; actionlint/ShellCheck/
+  PowerShell parser pass. Hosted rerun not yet executed; fixes remain
+  unverified on hosted Windows/macOS/Linux until owner pushes and CI runs.
+
 ## Verification performed locally
 
 - `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`,

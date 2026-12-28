@@ -27,13 +27,15 @@ desktop. Build dependencies for Linux CI are:
 ```bash
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends \
+  pkg-config libfontconfig1-dev libfreetype-dev \
   libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
   libxrandr-dev libxi-dev libgl1-mesa-dev
 ```
 
-Check the built binary with `ldd target/release/sigilnest`; missing runtime
-libraries should be installed from distribution packages, not downloaded
-from untrusted sources. CI artifacts for Linux target x86_64 or ARM64; do not
+Check the built binary with `ldd target/release/sigilnest`; on Linux the
+Slint/fontique stack links `libfontconfig.so.1` and `libfreetype.so.6` in
+addition to glibc. Missing runtime libraries should be installed from
+distribution packages, not downloaded from untrusted sources. CI artifacts for Linux target x86_64 or ARM64; do not
 run an ARM64 binary on x86_64 (or vice versa) unless intentionally using a
 compatible emulator for investigation.
 

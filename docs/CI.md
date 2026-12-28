@@ -48,13 +48,18 @@ link/release build.
 
 1. Checkout with `persist-credentials: false`, `fetch-depth: 1`.
 2. Print OS/architecture diagnostics (Bash on Unix, PowerShell on Windows).
-3. Install stable Rust via `dtolnay/rust-toolchain` with `rustfmt` and
-   `clippy`.
+3. Install Rust 1.101.0 (the observed stable release used for this CI round,
+   pinned for reproducibility) via `dtolnay/rust-toolchain` with `rustfmt` and
+   `clippy`. The separate MSRV job uses 1.95 exactly. Local verification may
+   also use the workstation default 1.99/1.101 toolchains.
 4. Restore Cargo cache via `Swatinem/rust-cache` (key includes matrix name,
    target, lockfile hash; cache writes only on `refs/heads/main`).
 5. On Linux only, install verified build packages:
-   `libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev
-   libxi-dev libgl1-mesa-dev` using apt.
+   `pkg-config libfontconfig1-dev libfreetype-dev libxkbcommon-dev
+   libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev
+   libgl1-mesa-dev` using apt. Slint/fontique links fontconfig on Linux, so
+   the fontconfig/freetype development packages are required for build and
+   the corresponding runtime libraries are required to run the binary.
 6. `cargo fmt --check`.
 7. `cargo clippy --locked --all-targets -- -D warnings`.
 8. `cargo test --locked` (Rust unit and CLI integration tests; fixtures only,
@@ -164,9 +169,35 @@ Validated locally on Linux:
   headless Sway; `scripts/package-ci-artifact.sh` produced a Linux tar.gz
   whose extracted `SHA256SUMS` verified and whose binary/smoke script passed
   outside the repository.
-- No hosted Windows/macOS/Linux GitHub runner has executed yet.
+- No hosted rerun has executed yet (the first hosted run failed before tests as
+  documented above). Local verification after fixes: Rust 1.101.0
+  `fmt`/`clippy --all-targets -D warnings`/61 unit + 30 CLI tests/release
+  build pass; Rust 1.95 `cargo check --locked --all-targets` passes.
+- macOS and Windows integration-test fixtures were additionally audited for
+  path separators/Toml escaping (migration path assertions use TOML escaping,
+  process CWD comparison canonicalizes captured paths, and the keyring
+  migration fixture is no longer Unix-gated); native smoke macOS harness now
+  uses `/usr/libexec/java_home` discovery when Java is not on `PATH`.
 - Local cross-target `cargo check` attempts for Windows/macOS were blocked by
   missing target C/SDK headers/toolchains (not claimed as compile-only success).
+
+
+## First hosted CI run findings and fixes (run 52318337683)
+
+The first hosted run exposed environment/dependency issues that local Linux
+with preinstalled desktop libraries did not:
+
+| Job(s) | Failure | Root cause | Fix |
+| --- | --- | --- | --- |
+| `linux-x86_64`, `linux-aarch64` | Run Clippy | `yeslogic-fontconfig-sys` could not find `fontconfig` via pkg-config on clean Ubuntu runners | Added `pkg-config libfontconfig1-dev libfreetype-dev` to both Linux apt install steps (platform + MSRV jobs). |
+| `windows-x86_64`, `windows-aarch64` | Run Clippy | Rust 1.101 Clippy flagged Windows-only `never_loop`/`unreachable` in tar symlink processing and `permissions_set_readonly_false` in the Windows-only readonly-clearing helper | Cfg-gated pending symlink processing to Unix with an explicit non-Unix no-op; documented targeted allow for the Windows-only read-only clear after confirming it cannot run on Unix. |
+| `macos-aarch64`, `macos-x86_64` | Run Clippy | Linux-only `run_sigilnest_netns` test helper was dead code on macOS with `-D warnings` | Marked the helper `#[cfg(target_os = "linux")]` alongside its test. |
+| `msrv-1.95` | Check MSRV compilation | Locked `parlance 0.1.2` (transitive via Slint/fontique) requires rustc 1.96; `0.1.1` requires 1.88 and satisfies the same `^0.1` range | `cargo update -p parlance --precise 0.1.1`; `Cargo.lock` updated. Verified locally with `cargo +1.95.0 check --locked --all-targets`. MSRV remains 1.95. |
+
+The workflow's stable toolchain is now pinned to `1.101.0` so the exact
+toolchain that produced these lints is reproducible. A hosted rerun has
+**not** been triggered or observed yet; do not mark CI green until it is
+pushed/run and all jobs pass.
 
 **Hosted GitHub Actions execution status: NOT RUN.** Pushing is intentionally
 not performed in M4.4.1; do not mark CI passed until the owner pushes and
