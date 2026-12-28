@@ -885,6 +885,12 @@ fn default_data_base(home: &Path, xdg_data: &Path) -> PathBuf {
     }
 }
 
+fn toml_escaped_path(path: &Path) -> String {
+    path.to_string_lossy()
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+}
+
 fn default_app_names() -> (&'static str, &'static str) {
     if cfg!(windows) || cfg!(target_os = "macos") {
         ("SigilNest", "Glyph")
@@ -1759,7 +1765,7 @@ fn migration_rewrites_stored_java_paths_and_shortcuts() {
         legacy.join("config.toml"),
         format!(
             "ui_theme = \"dark\"\njava_path = \"{}\"\n",
-            old_java.display()
+            toml_escaped_path(&old_java)
         ),
     )
     .unwrap();
@@ -1794,10 +1800,10 @@ fn migration_rewrites_stored_java_paths_and_shortcuts() {
     assert_eq!(fs::read(&new_java).unwrap(), b"fake-java");
     let config_text = fs::read_to_string(current.join("config.toml")).unwrap();
     assert!(
-        config_text.contains(&new_java.display().to_string()),
+        config_text.contains(&toml_escaped_path(&new_java)),
         "config java_path should be rewritten: {config_text}"
     );
-    assert!(!config_text.contains(&legacy.display().to_string()));
+    assert!(!config_text.contains(&toml_escaped_path(&legacy)));
     let instance: Value = serde_json::from_slice(
         &fs::read(current.join("instances/migrated/instance.json")).unwrap(),
     )
@@ -2738,7 +2744,14 @@ fn launch_runs_stub_java_with_session_and_strips_auth_env() {
         .canonicalize()
         .unwrap();
     let lines: Vec<&str> = captured.lines().collect();
-    assert!(lines.contains(&format!("CWD={}", game_dir.display()).as_str()));
+    let captured_cwd = lines
+        .iter()
+        .find_map(|line| line.strip_prefix("CWD="))
+        .expect("captured process cwd");
+    assert_eq!(
+        PathBuf::from(captured_cwd).canonicalize().unwrap(),
+        game_dir
+    );
     assert!(
         lines.contains(&"TOKEN_ENV="),
         "auth env must be stripped: {captured}"
@@ -2864,7 +2877,6 @@ fn session_env_prefix_precedence_and_legacy_fallback() {
     assert!(!new_capture.contains("legacy-token-value"));
 }
 
-#[cfg(unix)]
 #[test]
 fn keyring_credentials_migrate_from_legacy_service_and_preserve_accounts() {
     let temp = TempDir::new("keyring-migration");
@@ -3554,7 +3566,7 @@ fn instance_management_settings_quick_play_and_java_manager() {
     assert_success(&set_java, "java set");
     let config_text = fs::read_to_string(data_dir.join("config.toml")).unwrap();
     assert!(
-        config_text.contains(&java_canonical),
+        config_text.contains(&java_canonical.replace('\\', "\\\\")),
         "config: {config_text}"
     );
     let auto_java = run_sigilnest(&data_dir, &jdk, &["java", "auto"], &[]);
@@ -5475,6 +5487,7 @@ fn m431_offline_accounts_multi_select_persist_rename_remove_and_unavailable_keyr
     assert_eq!(count_files(&temp.path.join("keyring")), 0);
 }
 
+#[cfg(target_os = "linux")]
 fn run_sigilnest_netns(
     data_dir: &Path,
     java_home: &Path,

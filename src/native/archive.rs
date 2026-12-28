@@ -332,69 +332,68 @@ fn extract_tar_gz(
         extracted += 1;
     }
 
-    let destination_canon = fs::canonicalize(&destination)?;
-    for (link_path, target) in pending_links {
-        let resolved = resolve_symlink_target(&link_path, &target).ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!(
-                    "unsafe symbolic link target in archive: {} -> {target}",
-                    link_path.display()
-                ),
-            )
-        })?;
-        let target_path = destination.join(&resolved);
-        let target_meta = fs::symlink_metadata(&target_path).map_err(|error| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!(
-                    "symbolic link target '{}' is missing or unreadable: {error}",
-                    target_path.display()
-                ),
-            )
-        })?;
-        if target_meta.file_type().is_symlink() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!(
-                    "symbolic link target must not itself be a symbolic link: '{}'",
-                    target_path.display()
-                ),
-            ));
-        }
-        let target_canon = fs::canonicalize(&target_path)?;
-        if !target_canon.starts_with(&destination_canon) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!(
-                    "symbolic link target escapes destination: {} -> {target}",
-                    link_path.display()
-                ),
-            ));
-        }
-        let output = destination.join(&link_path);
-        if fs::symlink_metadata(&output).is_ok() {
-            return Err(io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                format!("symbolic link destination exists: {}", output.display()),
-            ));
-        }
-        if let Some(parent) = output.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        #[cfg(unix)]
-        {
+    #[cfg(unix)]
+    {
+        let destination_canon = fs::canonicalize(&destination)?;
+        for (link_path, target) in pending_links {
+            let resolved = resolve_symlink_target(&link_path, &target).ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "unsafe symbolic link target in archive: {} -> {target}",
+                        link_path.display()
+                    ),
+                )
+            })?;
+            let target_path = destination.join(&resolved);
+            let target_meta = fs::symlink_metadata(&target_path).map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "symbolic link target '{}' is missing or unreadable: {error}",
+                        target_path.display()
+                    ),
+                )
+            })?;
+            if target_meta.file_type().is_symlink() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "symbolic link target must not itself be a symbolic link: '{}'",
+                        target_path.display()
+                    ),
+                ));
+            }
+            let target_canon = fs::canonicalize(&target_path)?;
+            if !target_canon.starts_with(&destination_canon) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "symbolic link target escapes destination: {} -> {target}",
+                        link_path.display()
+                    ),
+                ));
+            }
+            let output = destination.join(&link_path);
+            if fs::symlink_metadata(&output).is_ok() {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    format!("symbolic link destination exists: {}", output.display()),
+                ));
+            }
+            if let Some(parent) = output.parent() {
+                fs::create_dir_all(parent)?;
+            }
             std::os::unix::fs::symlink(Path::new(&target), &output)?;
+            extracted += 1;
         }
-        #[cfg(not(unix))]
-        {
-            let _ = &target;
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "symbolic links are unsupported on this platform",
-            ));
-        }
-        extracted += 1;
+    }
+    #[cfg(not(unix))]
+    {
+        // Symbolic link entries are rejected above on non-Unix targets, so no
+        // pending links can exist here; keep the binding used without creating
+        // an unreachable loop body.
+        let _ = pending_links;
     }
 
     Ok(extracted)

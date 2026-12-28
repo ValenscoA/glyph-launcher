@@ -151,6 +151,11 @@ fn rename_with_retry(from: &Path, to: &Path) -> io::Result<()> {
     Err(last_error.unwrap_or_else(|| io::Error::other("file replacement retry exhausted")))
 }
 
+// Windows-only: clearing the read-only attribute is required before replacing
+// a destination via the backup/rename fallback. Clippy's cross-platform lint
+// assumes this call may run on Unix, which is impossible for this cfg-gated
+// function.
+#[allow(clippy::permissions_set_readonly_false)]
 fn clear_readonly_before_replace(path: &Path) {
     #[cfg(target_os = "windows")]
     if let Ok(metadata) = fs::metadata(path) {
