@@ -168,6 +168,8 @@ fn config_state(cfg) {
         "http_timeout_secs": cfg["http_timeout_secs"],
         "download_timeout_secs": cfg["download_timeout_secs"],
         "java_path": cfg["java_path"],
+        "adoptium_api_url": cfg["adoptium_api_url"],
+        "java_auto_install": cfg["java_auto_install"],
         "microsoft_client_id": cfg["microsoft_client_id"],
         "jvm_args": cfg["jvm_args"],
         "verify_on_launch": cfg["verify_on_launch"],
@@ -189,9 +191,21 @@ fn java_summary(info) {
         Some(value) => value,
         None => "",
     };
-    let arch = match util::opt_str(info, "arch") {
+    let arch = match util::opt_str(info.clone(), "arch") {
         Some(value) => value,
         None => "",
+    };
+    let managed = match util::opt_bool(info.clone(), "managed") {
+        Some(value) => value,
+        None => false,
+    };
+    let healthy = match util::opt_bool(info.clone(), "healthy") {
+        Some(value) => value,
+        None => true,
+    };
+    let status = match util::opt_str(info, "status") {
+        Some(value) => value,
+        None => if healthy { "detected" } else { "needs repair" },
     };
     Ok(#{
         "path": info["path"],
@@ -199,6 +213,9 @@ fn java_summary(info) {
         "version": version,
         "vendor": vendor,
         "arch": arch,
+        "managed": managed,
+        "healthy": healthy,
+        "status": status,
     })
 }
 
@@ -219,7 +236,7 @@ async fn build_state(env) {
         None => empty_manifest_summary(),
     };
 
-    let discovered = java::discover().await?;
+    let discovered = java::discover(data_dir.clone()).await?;
     let java_list = [];
     for info in discovered {
         java_list.push(java_summary(info)?);
@@ -268,9 +285,62 @@ async fn action_refresh_versions(env) {
 }
 
 async fn action_java_discover(env) {
-    let _java = java::discover().await?;
+    let data_dir = config::prepare_data_dir(env["data_dir"])?;
+    let _java = java::discover(data_dir).await?;
     let state = build_state(env).await?;
     Ok(#{"state": state, "message": "Java runtimes refreshed"})
+}
+
+async fn action_java_install(env, request) {
+    let major = util::req_i64(request.clone(), "major")?;
+    let refresh = match util::opt_bool(request, "refresh") {
+        Some(value) => value,
+        None => false,
+    };
+    let data_dir = config::prepare_data_dir(env["data_dir"])?;
+    let cfg = config::load(data_dir)?;
+    let info = java::install_runtime(env.clone(), cfg, major, refresh).await?;
+    let summary = java_summary(info)?;
+    let state = build_state(env).await?;
+    Ok(#{
+        "state": state,
+        "result": summary,
+        "message": `Java ${major} runtime ready`,
+    })
+}
+
+async fn action_java_repair(env, request) {
+    let path = util::req_str(request, "path")?;
+    let data_dir = config::prepare_data_dir(env["data_dir"])?;
+    let major = java::managed_major_from_path(data_dir.clone(), path)?;
+    let cfg = config::load(data_dir)?;
+    let outcome = java::repair_runtime(env.clone(), cfg, major).await?;
+    let state = build_state(env).await?;
+    Ok(#{
+        "state": state,
+        "result": outcome,
+        "message": outcome["message"],
+    })
+}
+
+async fn action_java_remove(env, request) {
+    let path = util::req_str(request, "path")?;
+    let data_dir = config::prepare_data_dir(env["data_dir"])?;
+    let major = java::managed_major_from_path(data_dir.clone(), path)?;
+    let outcome = java::remove_runtime(env.clone(), major).await?;
+    let state = build_state(env).await?;
+    let message = `Removed managed Java ${major} runtime`;
+    if outcome["cleared_global"] == true {
+        message += " (cleared global Java override)";
+    }
+    if outcome["cleared_instances"] > 0 {
+        message += ` (cleared ${outcome["cleared_instances"]} instance setting(s))`;
+    }
+    Ok(#{
+        "state": state,
+        "result": outcome,
+        "message": message,
+    })
 }
 
 async fn action_java_probe(env, request) {
@@ -352,7 +422,7 @@ async fn action_instance_java(env, request) {
     let final_java_path = "";
     let final_java_major = 0;
     if java_path != "" {
-        let selected = java::resolve_for(required_java, java_path, cfg).await?;
+        let selected = java::resolve_for(required_java, java_path, cfg, env.clone()).await?;
         final_java_path = selected["path"];
         final_java_major = selected["major"];
     }
@@ -400,7 +470,7 @@ async fn action_instance_settings(env, request) {
     let final_java_path = "";
     let final_java_major = 0;
     if java_path != "" {
-        let selected = java::resolve_for(required_java, java_path, cfg).await?;
+        let selected = java::resolve_for(required_java, java_path, cfg, env.clone()).await?;
         final_java_path = selected["path"];
         final_java_major = selected["major"];
     }
@@ -714,6 +784,9 @@ pub async fn dispatch(data_dir_arg, launcher_version, launcher_name, mc_os, mc_a
         "refresh_versions" => action_refresh_versions(env.clone()).await,
         "java_discover" => action_java_discover(env.clone()).await,
         "java_probe" => action_java_probe(env.clone(), request.clone()).await,
+        "java_install" => action_java_install(env.clone(), request.clone()).await,
+        "java_repair" => action_java_repair(env.clone(), request.clone()).await,
+        "java_remove" => action_java_remove(env.clone(), request.clone()).await,
         "instance_create" => action_instance_create(env.clone(), request.clone()).await,
         "instance_import" => action_instance_import(env.clone(), request.clone()).await,
         "instance_copy" => action_instance_copy(env.clone(), request.clone()).await,

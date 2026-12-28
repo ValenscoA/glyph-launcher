@@ -1,8 +1,19 @@
+use crate::config;
+use crate::instance;
+use crate::remote;
 use crate::util;
+use glyph::archive;
+use glyph::crypto;
 use glyph::fs;
 use glyph::log;
+use glyph::net;
 use glyph::platform;
 use glyph::process;
+use glyph::ui;
+
+fn max_archive_bytes() {
+    2 * 1024 * 1024 * 1024
+}
 
 pub fn parse_major(version) {
     let cleaned = version.trim();
@@ -25,6 +36,54 @@ fn parse_number(text, original) {
     match text.parse::<i64>() {
         Ok(value) if value > 0 => Ok(value),
         _ => Err(`cannot parse Java version '${original}'`),
+    }
+}
+
+pub fn parse_major_arg(text) {
+    let cleaned = text.trim();
+    if cleaned == "" {
+        return Err("Java major version must not be empty");
+    }
+    let bytes = cleaned.as_bytes();
+    let index = 0;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if byte < 48 || byte > 57 {
+            return Err(`invalid Java major version '${text}'`);
+        }
+        index += 1;
+    }
+    let major = match cleaned.parse::<i64>() {
+        Ok(value) => value,
+        Err(_) => return Err(`invalid Java major version '${text}'`),
+    };
+    validate_major(major)?;
+    Ok(major)
+}
+
+fn validate_major(major) {
+    if !(major is i64) || major < 1 || major > 999 {
+        return Err(`invalid Java major version '${major}'`);
+    }
+    Ok(`${major}`)
+}
+
+fn is_numeric_name(name) {
+    if name == "" || name.len() > 3 {
+        return false;
+    }
+    let bytes = name.as_bytes();
+    let index = 0;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if byte < 48 || byte > 57 {
+            return false;
+        }
+        index += 1;
+    }
+    match name.parse::<i64>() {
+        Ok(value) => value >= 1 && value <= 999,
+        Err(_) => false,
     }
 }
 
@@ -62,7 +121,7 @@ pub async fn probe(java_path) {
         Ok(value) => value,
         Err(error) => return Err(`cannot resolve Java path '${java_path}': ${error}`),
     };
-    let bin_dir = match fs::parent_dir(canonical) {
+    let bin_dir = match fs::parent_dir(canonical.clone()) {
         Some(value) => value,
         None => return Err(`invalid Java path '${canonical}'`),
     };
@@ -71,14 +130,14 @@ pub async fn probe(java_path) {
         None => return Err(`invalid Java home for '${canonical}'`),
     };
 
-    let release_path = fs::join_path(home, "release");
+    let release_path = fs::join_path(home.clone(), "release");
     let version_text = "";
     let major = 0;
     let arch = "";
     let vendor = "";
 
-    if fs::is_file(release_path) {
-        let text = match fs::read_to_string(release_path) {
+    if fs::is_file(release_path.clone()) {
+        let text = match fs::read_to_string(release_path.clone()) {
             Ok(value) => value,
             Err(error) => return Err(`cannot read '${release_path}': ${error}`),
         };
@@ -123,17 +182,499 @@ pub async fn probe(java_path) {
     })
 }
 
-pub async fn discover() {
+pub fn api_os(os) {
+    match os {
+        "linux" => Ok("linux"),
+        "osx" => Ok("mac"),
+        "macos" => Ok("mac"),
+        "windows" => Ok("windows"),
+        _ => Err(`managed Java downloads do not support OS '${os}'`),
+    }
+}
+
+pub fn api_arch(arch) {
+    match arch {
+        "x86_64" => Ok("x64"),
+        "x86" => Ok("x86"),
+        "arm64" => Ok("aarch64"),
+        "arm32" => Ok("arm"),
+        _ => Err(`managed Java downloads do not support architecture '${arch}'`),
+    }
+}
+
+fn validate_url(url, label) {
+    if url == ""
+        || url.len() > 2048
+        || !(url.starts_with("https://") || url.starts_with("http://"))
+        || url.contains("\n")
+        || url.contains("\r")
+        || url.contains("\0")
+        || url.contains(" ")
+    {
+        return Err(`${label} must be an HTTP(S) URL without spaces or control characters`);
+    }
+    Ok(url)
+}
+
+pub fn adoptium_url(config, major, env) {
+    let major_text = validate_major(major)?;
+    let base = util::req_str(config.clone(), "adoptium_api_url")?;
+    validate_url(base.clone(), "adoptium_api_url")?;
+    let trimmed = base.clone();
+    while trimmed.ends_with("/") {
+        trimmed = trimmed[0..trimmed.len() - 1];
+    }
+    let os = api_os(env["os"])?;
+    let arch = api_arch(env["arch"])?;
+    Ok(`${trimmed}/assets/latest/${major_text}/hotspot?architecture=${arch}&image_type=jdk&os=${os}&vendor=eclipse`)
+}
+
+fn valid_sha256(text) {
+    if !(text is String) || text.len() != 64 {
+        return false;
+    }
+    let bytes = text.as_bytes();
+    let index = 0;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        let digit = byte >= 48 && byte <= 57;
+        let lower = byte >= 97 && byte <= 102;
+        let upper = byte >= 65 && byte <= 70;
+        if !(digit || lower || upper) {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+fn safe_control_free(text, max_len) {
+    if text == "" || text.len() > max_len {
+        return false;
+    }
+    let bytes = text.as_bytes();
+    let index = 0;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if byte < 32 || byte == 127 {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+fn parse_adoptium_entry(entry, expected_major, expected_os, expected_arch) {
+    let binary = util::req_obj(entry.clone(), "binary")?;
+    let os = util::req_str(binary.clone(), "os")?;
+    let arch = util::req_str(binary.clone(), "architecture")?;
+    let image_type = util::req_str(binary.clone(), "image_type")?;
+    if os != expected_os || arch != expected_arch {
+        return Err(`asset target mismatch: got ${os}/${arch}, expected ${expected_os}/${expected_arch}`);
+    }
+    if image_type != "jdk" {
+        return Err(`asset image type '${image_type}' is not a JDK`);
+    }
+    let package = util::req_obj(binary.clone(), "package")?;
+    let link = util::req_str(package.clone(), "link")?;
+    validate_url(link.clone(), "Adoptium package link")?;
+    let name = util::req_str(package.clone(), "name")?;
+    let name_valid = glyph::util::regex_is_match("^[A-Za-z0-9._+-]+$", name.clone())?;
+    if !name_valid || name.len() > 255 || name.contains("..") {
+        return Err(`unsafe Adoptium package name '${name}'`);
+    }
+    let archive_format = if name.ends_with(".tar.gz") {
+        "tar.gz"
+    } else if name.ends_with(".zip") {
+        "zip"
+    } else {
+        return Err(`unsupported Adoptium archive format '${name}'`);
+    };
+    let size = util::req_i64(package.clone(), "size")?;
+    if size <= 0 || size > max_archive_bytes() {
+        return Err(`invalid Adoptium archive size ${size}`);
+    }
+    let checksum = util::req_str(package, "checksum")?;
+    if !valid_sha256(checksum.clone()) {
+        return Err("Adoptium asset is missing a valid SHA-256 checksum");
+    }
+    let version_obj = util::req_obj(entry.clone(), "version")?;
+    let version_major = util::req_i64(version_obj.clone(), "major")?;
+    if version_major != expected_major {
+        return Err(`Adoptium asset major ${version_major} does not match requested Java ${expected_major}`);
+    }
+    let version_text = match util::opt_str(version_obj.clone(), "openjdk_version") {
+        Some(value) => value,
+        None => "",
+    };
+    let release_name = match util::opt_str(entry, "release_name") {
+        Some(value) => value,
+        None => "",
+    };
+    let version = if version_text != "" { version_text } else { release_name.clone() };
+    if version == "" || version.len() > 128 || version.contains("\n") || version.contains("\r") {
+        return Err("Adoptium asset is missing usable version metadata");
+    }
+    Ok(#{
+        "url": link,
+        "package_name": name,
+        "size": size,
+        "sha256": checksum.to_lowercase(),
+        "format": archive_format,
+        "major": expected_major,
+        "version": version,
+        "release_name": release_name,
+        "vendor": "Eclipse Adoptium",
+        "os": expected_os,
+        "api_arch": expected_arch,
+    })
+}
+
+pub fn parse_adoptium_asset(text, expected_major, expected_os, expected_arch) {
+    let parsed = match json::from_string(text) {
+        Ok(value) => value,
+        Err(error) => return Err(`invalid Adoptium metadata JSON: ${error}`),
+    };
+    if !(parsed is Vec) {
+        return Err("Adoptium metadata response must be an array");
+    }
+    if parsed.len() == 0 {
+        return Err(`no Adoptium Temurin JDK is available for Java ${expected_major} (${expected_os}/${expected_arch})`);
+    }
+    let last_error = "";
+    for entry in parsed {
+        match parse_adoptium_entry(entry, expected_major, expected_os, expected_arch) {
+            Ok(asset) => return Ok(asset),
+            Err(error) => {
+                last_error = error;
+            }
+        }
+    }
+    Err(`no usable Adoptium Temurin JDK for Java ${expected_major} (${expected_os}/${expected_arch}): ${last_error}`)
+}
+
+fn data_root(data_dir) {
+    match fs::canonicalize(data_dir.clone()) {
+        Ok(value) => value,
+        Err(_) => data_dir,
+    }
+}
+
+fn managed_root(data_dir) {
+    fs::join_path(data_root(data_dir), "java")
+}
+
+fn managed_runtime_path(data_dir, major) {
+    let major_text = validate_major(major)?;
+    Ok(fs::join_path(managed_root(data_dir), major_text))
+}
+
+fn path_name(path) {
+    match fs::file_name(path) {
+        Some(value) => value,
+        None => "",
+    }
+}
+
+fn trim_trailing_separators(text) {
+    let value = text;
+    while value != "" && (value.ends_with("/") || value.ends_with("\\")) {
+        value = value[0..value.len() - 1];
+    }
+    value
+}
+
+pub fn path_contains(root, path) {
+    if path == "" {
+        return false;
+    }
+    let normalized = trim_trailing_separators(root.clone());
+    if normalized == "" {
+        return false;
+    }
+    if path == normalized {
+        return true;
+    }
+    path.starts_with(normalized + "/") || path.starts_with(normalized + "\\")
+}
+
+fn guess_executable(root) {
+    let candidates = [
+        "bin/java",
+        "bin/java.exe",
+        "Contents/Home/bin/java",
+        "Contents/Home/bin/java.exe",
+    ];
+    for rel in candidates {
+        if fs::is_file(fs::join_path(root.clone(), rel)) {
+            return rel;
+        }
+    }
+    if fs::is_file(fs::join_path(root.clone(), "bin/java.exe"))
+        || fs::is_file(fs::join_path(root.clone(), "Contents/Home/bin/java.exe"))
+    {
+        return "bin/java.exe";
+    }
+    "bin/java"
+}
+
+pub fn validate_marker(marker, expected_major) {
+    if !(marker is Object) {
+        return Err("Java runtime marker must be an object");
+    }
+    let schema = util::req_i64(marker.clone(), "schema")?;
+    if schema != 1 {
+        return Err(`unsupported Java runtime marker schema ${schema}`);
+    }
+    let major = util::req_i64(marker.clone(), "major")?;
+    if major != expected_major {
+        return Err(`Java runtime marker major ${major} does not match requested Java ${expected_major}`);
+    }
+    let version = util::req_str(marker.clone(), "version")?;
+    if !safe_control_free(version.clone(), 256) {
+        return Err("Java runtime marker has an invalid version");
+    }
+    let vendor = util::req_str(marker.clone(), "vendor")?;
+    if vendor.len() > 256 || vendor.contains("\n") || vendor.contains("\r") || vendor.contains("\0") {
+        return Err("Java runtime marker has an invalid vendor");
+    }
+    let arch = util::req_str(marker.clone(), "arch")?;
+    if arch.len() > 128 || arch.contains("\n") || arch.contains("\r") || arch.contains("\0") {
+        return Err("Java runtime marker has an invalid architecture");
+    }
+    let home_subdir = util::req_str(marker.clone(), "home")?;
+    if home_subdir != "" && home_subdir != "Contents/Home" {
+        return Err("Java runtime marker has an unsafe home subdirectory");
+    }
+    let executable = util::req_str(marker.clone(), "executable")?;
+    if executable != "bin/java" && executable != "bin/java.exe" {
+        return Err("Java runtime marker has an unsafe executable path");
+    }
+    let archive_url = util::req_str(marker.clone(), "archive_url")?;
+    validate_url(archive_url, "Java runtime marker archive_url")?;
+    let archive_sha256 = util::req_str(marker.clone(), "archive_sha256")?;
+    if !valid_sha256(archive_sha256) {
+        return Err("Java runtime marker has an invalid archive SHA-256");
+    }
+    let archive_size = util::req_i64(marker.clone(), "archive_size")?;
+    if archive_size <= 0 || archive_size > max_archive_bytes() {
+        return Err("Java runtime marker has an invalid archive size");
+    }
+    let archive_format = util::req_str(marker.clone(), "archive_format")?;
+    if archive_format != "tar.gz" && archive_format != "zip" {
+        return Err("Java runtime marker has an invalid archive format");
+    }
+    let file_count = util::req_i64(marker.clone(), "file_count")?;
+    if file_count <= 0 {
+        return Err("Java runtime marker has an invalid file count");
+    }
+    let release_sha256 = util::req_str(marker.clone(), "release_sha256")?;
+    if !valid_sha256(release_sha256) {
+        return Err("Java runtime marker has an invalid release SHA-256");
+    }
+    let executable_sha256 = util::req_str(marker, "executable_sha256")?;
+    if !valid_sha256(executable_sha256) {
+        return Err("Java runtime marker has an invalid executable SHA-256");
+    }
+    Ok(marker)
+}
+
+pub fn inspect_managed_home(root, expected_major) {
+    validate_major(expected_major)?;
+    let guessed_rel = guess_executable(root.clone());
+    let guessed_home = root.clone();
+    let guessed_path = fs::join_path(root.clone(), guessed_rel);
+    let info = #{
+        "managed": true,
+        "healthy": false,
+        "status": "needs repair",
+        "root": root.clone(),
+        "home": guessed_home,
+        "path": guessed_path,
+        "major": expected_major,
+        "version": "",
+        "vendor": "",
+        "arch": "",
+        "reason": "",
+    };
+    if fs::is_symlink(root.clone()) || !fs::is_dir(root.clone()) {
+        info["reason"] = "runtime directory is missing or is a symbolic link";
+        return Ok(info);
+    }
+    let marker_path = fs::join_path(root.clone(), ".glyph-java.json");
+    if !fs::is_file(marker_path.clone()) {
+        info["reason"] = "runtime marker is missing";
+        return Ok(info);
+    }
+    let text = match fs::read_to_string(marker_path.clone()) {
+        Ok(value) => value,
+        Err(error) => {
+            info["reason"] = `cannot read runtime marker: ${error}`;
+            return Ok(info);
+        }
+    };
+    let parsed = match json::from_string(text) {
+        Ok(value) => value,
+        Err(error) => {
+            info["reason"] = `invalid runtime marker JSON: ${error}`;
+            return Ok(info);
+        }
+    };
+    let marker = match validate_marker(parsed, expected_major) {
+        Ok(value) => value,
+        Err(error) => {
+            info["reason"] = error;
+            return Ok(info);
+        }
+    };
+    info["version"] = marker["version"];
+    info["vendor"] = marker["vendor"];
+    info["arch"] = marker["arch"];
+    let home_subdir = marker["home"];
+    let jdk_home = if home_subdir == "" {
+        root.clone()
+    } else {
+        fs::join_path(root.clone(), home_subdir.clone())
+    };
+    let executable = marker["executable"];
+    let exe_path = fs::join_path(jdk_home.clone(), executable.clone());
+    info["home"] = jdk_home.clone();
+    info["path"] = exe_path.clone();
+    let release_path = fs::join_path(jdk_home.clone(), "release");
+    if !fs::is_file(release_path.clone()) {
+        info["reason"] = "JDK release file is missing";
+        return Ok(info);
+    }
+    match crypto::sha256_file(release_path.clone()) {
+        Ok(actual) => {
+            if actual != marker["release_sha256"] {
+                info["reason"] = "JDK release file checksum mismatch";
+                return Ok(info);
+            }
+        }
+        Err(error) => {
+            info["reason"] = `cannot hash JDK release file: ${error}`;
+            return Ok(info);
+        }
+    }
+    if !fs::is_file(exe_path.clone()) {
+        info["reason"] = "Java executable is missing";
+        return Ok(info);
+    }
+    match crypto::sha256_file(exe_path.clone()) {
+        Ok(actual) => {
+            if actual != marker["executable_sha256"] {
+                info["reason"] = "Java executable checksum mismatch";
+                return Ok(info);
+            }
+        }
+        Err(error) => {
+            info["reason"] = `cannot hash Java executable: ${error}`;
+            return Ok(info);
+        }
+    }
+    info["healthy"] = true;
+    info["status"] = "healthy";
+    info["reason"] = "";
+    Ok(info)
+}
+
+async fn managed_runtime_info(root, expected_major) {
+    let info = inspect_managed_home(root.clone(), expected_major)?;
+    if info["healthy"] != true {
+        return Ok(info);
+    }
+    let path = info["path"];
+    match probe(path.clone()).await {
+        Ok(probed) => {
+            if probed["major"] != expected_major {
+                info["healthy"] = false;
+                info["status"] = "needs repair";
+                info["reason"] = `runtime reports Java ${probed["major"]}, expected Java ${expected_major}`;
+                return Ok(info);
+            }
+            probed["managed"] = true;
+            probed["healthy"] = true;
+            probed["status"] = "healthy";
+            probed["root"] = root;
+            Ok(probed)
+        }
+        Err(error) => {
+            info["healthy"] = false;
+            info["status"] = "needs repair";
+            info["reason"] = error;
+            Ok(info)
+        }
+    }
+}
+
+fn managed_roots(data_dir) {
+    let root = managed_root(data_dir);
+    if !fs::is_dir(root.clone()) {
+        return Ok([]);
+    }
+    let entries = fs::list_dir(root)?;
+    let found = [];
+    for entry in entries {
+        let name = path_name(entry.clone());
+        if !is_numeric_name(name) {
+            continue;
+        }
+        if fs::is_symlink(entry.clone()) || !fs::is_dir(entry.clone()) {
+            continue;
+        }
+        let major = match parse_major_arg(name) {
+            Ok(value) => value,
+            Err(_) => continue,
+        };
+        found.push(#{ "root": entry, "major": major });
+    }
+    Ok(found)
+}
+
+async fn discover_managed(data_dir) {
+    let found = [];
+    for entry in managed_roots(data_dir)? {
+        let info = managed_runtime_info(entry["root"], entry["major"]).await?;
+        found.push(info);
+    }
+    Ok(found)
+}
+
+pub async fn discover(data_dir) {
     let raw = platform::java_candidates();
     let seen = [];
+    let roots = [];
     let found = [];
+    for info in discover_managed(data_dir.clone()).await? {
+        let path = info["path"];
+        seen.push(path);
+        if let Some(root) = util::opt_str(info.clone(), "root") {
+            if root != "" {
+                roots.push(root);
+            }
+        }
+        found.push(info);
+    }
     for candidate in raw {
         let outcome = probe(candidate).await;
         match outcome {
             Ok(info) => {
                 let path = info["path"];
-                if !util::contains_string(seen, path) {
+                let inside_managed = false;
+                for root in roots.clone() {
+                    if path_contains(root, path.clone()) {
+                        inside_managed = true;
+                    }
+                }
+                if inside_managed {
+                    continue;
+                }
+                if !util::contains_string(seen.clone(), path.clone()) {
                     seen.push(path);
+                    info["managed"] = false;
+                    info["healthy"] = true;
+                    info["status"] = "detected";
                     found.push(info);
                 }
             }
@@ -170,7 +711,85 @@ fn summarize_majors(list) {
     }
 }
 
-pub async fn resolve_for(required_major, override_path, config) {
+fn is_managed(info) {
+    match util::opt_bool(info, "managed") {
+        Some(value) => value,
+        None => false,
+    }
+}
+
+fn is_healthy(info) {
+    match util::opt_bool(info, "healthy") {
+        Some(value) => value,
+        None => true,
+    }
+}
+
+pub fn pick_runtime(discovered, required_major) {
+    let healthy = [];
+    for info in discovered {
+        if is_healthy(info.clone()) {
+            healthy.push(info);
+        }
+    }
+    if healthy.len() == 0 {
+        return None;
+    }
+    if required_major <= 0 {
+        let best = None;
+        let best_major = -1;
+        let best_managed = false;
+        for info in healthy {
+            let major = info["major"];
+            let managed = is_managed(info.clone());
+            if major > best_major || (major == best_major && managed && !best_managed) {
+                best = Some(info);
+                best_major = major;
+                best_managed = managed;
+            }
+        }
+        match best {
+            Some(value) => return Some(value),
+            None => return None,
+        }
+    }
+
+    let exact = None;
+    let has_exact = false;
+    let exact_managed = false;
+    let best_ge = None;
+    let has_ge = false;
+    let best_ge_major = -1;
+    let best_ge_managed = false;
+    for info in healthy {
+        let major = info["major"];
+        let managed = is_managed(info.clone());
+        if major == required_major {
+            if !has_exact || (managed && !exact_managed) {
+                exact = Some(info.clone());
+                has_exact = true;
+                exact_managed = managed;
+            }
+        }
+        if major >= required_major {
+            if !has_ge || major < best_ge_major || (major == best_ge_major && managed && !best_ge_managed) {
+                best_ge = Some(info);
+                has_ge = true;
+                best_ge_major = major;
+                best_ge_managed = managed;
+            }
+        }
+    }
+    if let Some(value) = exact {
+        return Some(value);
+    }
+    if let Some(value) = best_ge {
+        return Some(value);
+    }
+    None
+}
+
+pub async fn resolve_for(required_major, override_path, config, env) {
     let path = override_path;
     if path == "" {
         path = config["java_path"];
@@ -181,46 +800,33 @@ pub async fn resolve_for(required_major, override_path, config) {
         return Ok(info);
     }
 
-    let discovered = discover().await?;
-    if discovered.len() == 0 {
-        return Err("no Java runtime found; install a JDK or pass --java <path>");
+    let discovered = discover(env["data_dir"]).await?;
+    match pick_runtime(discovered.clone(), required_major) {
+        Some(info) => return Ok(info),
+        None => {}
     }
-
-    let exact = -1;
-    let best_ge_index = -1;
-    let best_ge_major = -1;
-    let highest_index = -1;
-    let highest_major = -1;
-    let index = 0;
-    while index < discovered.len() {
-        let info = discovered[index];
-        let major = info["major"];
-        if major > highest_major {
-            highest_major = major;
-            highest_index = index;
-        }
-        if required_major > 0 {
-            if major == required_major && exact < 0 {
-                exact = index;
-            }
-            if major >= required_major && (best_ge_index < 0 || major < best_ge_major) {
-                best_ge_index = index;
-                best_ge_major = major;
+    if required_major > 0 {
+        let auto = match util::opt_bool(config.clone(), "java_auto_install") {
+            Some(value) => value,
+            None => true,
+        };
+        if auto {
+            ui::status(`Installing managed Java ${required_major} runtime`);
+            match install_runtime(env.clone(), config.clone(), required_major, false).await {
+                Ok(info) => {
+                    ensure_compatible(info.clone(), required_major)?;
+                    return Ok(info);
+                }
+                Err(error) => {
+                    return Err(`no compatible Java runtime found and automatic Java ${required_major} installation failed: ${error}`);
+                }
             }
         }
-        index += 1;
     }
-
     if required_major <= 0 {
-        return Ok(discovered[highest_index]);
+        return Err("no Java runtime found; install a JDK or run 'glyph java install <major>'");
     }
-    if exact >= 0 {
-        return Ok(discovered[exact]);
-    }
-    if best_ge_index >= 0 {
-        return Ok(discovered[best_ge_index]);
-    }
-    Err(`no compatible Java runtime found: version metadata requires Java ${required_major} or newer; detected majors: ${summarize_majors(discovered)}`)
+    Err(`no compatible Java runtime found: version metadata requires Java ${required_major} or newer; detected majors: ${summarize_majors(discovered)}; run 'glyph java install ${required_major}' or pass --java <path>`)
 }
 
 pub fn describe(info) {
@@ -229,4 +835,395 @@ pub fn describe(info) {
         arch = "unknown";
     }
     `Java ${info["major"]} (${arch}) ${info["path"]}`
+}
+
+pub fn describe_listing(info) {
+    let text = describe(info.clone());
+    if is_managed(info.clone()) {
+        if is_healthy(info) {
+            return text + " [managed]";
+        }
+        return text + " [managed, needs repair]";
+    }
+    text
+}
+
+fn acquire_java_lock(java_root) {
+    let lock_path = fs::join_path(java_root, ".lock");
+    let attempt = 0;
+    while attempt < 2 {
+        match fs::create_dir(lock_path.clone()) {
+            Ok(_) => return Ok(lock_path),
+            Err(error) => {
+                let error_text = `${error}`;
+                let stale = match fs::modified_unix(lock_path.clone()) {
+                    Ok(modified) => platform::now_unix() - modified > 3600,
+                    Err(_) => false,
+                };
+                if stale {
+                    let _ = fs::remove_dir_all(lock_path.clone());
+                } else {
+                    return Err(`another managed Java operation is in progress (${error_text}); retry shortly`);
+                }
+            }
+        }
+        attempt += 1;
+    }
+    Err("could not acquire the managed Java operation lock")
+}
+
+pub async fn install_runtime(env, config, major, refresh) {
+    validate_major(major)?;
+    let data_dir = config::prepare_data_dir(env["data_dir"])?;
+    let target = managed_runtime_path(data_dir.clone(), major)?;
+    let java_root = managed_root(data_dir.clone());
+    if fs::is_symlink(java_root.clone()) {
+        return Err(`refusing to use symlinked managed Java directory '${java_root}'`);
+    }
+    fs::create_dir_all(java_root.clone())?;
+    let lock = acquire_java_lock(java_root.clone())?;
+    let outcome = install_runtime_locked(env, config, major, refresh, data_dir, target, java_root).await;
+    let _ = fs::remove_dir_all(lock);
+    outcome
+}
+
+async fn install_runtime_locked(env, config, major, refresh, data_dir, target, java_root) {
+    let existing = managed_runtime_info(target.clone(), major).await?;
+    if existing["healthy"] == true && !refresh {
+        return Ok(existing);
+    }
+    if fs::is_symlink(target.clone()) {
+        return Err(`refusing to replace symlinked managed Java runtime '${target}'`);
+    }
+    let id = platform::random_uuid_v4()?;
+    let work_dir = fs::join_path(java_root, `.work-${id}`);
+    fs::create_dir_all(work_dir.clone())?;
+    let outcome = install_runtime_work(env, config, major, data_dir, target, work_dir.clone()).await;
+    if fs::is_dir(work_dir.clone()) {
+        let _ = fs::remove_dir_all(work_dir);
+    }
+    outcome
+}
+
+async fn install_runtime_work(env, config, major, data_dir, target, work_dir) {
+    util::check_cancelled()?;
+    let api_url = adoptium_url(config.clone(), major, env.clone())?;
+    ui::status(`Fetching Temurin metadata for Java ${major}`);
+    let http_timeout = util::req_i64(config.clone(), "http_timeout_secs")?;
+    let retries = util::req_i64(config.clone(), "download_retries")?;
+    let metadata_text = match remote::fetch_text(api_url.clone(), http_timeout, retries).await {
+        Ok(value) => value,
+        Err(error) => return Err(`cannot fetch Adoptium metadata for Java ${major}: ${error}`),
+    };
+    let expected_os = api_os(env["os"])?;
+    let expected_arch = api_arch(env["arch"])?;
+    let asset = parse_adoptium_asset(metadata_text, major, expected_os, expected_arch)?;
+    if api_url.starts_with("https://") && !asset["url"].starts_with("https://") {
+        return Err("Adoptium HTTPS metadata referenced a non-HTTPS package URL");
+    }
+    log::info(`managed Java ${major}: ${asset["package_name"]} (${util::format_bytes(asset["size"])})`);
+
+    let archive_path = fs::join_path(work_dir.clone(), asset["package_name"]);
+    let download_timeout = util::req_i64(config.clone(), "download_timeout_secs")?;
+    let tries = retries + 1;
+    let attempt = 0;
+    let downloaded = -1;
+    while attempt < tries {
+        util::check_cancelled()?;
+        ui::status(`Downloading Temurin Java ${major} (${util::format_bytes(asset["size"])})`);
+        let outcome = net::download_sha256(
+            asset["url"].clone(),
+            archive_path.clone(),
+            asset["sha256"].clone(),
+            asset["size"],
+            download_timeout,
+        ).await;
+        match outcome {
+            Ok(bytes) => {
+                downloaded = bytes;
+                break;
+            }
+            Err(error) => {
+                let error_text = `${error}`;
+                if error_text.contains("cancel") || util::check_cancelled().is_err() {
+                    return Err("operation cancelled");
+                }
+                if attempt + 1 >= tries {
+                    return Err(`download failed for Java ${major} after ${tries} attempt(s): ${error_text}`);
+                }
+                log::warn(`Java ${major} download attempt ${attempt + 1} failed: ${error_text}; retrying`);
+                time::sleep(time::Duration::from_millis(250 * (attempt + 1))).await;
+            }
+        }
+        attempt += 1;
+    }
+    if downloaded != asset["size"] {
+        return Err(`Java ${major} download size mismatch`);
+    }
+    util::check_cancelled()?;
+
+    ui::status(`Extracting Temurin Java ${major}`);
+    let extract_dir = fs::join_path(work_dir.clone(), "extract");
+    fs::create_dir_all(extract_dir.clone())?;
+    let empty_excludes = [];
+    let extracted = if asset["format"] == "tar.gz" {
+        archive::extract_tar_gz(archive_path.clone(), extract_dir.clone(), empty_excludes.clone())?
+    } else if asset["format"] == "zip" {
+        archive::extract_zip(archive_path.clone(), extract_dir.clone(), empty_excludes.clone())?
+    } else {
+        return Err(`unsupported archive format '${asset["format"]}'`);
+    };
+    if extracted <= 0 {
+        return Err("JDK archive was empty");
+    }
+    let top = fs::list_dir(extract_dir.clone())?;
+    if top.len() != 1 {
+        return Err("JDK archive must contain a single top-level directory");
+    }
+    let jdk_root = top[0];
+    if fs::is_symlink(jdk_root.clone()) || !fs::is_dir(jdk_root.clone()) {
+        return Err("JDK archive top-level entry is not a directory");
+    }
+
+    let candidates = [
+        "bin/java",
+        "bin/java.exe",
+        "Contents/Home/bin/java",
+        "Contents/Home/bin/java.exe",
+    ];
+    let chosen_rel = "";
+    for rel in candidates {
+        if chosen_rel == "" && fs::is_file(fs::join_path(jdk_root.clone(), rel)) {
+            chosen_rel = rel;
+        }
+    }
+    if chosen_rel == "" {
+        return Err("downloaded JDK archive does not contain a Java executable");
+    }
+    let home_subdir = if chosen_rel.starts_with("Contents/Home/") {
+        "Contents/Home"
+    } else {
+        ""
+    };
+    let executable_rel = if chosen_rel.ends_with("java.exe") {
+        "bin/java.exe"
+    } else {
+        "bin/java"
+    };
+    let jdk_home = if home_subdir == "" {
+        jdk_root.clone()
+    } else {
+        fs::join_path(jdk_root.clone(), home_subdir)
+    };
+    let exe_path = fs::join_path(jdk_home.clone(), executable_rel);
+    let probed = probe(exe_path.clone()).await?;
+    if probed["major"] != major {
+        return Err(`downloaded JDK reports Java ${probed["major"]}, expected Java ${major}`);
+    }
+    let release_path = fs::join_path(jdk_home.clone(), "release");
+    if !fs::is_file(release_path.clone()) {
+        return Err("downloaded JDK is missing its release metadata file");
+    }
+    let release_sha256 = crypto::sha256_file(release_path.clone())?;
+    let executable_sha256 = crypto::sha256_file(exe_path.clone())?;
+    let version = probed["version"];
+    if version == "" {
+        version = asset["version"];
+    }
+    let vendor = probed["vendor"];
+    if vendor == "" {
+        vendor = asset["vendor"];
+    }
+    let arch = probed["arch"];
+    if arch == "" {
+        arch = env["arch"];
+    }
+    let marker = #{
+        "schema": 1,
+        "major": major,
+        "version": version,
+        "vendor": vendor,
+        "arch": arch,
+        "home": home_subdir,
+        "executable": executable_rel,
+        "archive_url": asset["url"],
+        "archive_sha256": asset["sha256"],
+        "archive_size": asset["size"],
+        "archive_format": asset["format"],
+        "package_name": asset["package_name"],
+        "release_name": asset["release_name"],
+        "os": env["os"],
+        "api_arch": expected_arch,
+        "file_count": extracted,
+        "release_sha256": release_sha256,
+        "executable_sha256": executable_sha256,
+        "installed_unix": platform::now_unix(),
+    };
+    let marker_text = match json::to_string(marker) {
+        Ok(value) => value,
+        Err(error) => return Err(`cannot serialize Java runtime marker: ${error}`),
+    };
+    fs::write_string(fs::join_path(jdk_root.clone(), ".glyph-java.json"), marker_text)?;
+
+    let java_root = managed_root(data_dir.clone());
+    let id = platform::random_uuid_v4()?;
+    let backup = fs::join_path(java_root, `.backup-${major}-${id}`);
+    let had_existing = fs::exists(target.clone());
+    if had_existing {
+        if fs::is_symlink(target.clone()) {
+            return Err(`refusing to replace symlinked managed Java runtime '${target}'`);
+        }
+        match fs::rename(target.clone(), backup.clone()) {
+            Ok(_) => {}
+            Err(error) => return Err(`cannot move existing Java ${major} runtime aside: ${error}`),
+        }
+    }
+    match fs::rename(jdk_root.clone(), target.clone()) {
+        Ok(_) => {}
+        Err(error) => {
+            if had_existing {
+                let _ = fs::rename(backup.clone(), target.clone());
+            }
+            return Err(`cannot activate Java ${major} runtime: ${error}`);
+        }
+    }
+    let installed = managed_runtime_info(target.clone(), major).await?;
+    if installed["healthy"] != true {
+        if had_existing && fs::is_dir(backup.clone()) {
+            let _ = fs::remove_dir_all(target.clone());
+            let _ = fs::rename(backup.clone(), target.clone());
+        }
+        return Err(`installed Java ${major} runtime failed validation: ${installed["reason"]}`);
+    }
+    if had_existing && fs::is_dir(backup.clone()) {
+        let _ = fs::remove_dir_all(backup);
+    }
+    Ok(installed)
+}
+
+pub async fn repair_runtime(env, config, major) {
+    validate_major(major)?;
+    let data_dir = config::prepare_data_dir(env["data_dir"])?;
+    let target = managed_runtime_path(data_dir.clone(), major)?;
+    if !fs::is_dir(target.clone()) {
+        return Err(`managed Java ${major} runtime is not installed; run 'glyph java install ${major}'`);
+    }
+    let current = managed_runtime_info(target, major).await?;
+    if current["healthy"] == true {
+        return Ok(#{
+            "repaired": false,
+            "status": "healthy",
+            "info": current,
+            "message": `Managed Java ${major} runtime is healthy`,
+        });
+    }
+    let repaired = install_runtime(env, config, major, true).await?;
+    Ok(#{
+        "repaired": true,
+        "status": "repaired",
+        "info": repaired,
+        "message": `Repaired managed Java ${major} runtime`,
+    })
+}
+
+pub fn managed_major_from_path(data_dir, path) {
+    if path == "" {
+        return Err("select a managed Java runtime first");
+    }
+    let root = managed_root(data_dir);
+    if !fs::is_dir(root.clone()) {
+        return Err("selected Java runtime is not managed by Glyph");
+    }
+    for entry in fs::list_dir(root)? {
+        if fs::is_symlink(entry.clone()) || !fs::is_dir(entry.clone()) {
+            continue;
+        }
+        let name = path_name(entry.clone());
+        if !is_numeric_name(name) {
+            continue;
+        }
+        if path_contains(entry.clone(), path.clone()) {
+            return parse_major_arg(name);
+        }
+    }
+    Err("selected Java runtime is not managed by Glyph")
+}
+
+pub async fn remove_runtime(env, major) {
+    let major_text = validate_major(major)?;
+    let data_dir = config::prepare_data_dir(env["data_dir"])?;
+    let target = managed_runtime_path(data_dir.clone(), major)?;
+    if fs::is_symlink(target.clone()) {
+        return Err(`refusing to remove symlinked managed Java runtime '${target}'`);
+    }
+    if !fs::is_dir(target.clone()) {
+        return Err(`managed Java ${major} runtime is not installed`);
+    }
+    let java_root_path = managed_root(data_dir.clone());
+    let lock = acquire_java_lock(java_root_path)?;
+    let outcome = remove_runtime_locked(env, major, major_text, data_dir, target);
+    let _ = fs::remove_dir_all(lock);
+    outcome
+}
+
+fn remove_runtime_locked(env, major, major_text, data_dir, target) {
+    let java_root = match fs::canonicalize(managed_root(data_dir.clone())) {
+        Ok(value) => value,
+        Err(error) => return Err(`cannot resolve managed Java directory: ${error}`),
+    };
+    let canonical_target = match fs::canonicalize(target.clone()) {
+        Ok(value) => value,
+        Err(error) => return Err(`cannot resolve managed Java ${major} runtime: ${error}`),
+    };
+    match fs::parent_dir(canonical_target.clone()) {
+        Some(parent) => {
+            if parent != java_root || path_name(canonical_target.clone()) != major_text {
+                return Err(`refusing to remove unmanaged path '${target}'`);
+            }
+        }
+        None => return Err(`refusing to remove unmanaged path '${target}'`),
+    }
+    fs::remove_dir_all(canonical_target)?;
+
+    let cfg = config::load(data_dir.clone())?;
+    let cleared_global = false;
+    if path_contains(target.clone(), cfg["java_path"]) {
+        cfg["java_path"] = "";
+        config::save(data_dir.clone(), cfg.clone())?;
+        cleared_global = true;
+    }
+    let cleared_instances = 0;
+    for info in instance::list(data_dir.clone())? {
+        let name = util::req_str(info.clone(), "name")?;
+        let settings = match instance::settings_effective(info.clone()) {
+            Ok(value) => value,
+            Err(error) => {
+                log::warn(`skipping invalid instance '${name}' during Java cleanup: ${error}`);
+                continue;
+            }
+        };
+        if path_contains(target.clone(), settings["java_path"]) {
+            match instance::set_settings(
+                data_dir.clone(),
+                name.clone(),
+                "",
+                0,
+                settings["jvm_args"],
+                settings["window_width"],
+                settings["window_height"],
+                settings["icon"],
+            ) {
+                Ok(_) => cleared_instances += 1,
+                Err(error) => log::warn(`could not clear Java path for instance '${name}': ${error}`),
+            }
+        }
+    }
+    Ok(#{
+        "removed": true,
+        "major": major,
+        "path": target,
+        "cleared_global": cleared_global,
+        "cleared_instances": cleared_instances,
+        "message": `Removed managed Java ${major} runtime`,
+    })
 }

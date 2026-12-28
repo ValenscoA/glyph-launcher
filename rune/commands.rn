@@ -22,6 +22,8 @@ pub fn print_help(env) {
     println!("  version                               Show the Glyph version");
     println!("  java [--java <path>]                  Detect and list Java runtimes");
     println!("  java set <path> | java auto           Set or clear the global Java override");
+    println!("  java install <major> [--refresh]      Download and install a verified Temurin JDK");
+    println!("  java repair <major> | remove <major>  Repair or remove a managed Java runtime");
     println!("  process-test [--java <path>]          Launch `java -version` through Rune");
     println!("  manifest [--refresh]                  Fetch and summarize the version manifest");
     println!("  versions [--all] [--type T] [--limit N] [--refresh]");
@@ -174,6 +176,7 @@ pub async fn run(argv, env) {
 async fn cmd_java(args, env, process_test) {
     let java_flag = "";
     let positionals = [];
+    let refresh = false;
     let i = 0;
     while i < args.len() {
         let arg = args[i];
@@ -185,6 +188,8 @@ async fn cmd_java(args, env, process_test) {
             java_flag = args[i];
         } else if arg.starts_with("--java=") {
             java_flag = arg[7..];
+        } else if arg == "--refresh" {
+            refresh = true;
         } else if arg.starts_with("--") {
             return Err(`unknown option '${arg}'`);
         } else {
@@ -198,7 +203,7 @@ async fn cmd_java(args, env, process_test) {
             return Err("process-test takes no positional arguments");
         }
         let cfg = config::load(env["data_dir"])?;
-        let info = java::resolve_for(0, java_flag, cfg).await?;
+        let info = java::resolve_for(0, java_flag, cfg, env.clone()).await?;
         println!("Running process test with {}", java::describe(info));
         let java_exe = info["path"];
         let code = glyph::process::run_inherited(java_exe.clone(), ["-version"], None, []).await?;
@@ -242,15 +247,66 @@ async fn cmd_java(args, env, process_test) {
             println!("Global Java override cleared; Glyph will discover Java automatically.");
             return Ok(0);
         }
-        return Err(`unknown java action '${action}'; use 'java', 'java --java <path>', 'java set <path>', or 'java auto'`);
+        if action == "install" {
+            if positionals.len() != 2 {
+                return Err("usage: glyph java install <major> [--refresh]");
+            }
+            if java_flag != "" {
+                return Err("--java cannot be combined with java install");
+            }
+            let major = java::parse_major_arg(positionals[1])?;
+            let loaded = load_config_for(env["data_dir"])?;
+            let data_dir = loaded.0;
+            let cfg = loaded.1;
+            let info = java::install_runtime(env.clone(), cfg, major, refresh).await?;
+            println!("{}", `Java ${major} runtime ready: ${java::describe(info)}`);
+            return Ok(0);
+        }
+        if action == "remove" {
+            if positionals.len() != 2 {
+                return Err("usage: glyph java remove <major>");
+            }
+            if refresh {
+                return Err("--refresh is only valid with java install");
+            }
+            let major = java::parse_major_arg(positionals[1])?;
+            let result = java::remove_runtime(env.clone(), major).await?;
+            println!("{}", result["message"]);
+            if result["cleared_global"] == true {
+                println!("Cleared global Java override.");
+            }
+            if result["cleared_instances"] > 0 {
+                println!("Cleared Java selection for {} instance(s).", result["cleared_instances"]);
+            }
+            return Ok(0);
+        }
+        if action == "repair" {
+            if positionals.len() != 2 {
+                return Err("usage: glyph java repair <major>");
+            }
+            if refresh {
+                return Err("--refresh is only valid with java install");
+            }
+            let major = java::parse_major_arg(positionals[1])?;
+            let loaded = load_config_for(env["data_dir"])?;
+            let data_dir = loaded.0;
+            let cfg = loaded.1;
+            let result = java::repair_runtime(env.clone(), cfg, major).await?;
+            println!("{}", result["message"]);
+            if result["repaired"] == true {
+                println!("{}", java::describe(result["info"]));
+            }
+            return Ok(0);
+        }
+        return Err(`unknown java action '${action}'; use 'java', 'java --java <path>', 'java set <path>', 'java auto', 'java install <major>', 'java remove <major>', or 'java repair <major>'`);
     }
 
-    let found = java::discover().await?;
+    let found = java::discover(env["data_dir"]).await?;
     if found.len() == 0 {
-        return Err("no Java runtime found; install a JDK or pass --java <path>");
+        return Err("no Java runtime found; install a JDK, run 'glyph java install <major>', or pass --java <path>");
     }
     for info in found {
-        println!("{}", java::describe(info));
+        println!("{}", java::describe_listing(info));
     }
     Ok(0)
 }
@@ -733,7 +789,7 @@ async fn cmd_instance_settings(args, env) {
     let java_path = settings["java_path"];
     let java_major = settings["java_major"];
     if java_flag != "" {
-        let selected = java::resolve_for(info["java_required"], java_flag, cfg.clone()).await?;
+        let selected = java::resolve_for(info["java_required"], java_flag, cfg.clone(), env.clone()).await?;
         java_path = selected["path"];
         java_major = selected["major"];
     } else if auto_java {

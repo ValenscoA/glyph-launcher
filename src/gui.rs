@@ -58,6 +58,8 @@ struct JavaRecord {
     version: String,
     vendor: String,
     arch: String,
+    managed: bool,
+    healthy: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -1198,6 +1200,11 @@ fn apply_state(ui: &MainWindow, state: &Rc<RefCell<AppState>>, value: &Value) {
                     version: value_string(item, "version"),
                     vendor: value_string(item, "vendor"),
                     arch: value_string(item, "arch"),
+                    managed: item
+                        .get("managed")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
+                    healthy: item.get("healthy").and_then(Value::as_bool).unwrap_or(true),
                 });
             }
         }
@@ -1366,6 +1373,12 @@ fn apply_state(ui: &MainWindow, state: &Rc<RefCell<AppState>>, value: &Value) {
                 .and_then(Value::as_bool)
                 .unwrap_or(true),
         );
+        ui.set_java_auto_install(
+            config
+                .get("java_auto_install")
+                .and_then(Value::as_bool)
+                .unwrap_or(true),
+        );
         ui.set_list_view(value_string(&config, "ui_instance_view") == "list");
         ui.set_group_instances(
             config
@@ -1410,6 +1423,8 @@ fn apply_state(ui: &MainWindow, state: &Rc<RefCell<AppState>>, value: &Value) {
             version: record.version.clone().into(),
             vendor: record.vendor.clone().into(),
             arch: record.arch.clone().into(),
+            managed: record.managed,
+            healthy: record.healthy,
         })
         .collect();
     ui.set_java_list(ModelRc::new(VecModel::from(java_items)));
@@ -1624,6 +1639,63 @@ fn wire_callbacks(ui: &MainWindow, state: &Rc<RefCell<AppState>>, shared: &Arc<S
                     &shared,
                     json!({"action": "config_update", "config": {"java_path": path}}),
                     "config_update",
+                );
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        ui.on_install_java(move || {
+            if let Some(ui) = weak.upgrade() {
+                let text = ui.get_java_install_major().trim().to_string();
+                let Ok(major) = text.parse::<i64>() else {
+                    ui.set_status_text("Enter a Java major version such as 21.".into());
+                    return;
+                };
+                send_action(
+                    &ui,
+                    &shared,
+                    json!({"action": "java_install", "major": major}),
+                    "java_install",
+                );
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        ui.on_repair_java(move || {
+            if let Some(ui) = weak.upgrade() {
+                let path = ui.get_config_java_path().trim().to_string();
+                if path.is_empty() {
+                    ui.set_status_text("Select a managed Java runtime first.".into());
+                    return;
+                }
+                send_action(
+                    &ui,
+                    &shared,
+                    json!({"action": "java_repair", "path": path}),
+                    "java_repair",
+                );
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        ui.on_remove_java(move || {
+            if let Some(ui) = weak.upgrade() {
+                let path = ui.get_config_java_path().trim().to_string();
+                if path.is_empty() {
+                    ui.set_status_text("Select a managed Java runtime first.".into());
+                    return;
+                }
+                send_action(
+                    &ui,
+                    &shared,
+                    json!({"action": "java_remove", "path": path}),
+                    "java_remove",
                 );
             }
         });
@@ -1947,6 +2019,7 @@ fn wire_callbacks(ui: &MainWindow, state: &Rc<RefCell<AppState>>, shared: &Arc<S
                     "http_timeout_secs": http_timeout,
                     "download_timeout_secs": download_timeout,
                     "java_path": ui.get_config_java_path().trim(),
+                    "java_auto_install": ui.get_java_auto_install(),
                     "microsoft_client_id": ui.get_config_client_id().trim(),
                     "jvm_args": parse_lines(&ui.get_config_jvm_args()),
                     "verify_on_launch": ui.get_config_verify_on_launch(),
@@ -2272,6 +2345,12 @@ mod tests {
     use std::fs;
     use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+    fn sha256_hex(bytes: &[u8]) -> String {
+        use sha2::{Digest, Sha256};
+        let digest = Sha256::digest(bytes);
+        digest.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
     fn sha1_hex(bytes: &[u8]) -> String {
         use sha1::{Digest, Sha1};
         let digest = Sha1::digest(bytes);
@@ -2471,6 +2550,38 @@ mod tests {
         )
         .unwrap();
         let fake_java_canonical = fs::canonicalize(&fake_java).unwrap();
+        let managed_home = data_dir.join("java/21");
+        fs::create_dir_all(managed_home.join("bin")).unwrap();
+        let managed_release =
+            "IMPLEMENTOR=\"Eclipse Adoptium\"\nJAVA_VERSION=\"21.0.2\"\nOS_ARCH=\"x86_64\"\n";
+        fs::write(managed_home.join("release"), managed_release).unwrap();
+        fs::write(managed_home.join("bin/java"), b"fake-managed-java").unwrap();
+        fs::write(
+            managed_home.join(".glyph-java.json"),
+            serde_json::to_vec(&json!({
+                "schema": 1,
+                "major": 21,
+                "version": "21.0.2",
+                "vendor": "Eclipse Adoptium",
+                "arch": "x86_64",
+                "home": "",
+                "executable": "bin/java",
+                "archive_url": "https://example.invalid/jdk21.tar.gz",
+                "archive_sha256": "a".repeat(64),
+                "archive_size": 1234,
+                "archive_format": "tar.gz",
+                "package_name": "OpenJDK21U-jdk.tar.gz",
+                "release_name": "jdk-21.0.2+1",
+                "os": "linux",
+                "api_arch": "x64",
+                "file_count": 2,
+                "release_sha256": sha256_hex(managed_release.as_bytes()),
+                "executable_sha256": sha256_hex(b"fake-managed-java"),
+                "installed_unix": 1
+            }))
+            .unwrap(),
+        )
+        .unwrap();
         let instance_dir = data_dir.join("instances/Demo");
         fs::create_dir_all(instance_dir.join("minecraft")).unwrap();
         fs::write(
@@ -2522,6 +2633,15 @@ mod tests {
         assert!(!app.ui.get_transparency_enabled());
         assert_eq!(app.ui.get_theme_mode(), "dark");
         assert_eq!(app.ui.get_accent_color(), "#92e358");
+        assert!(app.ui.get_java_auto_install());
+        let java_list = app.ui.get_java_list();
+        let managed_rows = (0..java_list.row_count())
+            .filter_map(|index| java_list.row_data(index))
+            .filter(|item| item.managed)
+            .collect::<Vec<_>>();
+        assert_eq!(managed_rows.len(), 1);
+        assert_eq!(managed_rows[0].major, 21);
+        assert!(managed_rows[0].healthy);
         assert_eq!(
             app.ui.get_config_manifest_url(),
             "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
@@ -2765,6 +2885,9 @@ mod tests {
             config_text.contains("download_concurrency = 8"),
             "config: {config_text}"
         );
+        app.ui
+            .window()
+            .set_size(slint::LogicalSize::new(1000.0, 1050.0));
         click_accessible(&app.ui, "Java");
         app.ui
             .set_config_java_path(fake_java_canonical.to_string_lossy().to_string().into());
@@ -2775,6 +2898,56 @@ mod tests {
         wait_for_idle(&app);
         let config_text = fs::read_to_string(data_dir.join("config.toml")).unwrap();
         assert!(config_text.contains(&fake_java_canonical.to_string_lossy().to_string()));
+
+        click_accessible(&app.ui, "Select Java 21 managed for global default");
+        click_accessible(&app.ui, "Use Global");
+        wait_for_idle(&app);
+        let managed_java_path = fs::canonicalize(data_dir.join("java/21/bin/java"))
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let config_text = fs::read_to_string(data_dir.join("config.toml")).unwrap();
+        assert!(
+            config_text.contains(&managed_java_path),
+            "config: {config_text}"
+        );
+        click_accessible(&app.ui, "Repair Selected");
+        wait_for_idle(&app);
+        assert!(app.ui.get_status_text().contains("healthy"));
+        click_accessible(
+            &app.ui,
+            "Automatically install a matching Temurin JDK when required",
+        );
+        assert!(!app.ui.get_java_auto_install());
+        click_accessible(&app.ui, "Save Changes");
+        wait_for_idle(&app);
+        let config_text = fs::read_to_string(data_dir.join("config.toml")).unwrap();
+        assert!(
+            config_text.contains("java_auto_install = false"),
+            "config: {config_text}"
+        );
+        click_accessible(
+            &app.ui,
+            "Automatically install a matching Temurin JDK when required",
+        );
+        assert!(app.ui.get_java_auto_install());
+        click_accessible(&app.ui, "Save Changes");
+        wait_for_idle(&app);
+        app.ui.set_java_install_major("abc".into());
+        click_accessible(&app.ui, "Install Temurin");
+        assert!(app.ui.get_status_text().contains("Java major version"));
+        click_accessible(&app.ui, "Remove Selected");
+        wait_for_idle(&app);
+        assert!(app
+            .ui
+            .get_status_text()
+            .contains("Removed managed Java 21 runtime"));
+        assert!(!data_dir.join("java/21").exists());
+        let config_text = fs::read_to_string(data_dir.join("config.toml")).unwrap();
+        assert!(
+            config_text.contains("java_path = \"\""),
+            "config: {config_text}"
+        );
 
         // Account selection uses non-secret metadata; add-account fails closed without client ID.
         let accounts_json = json!({

@@ -12,6 +12,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 use sha1::{Digest, Sha1};
+use sha2::Sha256;
 
 struct TempDir {
     path: PathBuf,
@@ -131,6 +132,128 @@ fn handle_connection(mut stream: TcpStream, routes: &Arc<Mutex<HashMap<String, V
 fn sha1_hex(bytes: &[u8]) -> String {
     let digest = Sha1::digest(bytes);
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = <Sha256 as sha2::Digest>::digest(bytes);
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn host_adoptium_os() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "windows"
+    } else if cfg!(target_os = "macos") {
+        "mac"
+    } else {
+        "linux"
+    }
+}
+
+fn host_adoptium_arch() -> &'static str {
+    match std::env::consts::ARCH {
+        "x86_64" => "x64",
+        "aarch64" => "aarch64",
+        "x86" => "x86",
+        "arm" => "arm",
+        other => other,
+    }
+}
+
+fn build_fake_jdk_archive(major: u32) -> (String, Vec<u8>) {
+    let release = format!(
+        "IMPLEMENTOR=\"Eclipse Adoptium\"\nJAVA_VERSION=\"{major}.0.1\"\nOS_ARCH=\"{}\"\n",
+        std::env::consts::ARCH
+    );
+    if cfg!(target_os = "windows") {
+        let name = format!("OpenJDK{major}U-jdk_test_windows_x64_hotspot.zip");
+        let bytes = build_zip(&[
+            ("jdk-test/release", release.as_bytes()),
+            ("jdk-test/bin/java.exe", b"MZ-fake-java"),
+        ]);
+        return (name, bytes);
+    }
+    let name = format!(
+        "OpenJDK{major}U-jdk_test_{}_hotspot.tar.gz",
+        host_adoptium_arch()
+    );
+    let script = format!("#!/bin/sh\necho 'openjdk version \"{major}.0.1\"' >&2\nexit 0\n");
+    let encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    let mut builder = tar::Builder::new(encoder);
+    {
+        let mut add = |path: &str, data: &[u8], mode: u32| {
+            let mut header = tar::Header::new_gnu();
+            header.set_path(path).unwrap();
+            header.set_size(data.len() as u64);
+            header.set_mode(mode);
+            header.set_cksum();
+            builder.append(&header, data).unwrap();
+        };
+        add("jdk-test/release", release.as_bytes(), 0o644);
+        add("jdk-test/bin/java", script.as_bytes(), 0o755);
+        add(
+            "jdk-test/legal/java.base/LICENSE",
+            b"fixture-license",
+            0o644,
+        );
+    }
+    let mut link = tar::Header::new_gnu();
+    link.set_path("jdk-test/legal/java.xml/LICENSE").unwrap();
+    link.set_entry_type(tar::EntryType::Symlink);
+    link.set_link_name("../java.base/LICENSE").unwrap();
+    link.set_size(0);
+    link.set_mode(0o777);
+    link.set_cksum();
+    builder.append(&link, &[][..]).unwrap();
+    let bytes = builder.into_inner().unwrap().finish().unwrap();
+    (name, bytes)
+}
+
+fn add_adoptium_fixture(
+    routes: &mut HashMap<String, Vec<u8>>,
+    server_base: &str,
+    major: u32,
+    tamper_checksum: bool,
+) {
+    let (name, archive) = build_fake_jdk_archive(major);
+    let archive_path = format!("/jdk/{major}/{name}");
+    routes.insert(archive_path.clone(), archive.clone());
+    let checksum = if tamper_checksum {
+        "0".repeat(64)
+    } else {
+        sha256_hex(&archive)
+    };
+    let asset = json!([{
+        "release_name": format!("jdk-{major}.0.1+1"),
+        "version": {
+            "major": major,
+            "openjdk_version": format!("{major}.0.1")
+        },
+        "binary": {
+            "os": host_adoptium_os(),
+            "architecture": host_adoptium_arch(),
+            "image_type": "jdk",
+            "package": {
+                "name": name,
+                "link": format!("{server_base}{archive_path}"),
+                "size": archive.len(),
+                "checksum": checksum,
+                "checksum_link": format!("{server_base}{archive_path}.sha256.txt")
+            }
+        }
+    }]);
+    routes.insert(
+        format!("/v3/assets/latest/{major}/hotspot"),
+        serde_json::to_vec(&asset).unwrap(),
+    );
+}
+
+fn enable_fixture_managed_java(data_dir: &Path, server_base: &str) {
+    let path = data_dir.join("config.toml");
+    let mut text = fs::read_to_string(&path).unwrap();
+    text.push_str(&format!(
+        "adoptium_api_url = \"{server_base}/v3\"\njava_auto_install = true\n"
+    ));
+    fs::write(path, text).unwrap();
 }
 
 fn count_files(dir: &Path) -> usize {
@@ -285,6 +408,14 @@ fn build_fixture_with_native(
     server_base: &str,
     native_jar: Option<Vec<u8>>,
 ) -> (HashMap<String, Vec<u8>>, Value) {
+    build_fixture_with_java(server_base, native_jar, 17)
+}
+
+fn build_fixture_with_java(
+    server_base: &str,
+    native_jar: Option<Vec<u8>>,
+    java_major: u32,
+) -> (HashMap<String, Vec<u8>>, Value) {
     let mut routes = HashMap::new();
 
     let asset_one = b"abc".to_vec();
@@ -355,7 +486,7 @@ fn build_fixture_with_native(
         "id": "test-release",
         "type": "release",
         "mainClass": "com.example.Main",
-        "javaVersion": {"majorVersion": 17},
+        "javaVersion": {"majorVersion": java_major},
         "assetIndex": {
             "id": "test-assets",
             "url": format!("{server_base}/assets.json"),
@@ -2221,4 +2352,242 @@ fn instance_management_settings_quick_play_and_java_manager() {
         config_text.contains("java_path = \"\""),
         "config: {config_text}"
     );
+}
+
+#[test]
+fn managed_java_runtime_install_repair_remove_and_auto_selection() {
+    let temp = TempDir::new("m4-java");
+    let data_dir = temp.path.join("data");
+    let jdk = fake_jdk(&temp.path);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let base = format!("http://{addr}");
+    let (mut routes, _) = build_fixture_with_java(&base, None, 27);
+    add_adoptium_fixture(&mut routes, &base, 27, false);
+    add_adoptium_fixture(&mut routes, &base, 22, false);
+    add_adoptium_fixture(&mut routes, &base, 23, true);
+    add_adoptium_fixture(&mut routes, &base, 24, false);
+    let server = FixtureServer::start(listener, routes);
+    write_fixture_config(&data_dir, &server.base_url);
+    enable_fixture_managed_java(&data_dir, &server.base_url);
+
+    let java_exe = if cfg!(windows) {
+        "bin/java.exe"
+    } else {
+        "bin/java"
+    };
+
+    // No local/system runtime satisfies Java 27, so instance creation auto-installs Temurin 27.
+    let create = run_glyph(
+        &data_dir,
+        &jdk,
+        &["instance", "create", "auto27", "--version", "test-release"],
+        &[],
+    );
+    assert_success(&create, "instance create with auto Java install");
+    let metadata_path = data_dir.join("instances/auto27/instance.json");
+    let metadata: Value =
+        serde_json::from_str(&fs::read_to_string(&metadata_path).unwrap()).unwrap();
+    assert_eq!(metadata["java_major"], json!(27));
+    let managed_27_exe = data_dir.join("java/27").join(java_exe);
+    assert!(managed_27_exe.is_file());
+    let managed_27_canonical = fs::canonicalize(&managed_27_exe)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    assert_eq!(metadata["java_path"], json!(managed_27_canonical));
+    assert!(data_dir.join("java/27/.glyph-java.json").is_file());
+    assert!(data_dir.join("java/27/release").is_file());
+
+    let list = run_glyph(&data_dir, &jdk, &["java"], &[]);
+    assert_success(&list, "java list after auto install");
+    let list_out = String::from_utf8_lossy(&list.stdout);
+    assert!(list_out.contains("Java 27"), "list: {list_out}");
+    assert!(list_out.contains("[managed]"), "list: {list_out}");
+
+    let install = run_glyph(&data_dir, &jdk, &["java", "install", "22"], &[]);
+    assert_success(&install, "java install 22");
+    let install_out = String::from_utf8_lossy(&install.stdout);
+    assert!(
+        install_out.contains("Java 22 runtime ready"),
+        "install: {install_out}"
+    );
+    let repeated = run_glyph(&data_dir, &jdk, &["java", "install", "22"], &[]);
+    assert_success(&repeated, "java install repeated");
+    assert!(data_dir.join("java/22/.glyph-java.json").is_file());
+
+    let healthy = run_glyph(&data_dir, &jdk, &["java", "repair", "22"], &[]);
+    assert_success(&healthy, "java repair healthy");
+    assert!(String::from_utf8_lossy(&healthy.stdout).contains("is healthy"));
+
+    fs::write(data_dir.join("java/22/release"), b"corrupt-release").unwrap();
+    let damaged_list = run_glyph(&data_dir, &jdk, &["java"], &[]);
+    assert_success(&damaged_list, "java list with damaged runtime");
+    let damaged_out = String::from_utf8_lossy(&damaged_list.stdout);
+    assert!(
+        damaged_out.contains("needs repair"),
+        "damaged list: {damaged_out}"
+    );
+
+    let repair = run_glyph(&data_dir, &jdk, &["java", "repair", "22"], &[]);
+    assert_success(&repair, "java repair damaged runtime");
+    let repair_out = String::from_utf8_lossy(&repair.stdout);
+    assert!(
+        repair_out.contains("Repaired managed Java 22 runtime"),
+        "repair: {repair_out}"
+    );
+    let release = fs::read_to_string(data_dir.join("java/22/release")).unwrap();
+    assert!(release.contains("JAVA_VERSION=\"22.0.1\""));
+
+    let java_22_exe = data_dir.join("java/22").join(java_exe);
+    let java_22_text = fs::canonicalize(&java_22_exe)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let set = run_glyph(&data_dir, &jdk, &["java", "set", &java_22_text], &[]);
+    assert_success(&set, "java set managed runtime");
+    let remove = run_glyph(&data_dir, &jdk, &["java", "remove", "22"], &[]);
+    assert_success(&remove, "java remove managed runtime");
+    let remove_out = String::from_utf8_lossy(&remove.stdout);
+    assert!(
+        remove_out.contains("Removed managed Java 22 runtime"),
+        "remove: {remove_out}"
+    );
+    assert!(
+        remove_out.contains("Cleared global Java override"),
+        "remove: {remove_out}"
+    );
+    assert!(!data_dir.join("java/22").exists());
+    let config_text = fs::read_to_string(data_dir.join("config.toml")).unwrap();
+    assert!(
+        config_text.contains("java_path = \"\""),
+        "config: {config_text}"
+    );
+
+    let remove_27 = run_glyph(&data_dir, &jdk, &["java", "remove", "27"], &[]);
+    assert_success(&remove_27, "java remove auto-installed runtime");
+    let remove_27_out = String::from_utf8_lossy(&remove_27.stdout);
+    assert!(
+        remove_27_out.contains("Cleared Java selection for 1 instance"),
+        "remove 27: {remove_27_out}"
+    );
+    let metadata_after: Value =
+        serde_json::from_str(&fs::read_to_string(&metadata_path).unwrap()).unwrap();
+    assert_eq!(metadata_after["java_path"], json!(""));
+    assert_eq!(metadata_after["java_major"], json!(0));
+
+    let mismatch = run_glyph(&data_dir, &jdk, &["java", "install", "23"], &[]);
+    assert_eq!(mismatch.status.code(), Some(1));
+    let mismatch_err = String::from_utf8_lossy(&mismatch.stderr);
+    assert!(
+        mismatch_err.contains("SHA-256"),
+        "checksum error: {mismatch_err}"
+    );
+    assert!(!data_dir.join("java/23").exists());
+    let leftovers = fs::read_dir(data_dir.join("java"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with(".work-") || name.starts_with(".backup-"))
+        .collect::<Vec<_>>();
+    assert!(leftovers.is_empty(), "leftover work dirs: {leftovers:?}");
+
+    let missing = run_glyph(&data_dir, &jdk, &["java", "remove", "23"], &[]);
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("not installed"));
+
+    let lock_path = data_dir.join("java/.lock");
+    fs::create_dir_all(&lock_path).unwrap();
+    let blocked = run_glyph(&data_dir, &jdk, &["java", "install", "24"], &[]);
+    assert_eq!(blocked.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&blocked.stderr).contains("in progress"));
+    assert!(!data_dir.join("java/24").exists());
+    fs::remove_dir_all(&lock_path).unwrap();
+
+    let gui_install = run_glyph(
+        &data_dir,
+        &jdk,
+        &[
+            "gui-dispatch",
+            &json!({"action": "java_install", "major": 24}).to_string(),
+        ],
+        &[],
+    );
+    assert_success(&gui_install, "gui dispatch java install");
+    let gui_install_json: Value = serde_json::from_slice(&gui_install.stdout).unwrap();
+    assert_eq!(gui_install_json["ok"], true);
+    assert_eq!(gui_install_json["result"]["managed"], true);
+    assert_eq!(gui_install_json["result"]["healthy"], true);
+    assert_eq!(gui_install_json["result"]["major"], json!(24));
+    let managed_24_exe = data_dir.join("java/24").join(java_exe);
+    assert!(managed_24_exe.is_file());
+    let gui_remove = run_glyph(
+        &data_dir,
+        &jdk,
+        &[
+            "gui-dispatch",
+            &json!({"action": "java_remove", "path": managed_24_exe.to_string_lossy()}).to_string(),
+        ],
+        &[],
+    );
+    assert_success(&gui_remove, "gui dispatch java remove");
+    let gui_remove_json: Value = serde_json::from_slice(&gui_remove.stdout).unwrap();
+    assert_eq!(gui_remove_json["ok"], true);
+    assert_eq!(gui_remove_json["result"]["removed"], true);
+    assert!(!data_dir.join("java/24").exists());
+
+    let unmanaged_repair = run_glyph(
+        &data_dir,
+        &jdk,
+        &[
+            "gui-dispatch",
+            &json!({"action": "java_repair", "path": "/usr/bin/java"}).to_string(),
+        ],
+        &[],
+    );
+    assert_success(&unmanaged_repair, "gui dispatch unmanaged repair");
+    let unmanaged_json: Value = serde_json::from_slice(&unmanaged_repair.stdout).unwrap();
+    assert_eq!(unmanaged_json["ok"], false);
+    assert!(unmanaged_json["error"]
+        .as_str()
+        .unwrap_or("")
+        .contains("not managed"));
+
+    #[cfg(unix)]
+    {
+        let outside = temp.path.join("outside-java");
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("keep.txt"), b"keep").unwrap();
+        std::os::unix::fs::symlink(&outside, data_dir.join("java/25")).unwrap();
+        let symlink_remove = run_glyph(&data_dir, &jdk, &["java", "remove", "25"], &[]);
+        assert_eq!(symlink_remove.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&symlink_remove.stderr).contains("symlink"));
+        assert!(outside.join("keep.txt").is_file());
+        fs::remove_file(data_dir.join("java/25")).unwrap();
+    }
+
+    // M-5: with automatic management disabled, missing Java fails install nonzero without saving metadata.
+    let no_auto_dir = temp.path.join("data-no-auto");
+    write_fixture_config(&no_auto_dir, &server.base_url);
+    let config_path = no_auto_dir.join("config.toml");
+    let mut config_text = fs::read_to_string(&config_path).unwrap();
+    config_text.push_str(&format!(
+        "adoptium_api_url = \"{}/v3\"\njava_auto_install = false\n",
+        server.base_url
+    ));
+    fs::write(&config_path, config_text).unwrap();
+    let failed = run_glyph(
+        &no_auto_dir,
+        &jdk,
+        &["instance", "create", "no-auto", "--version", "test-release"],
+        &[],
+    );
+    assert_eq!(failed.status.code(), Some(1));
+    let failed_err = String::from_utf8_lossy(&failed.stderr);
+    assert!(
+        failed_err.contains("Java runtime selection failed"),
+        "error: {failed_err}"
+    );
+    assert!(!no_auto_dir.join("instances/no-auto/instance.json").exists());
+    assert!(!no_auto_dir.join("java/27").exists());
 }

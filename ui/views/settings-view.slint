@@ -26,6 +26,8 @@ export component SettingsView inherits Rectangle {
     in-out property <string> config-http-timeout;
     in-out property <string> config-download-timeout;
     in-out property <bool> config-verify-on-launch: true;
+    in-out property <string> java-install-major: "21";
+    in-out property <bool> java-auto-install: true;
     in-out property <bool> list-view: false;
     in-out property <bool> group-instances: true;
     in-out property <string> theme-mode: "dark";
@@ -49,6 +51,9 @@ export component SettingsView inherits Rectangle {
     callback refresh-java();
     callback probe-java();
     callback set-global-java();
+    callback install-java();
+    callback repair-java();
+    callback remove-java();
     callback open-data-folder();
     callback open-instances-folder();
     callback refresh-state();
@@ -661,6 +666,69 @@ export component SettingsView inherits Rectangle {
 
                             Rectangle { height: 1px; background: Theme.divider; }
 
+                            Text { text: "Managed Java Runtimes"; color: Theme.text; font-size: 15px; font-weight: 600; }
+                            Text {
+                                text: "Install a verified Eclipse Temurin JDK into Glyph, repair a damaged runtime, or remove one and clear references to it.";
+                                color: Theme.text-muted;
+                                font-size: 12px;
+                                wrap: word-wrap;
+                            }
+
+                            HorizontalLayout {
+                                spacing: 8px;
+
+                                TextField {
+                                    horizontal-stretch: 1;
+                                    label: "Java major version";
+                                    placeholder: "e.g. 21";
+                                    text <=> root.java-install-major;
+                                }
+
+                                TextButton {
+                                    label: "Install Temurin";
+                                    icon: "download";
+                                    button-height: 34px;
+                                    min-button-width: 154px;
+                                    tooltip: "Download and install a verified Temurin JDK";
+                                    clicked => { root.install-java(); }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 8px;
+
+                                TextButton {
+                                    label: "Repair Selected";
+                                    icon: "refresh";
+                                    button-height: 34px;
+                                    min-button-width: 144px;
+                                    tooltip: "Verify or reinstall the selected managed runtime";
+                                    clicked => { root.repair-java(); }
+                                }
+
+                                TextButton {
+                                    label: "Remove Selected";
+                                    icon: "trash";
+                                    button-height: 34px;
+                                    min-button-width: 150px;
+                                    tooltip: "Remove the selected managed runtime and clear overrides that reference it";
+                                    clicked => { root.remove-java(); }
+                                }
+                            }
+
+                            ToggleCheck {
+                                label: "Automatically install a matching Temurin JDK when required";
+                                checked <=> root.java-auto-install;
+                            }
+                            Text {
+                                text: "When enabled, plan, launch, and instance install download the required runtime from Adoptium if no compatible Java is found. Save Changes applies this setting.";
+                                color: Theme.text-faint;
+                                font-size: Theme.font-size-caption;
+                                wrap: word-wrap;
+                            }
+
+                            Rectangle { height: 1px; background: Theme.divider; }
+
                             Text { text: "Detected Runtimes"; color: Theme.text; font-size: 15px; font-weight: 600; }
 
                             Rectangle {
@@ -685,7 +753,7 @@ export component SettingsView inherits Rectangle {
                                             alignment: center;
                                             spacing: 5px;
                                             Text { text: "No Java runtimes found"; color: Theme.text-muted; font-size: 12px; horizontal-alignment: center; }
-                                            Text { text: "Enter a path above or install a local JDK."; color: Theme.text-faint; font-size: 12px; horizontal-alignment: center; }
+                                            Text { text: "Enter a path above, install Temurin, or scan local JDKs."; color: Theme.text-faint; font-size: 12px; horizontal-alignment: center; }
                                         }
 
                                         for java in root.java-list : Rectangle {
@@ -694,7 +762,7 @@ export component SettingsView inherits Rectangle {
                                             background: root.config-java-path == java.path ? Theme.accent.with-alpha(0.13)
                                                 : java-row-touch.has-hover ? Theme.bg-elevated-hover : transparent;
                                             accessible-role: button;
-                                            accessible-label: "Select Java " + java.major + " for global default";
+                                            accessible-label: "Select Java " + java.major + (java.managed ? " managed" : "") + " for global default";
                                             accessible-action-default => { root.config-java-path = java.path; }
                                             VerticalLayout {
                                                 padding-left: 12px;
@@ -705,7 +773,7 @@ export component SettingsView inherits Rectangle {
                                                 alignment: center;
 
                                                 Text {
-                                                    text: "Java " + java.major + " · " + java.version + (java.vendor != "" ? " · " + java.vendor : "") + " · " + java.arch;
+                                                    text: "Java " + java.major + " · " + java.version + (java.vendor != "" ? " · " + java.vendor : "") + " · " + java.arch + (java.managed ? (java.healthy ? " · managed" : " · managed · needs repair") : "");
                                                     color: root.config-java-path == java.path ? Theme.accent : Theme.text;
                                                     font-size: 12px;
                                                     font-weight: 600;

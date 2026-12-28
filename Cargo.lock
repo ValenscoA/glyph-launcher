@@ -1538,6 +1538,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
+ "flate2",
  "getrandom 0.4.4",
  "i-slint-backend-testing",
  "image",
@@ -1548,8 +1549,10 @@ dependencies = [
  "rune-modules",
  "serde_json",
  "sha1",
+ "sha2",
  "slint",
  "slint-build",
+ "tar",
  "tokio",
  "tracing",
  "tracing-subscriber",

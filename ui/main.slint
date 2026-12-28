@@ -145,6 +145,8 @@ export component MainWindow inherits Window {
     in-out property <string> config-http-timeout: "30";
     in-out property <string> config-download-timeout: "300";
     in-out property <bool> config-verify-on-launch: true;
+    in-out property <string> java-install-major: "21";
+    in-out property <bool> java-auto-install: true;
 
     // Appearance.
     in-out property <string> theme-mode: "dark";
@@ -179,6 +181,9 @@ export component MainWindow inherits Window {
     callback refresh-java();
     callback probe-java();
     callback set-global-java();
+    callback install-java();
+    callback repair-java();
+    callback remove-java();
     callback toggle-view-mode();
     callback toggle-group-mode();
     callback select-instance-by-name(name: string);
@@ -747,6 +752,8 @@ export component MainWindow inherits Window {
                         config-http-timeout <=> root.config-http-timeout;
                         config-download-timeout <=> root.config-download-timeout;
                         config-verify-on-launch <=> root.config-verify-on-launch;
+                        java-install-major <=> root.java-install-major;
+                        java-auto-install <=> root.java-auto-install;
                         list-view <=> root.list-view;
                         group-instances <=> root.group-instances;
                         theme-mode <=> root.theme-mode;
@@ -770,6 +777,9 @@ export component MainWindow inherits Window {
                         refresh-java => { root.refresh-java(); }
                         probe-java => { root.probe-java(); }
                         set-global-java => { root.set-global-java(); }
+                        install-java => { root.install-java(); }
+                        repair-java => { root.repair-java(); }
+                        remove-java => { root.remove-java(); }
                         open-data-folder => { root.open-data-folder(); }
                         open-instances-folder => { root.open-instances-folder(); }
                         refresh-state => { root.refresh-state(); }

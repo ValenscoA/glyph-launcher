@@ -104,7 +104,7 @@ pub async fn prepare(data_dir, cfg, env, instance_name, options) {
     if java_override == "" {
         java_override = cfg["java_path"];
     }
-    let java_info = java::resolve_for(required_java, java_override, cfg.clone()).await?;
+    let java_info = java::resolve_for(required_java, java_override, cfg.clone(), env.clone()).await?;
     let java_description = java::describe(java_info.clone());
 
     let auth = resolve_auth(data_dir.clone(), cfg.clone(), option_bool(options, "dry_run")).await?;

@@ -99,7 +99,7 @@ pub async fn install_instance(data_dir, cfg, requested, instance_flag, java_flag
     let java_warning = "";
     let java_selected = false;
     ui::status("Selecting Java runtime");
-    let selected = java::resolve_for(required_java, java_flag, cfg.clone()).await;
+    let selected = java::resolve_for(required_java, java_flag, cfg.clone(), env.clone()).await;
     match selected {
         Ok(info) => {
             java_path = info["path"];
@@ -108,11 +108,25 @@ pub async fn install_instance(data_dir, cfg, requested, instance_flag, java_flag
             java_selected = true;
         }
         Err(error) => {
-            java_warning = error;
-            if old_java_path != "" && fs::is_file(old_java_path) && old_java_major > 0 {
-                java_path = old_java_path;
-                java_major = old_java_major;
+            let used_old = false;
+            if java_flag == "" && cfg["java_path"] == "" && old_java_path != "" && fs::is_file(old_java_path) {
+                match java::probe(old_java_path.clone()).await {
+                    Ok(old_info) => {
+                        if required_java <= 0 || old_info["major"] >= required_java {
+                            java_path = old_info["path"];
+                            java_major = old_info["major"];
+                            java_description = java::describe(old_info);
+                            java_selected = true;
+                            used_old = true;
+                        }
+                    }
+                    Err(_) => {}
+                }
             }
+            if !used_old {
+                return Err(`Java runtime selection failed: ${error}`);
+            }
+            java_warning = error;
         }
     }
     util::check_cancelled()?;

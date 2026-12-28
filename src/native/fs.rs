@@ -2,6 +2,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::UNIX_EPOCH;
 
 use rune::{ContextError, Module};
 
@@ -20,6 +21,7 @@ pub fn module() -> Result<Module, ContextError> {
     m.function("exists", exists).build()?;
     m.function("is_file", is_file).build()?;
     m.function("is_dir", is_dir).build()?;
+    m.function("create_dir", create_dir).build()?;
     m.function("create_dir_all", create_dir_all).build()?;
     m.function("list_dir", list_dir).build()?;
     m.function("remove_file", remove_file).build()?;
@@ -27,6 +29,7 @@ pub fn module() -> Result<Module, ContextError> {
     m.function("rename", rename).build()?;
     m.function("canonicalize", canonicalize).build()?;
     m.function("file_size", file_size).build()?;
+    m.function("modified_unix", modified_unix).build()?;
     m.function("set_private_permissions", set_private_permissions)
         .build()?;
     m.function("set_executable", set_executable).build()?;
@@ -187,8 +190,24 @@ fn is_dir(path: &str) -> bool {
     Path::new(path).is_dir()
 }
 
+fn create_dir(path: &str) -> io::Result<()> {
+    fs::create_dir(path)
+}
+
 fn create_dir_all(path: &str) -> io::Result<()> {
     fs::create_dir_all(path)
+}
+
+fn modified_unix(path: &str) -> io::Result<i64> {
+    let modified = fs::metadata(path)?.modified()?;
+    let duration = modified.duration_since(UNIX_EPOCH).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "modification time is before the Unix epoch",
+        )
+    })?;
+    i64::try_from(duration.as_secs())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "modification time overflow"))
 }
 
 fn list_dir(path: &str) -> io::Result<Vec<String>> {
@@ -491,6 +510,18 @@ mod tests {
             assert!(is_symlink(&link.to_string_lossy()));
             assert!(!is_symlink(&path.to_string_lossy()));
         }
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn creates_exclusive_directories_and_reports_mtime() {
+        let root = temp_root("lock");
+        let lock = root.join(".lock");
+        create_dir(&lock.to_string_lossy()).unwrap();
+        let second = create_dir(&lock.to_string_lossy()).unwrap_err();
+        assert_eq!(second.kind(), io::ErrorKind::AlreadyExists);
+        let modified = modified_unix(&lock.to_string_lossy()).unwrap();
+        assert!(modified > 0);
         fs::remove_dir_all(&root).unwrap();
     }
 

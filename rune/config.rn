@@ -11,6 +11,8 @@ pub fn defaults(data_dir) {
         "http_timeout_secs": 30,
         "download_timeout_secs": 300,
         "java_path": "",
+        "adoptium_api_url": "https://api.adoptium.net/v3",
+        "java_auto_install": true,
         "microsoft_client_id": "",
         "jvm_args": [],
         "verify_on_launch": true,
@@ -80,6 +82,16 @@ pub fn load(data_dir) {
     }
     if parsed.contains_key("java_path") {
         config["java_path"] = util::req_str(parsed, "java_path")?;
+    }
+    if parsed.contains_key("adoptium_api_url") {
+        config["adoptium_api_url"] = util::req_str(parsed, "adoptium_api_url")?;
+    }
+    if parsed.contains_key("java_auto_install") {
+        let value = util::field(parsed, "java_auto_install")?;
+        if !(value is bool) {
+            return Err("config field 'java_auto_install' must be a boolean");
+        }
+        config["java_auto_install"] = value;
     }
     if parsed.contains_key("microsoft_client_id") {
         config["microsoft_client_id"] = util::req_str(parsed, "microsoft_client_id")?;
@@ -166,6 +178,21 @@ pub fn validate(config) {
     if java_path.contains("\n") || java_path.contains("\r") || java_path.contains("\0") {
         return Err("config field 'java_path' must not contain control characters");
     }
+    let adoptium_api_url = util::req_str(config, "adoptium_api_url")?;
+    if adoptium_api_url == ""
+        || adoptium_api_url.len() > 2048
+        || !(adoptium_api_url.starts_with("https://") || adoptium_api_url.starts_with("http://"))
+        || adoptium_api_url.contains("\n")
+        || adoptium_api_url.contains("\r")
+        || adoptium_api_url.contains("\0")
+        || adoptium_api_url.contains(" ")
+    {
+        return Err("config field 'adoptium_api_url' must be an HTTP(S) URL without spaces or control characters");
+    }
+    let java_auto_install = util::field(config, "java_auto_install")?;
+    if !(java_auto_install is bool) {
+        return Err("config field 'java_auto_install' must be a boolean");
+    }
     let jvm_args = util::req_vec(config, "jvm_args")?;
     if jvm_args.len() > 256 {
         return Err("config field 'jvm_args' must contain at most 256 entries");
@@ -227,6 +254,8 @@ pub fn save(data_dir, config) {
         "http_timeout_secs": config["http_timeout_secs"],
         "download_timeout_secs": config["download_timeout_secs"],
         "java_path": config["java_path"],
+        "adoptium_api_url": config["adoptium_api_url"],
+        "java_auto_install": config["java_auto_install"],
         "microsoft_client_id": config["microsoft_client_id"],
         "jvm_args": config["jvm_args"],
         "verify_on_launch": config["verify_on_launch"],
@@ -254,6 +283,8 @@ fn update_key_allowed(key) {
         "http_timeout_secs" => true,
         "download_timeout_secs" => true,
         "java_path" => true,
+        "adoptium_api_url" => true,
+        "java_auto_install" => true,
         "microsoft_client_id" => true,
         "jvm_args" => true,
         "verify_on_launch" => true,

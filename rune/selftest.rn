@@ -7,6 +7,7 @@ use crate::launch;
 use crate::metadata;
 use crate::rules;
 use crate::util;
+use glyph::crypto;
 use glyph::fs;
 
 fn check(counter, condition, message) {
@@ -415,6 +416,93 @@ pub fn run(data_dir) {
     check(counter, is_err(config::update(root.clone(), #{"ui_accent": "green"})), "invalid accent color rejected")?;
     check(counter, is_err(config::update(root.clone(), #{"ui_watermark": "yes"})), "invalid watermark preference rejected")?;
     check(counter, is_err(config::update(root.clone(), #{"ui_transparency": "yes"})), "invalid transparency preference rejected")?;
+    check(counter, default_cfg["adoptium_api_url"] == "https://api.adoptium.net/v3" && default_cfg["java_auto_install"] == true, "managed Java defaults present")?;
+    check(counter, is_err(config::update(root.clone(), #{"adoptium_api_url": "ftp://example.invalid"})), "invalid Adoptium URL rejected")?;
+    check(counter, is_err(config::update(root.clone(), #{"java_auto_install": "yes"})), "invalid auto-install preference rejected")?;
+
+    // M4 managed Java metadata, selection, and runtime marker checks
+    let java_os = java::api_os("osx")?;
+    let java_arch = java::api_arch("x86_64")?;
+    check(counter, java_os == "mac" && java_arch == "x64", "Adoptium OS/architecture mapping")?;
+    check(counter, is_err(java::api_os("plan9")) && is_err(java::api_arch("mips")), "unsupported Adoptium platform rejected")?;
+    let parsed_major = java::parse_major_arg("21")?;
+    check(counter, parsed_major == 21 && is_err(java::parse_major_arg("0")) && is_err(java::parse_major_arg("21.0")), "managed Java major argument validation")?;
+    let url_env = #{"os": "linux", "arch": "x86_64"};
+    let api_url = java::adoptium_url(default_cfg.clone(), 21, url_env)?;
+    check(counter, api_url == "https://api.adoptium.net/v3/assets/latest/21/hotspot?architecture=x64&image_type=jdk&os=linux&vendor=eclipse", "Adoptium asset URL constructed")?;
+    let hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let asset_obj = #{
+        "release_name": "jdk-21.0.1+1",
+        "version": #{"major": 21, "openjdk_version": "21.0.1"},
+        "binary": #{
+            "os": "linux",
+            "architecture": "x64",
+            "image_type": "jdk",
+            "package": #{
+                "name": "OpenJDK21U-jdk.tar.gz",
+                "link": "https://example.invalid/jdk.tar.gz",
+                "size": 1234,
+                "checksum": hash,
+            },
+        },
+    };
+    let asset_text = json::to_string([asset_obj])?;
+    let asset = java::parse_adoptium_asset(asset_text.clone(), 21, "linux", "x64")?;
+    check(counter, asset["format"] == "tar.gz" && asset["sha256"] == hash && asset["major"] == 21 && asset["size"] == 1234, "Adoptium asset metadata parsed")?;
+    check(counter, is_err(java::parse_adoptium_asset(asset_text.clone(), 17, "linux", "x64")), "wrong Adoptium major rejected")?;
+    check(counter, is_err(java::parse_adoptium_asset(asset_text.clone(), 21, "windows", "x64")), "wrong Adoptium target rejected")?;
+    let bad_checksum_text = asset_text.replace(hash, "xyz");
+    check(counter, is_err(java::parse_adoptium_asset(bad_checksum_text, 21, "linux", "x64")), "invalid Adoptium checksum rejected")?;
+    check(counter, is_err(java::parse_adoptium_asset("[]", 21, "linux", "x64")), "empty Adoptium asset list rejected")?;
+    let marker_ok = #{
+        "schema": 1,
+        "major": 21,
+        "version": "21.0.1",
+        "vendor": "Eclipse Adoptium",
+        "arch": "x86_64",
+        "home": "",
+        "executable": "bin/java",
+        "archive_url": "https://example.invalid/jdk.tar.gz",
+        "archive_sha256": hash,
+        "archive_size": 1234,
+        "archive_format": "tar.gz",
+        "file_count": 3,
+        "release_sha256": hash,
+        "executable_sha256": hash,
+    };
+    let checked_marker = java::validate_marker(marker_ok.clone(), 21)?;
+    check(counter, checked_marker["major"] == 21, "Java runtime marker validated")?;
+    let bad_marker = marker_ok.clone();
+    bad_marker["executable"] = "../escape";
+    check(counter, is_err(java::validate_marker(bad_marker, 21)), "unsafe Java marker executable rejected")?;
+    check(counter, is_err(java::validate_marker(marker_ok.clone(), 17)), "mismatched Java marker major rejected")?;
+    let m21 = #{"path": "/managed/21/bin/java", "major": 21, "managed": true, "healthy": true};
+    let s21 = #{"path": "/system/21/bin/java", "major": 21, "managed": false, "healthy": true};
+    let s25 = #{"path": "/system/25/bin/java", "major": 25, "managed": false, "healthy": true};
+    let broken = #{"path": "/managed/17/bin/java", "major": 17, "managed": true, "healthy": false};
+    let exact = java::pick_runtime([s21.clone(), m21.clone(), s25.clone()], 21);
+    check(counter, match exact { Some(info) => info["path"] == m21["path"], None => false }, "managed exact Java preferred")?;
+    let higher = java::pick_runtime([broken.clone(), s25.clone(), m21.clone()], 17);
+    check(counter, match higher { Some(info) => info["major"] == 21, None => false }, "lowest compatible healthy Java selected")?;
+    let any = java::pick_runtime([s21.clone(), s25.clone(), m21.clone()], 0);
+    check(counter, match any { Some(info) => info["major"] == 25, None => false }, "highest Java selected when unconstrained")?;
+    check(counter, match java::pick_runtime([broken], 17) { Some(_) => false, None => true }, "unhealthy Java runtime skipped")?;
+    check(counter, java::path_contains("/data/java/22", "/data/java/22/bin/java") && java::path_contains("/data/java/22", "/data/java/22") && !java::path_contains("/data/java/22", "/data/java/220/bin/java"), "managed Java path containment")?;
+    let jdk_home = fs::join_path(root.clone(), "managed-java-test");
+    fs::create_dir_all(fs::join_path(jdk_home.clone(), "bin"))?;
+    fs::write_string(fs::join_path(jdk_home.clone(), "release"), "JAVA_VERSION=\"21.0.1\"\n")?;
+    fs::write_string(fs::join_path(fs::join_path(jdk_home.clone(), "bin"), "java"), "fake-java")?;
+    let release_hash = crypto::sha256_file(fs::join_path(jdk_home.clone(), "release"))?;
+    let exe_hash = crypto::sha256_file(fs::join_path(fs::join_path(jdk_home.clone(), "bin"), "java"))?;
+    let real_marker = marker_ok.clone();
+    real_marker["release_sha256"] = release_hash;
+    real_marker["executable_sha256"] = exe_hash;
+    fs::write_string(fs::join_path(jdk_home.clone(), ".glyph-java.json"), json::to_string(real_marker)?)?;
+    let inspected = java::inspect_managed_home(jdk_home.clone(), 21)?;
+    check(counter, inspected["healthy"] == true, "managed Java runtime marker and hashes verified")?;
+    fs::write_string(fs::join_path(jdk_home.clone(), "release"), "tampered")?;
+    let damaged = java::inspect_managed_home(jdk_home, 21)?;
+    check(counter, damaged["healthy"] == false && damaged["status"] == "needs repair", "tampered managed Java runtime detected")?;
 
     // M3 instance playtime, verification tracking, export and shortcut generation
     let first_play = instance::record_playtime(root.clone(), "beta", 1000, 1365)?;

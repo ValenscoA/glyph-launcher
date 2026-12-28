@@ -8,6 +8,7 @@ use reqwest::header::ACCEPT_ENCODING;
 use reqwest::Method;
 use rune::{ContextError, Module};
 use sha1::{Digest, Sha1};
+use sha2::Sha256;
 use tokio::io::AsyncWriteExt;
 
 use crate::native::crypto::hex_encode;
@@ -26,6 +27,7 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 pub fn module() -> Result<Module, ContextError> {
     let mut m = Module::with_crate_item("glyph", ["net"])?;
     m.function("download", download).build()?;
+    m.function("download_sha256", download_sha256).build()?;
     m.function("cache_asset", cache_asset).build()?;
     m.function("request", request).build()?;
     m.function("form_encode", form_encode).build()?;
@@ -46,16 +48,109 @@ async fn download(
     expected_size: i64,
     timeout_secs: i64,
 ) -> io::Result<i64> {
+    download_with_hash(
+        url,
+        destination,
+        expected_sha1,
+        expected_size,
+        timeout_secs,
+        HashAlgorithm::Sha1,
+    )
+    .await
+}
+
+async fn download_sha256(
+    url: String,
+    destination: String,
+    expected_sha256: String,
+    expected_size: i64,
+    timeout_secs: i64,
+) -> io::Result<i64> {
+    download_with_hash(
+        url,
+        destination,
+        expected_sha256,
+        expected_size,
+        timeout_secs,
+        HashAlgorithm::Sha256,
+    )
+    .await
+}
+
+#[derive(Clone, Copy)]
+enum HashAlgorithm {
+    Sha1,
+    Sha256,
+}
+
+impl HashAlgorithm {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Sha1 => "SHA-1",
+            Self::Sha256 => "SHA-256",
+        }
+    }
+
+    fn expected_len(self) -> usize {
+        match self {
+            Self::Sha1 => 40,
+            Self::Sha256 => 64,
+        }
+    }
+
+    fn hasher(self) -> Hasher {
+        match self {
+            Self::Sha1 => Hasher::Sha1(Sha1::new()),
+            Self::Sha256 => Hasher::Sha256(Sha256::new()),
+        }
+    }
+}
+
+enum Hasher {
+    Sha1(Sha1),
+    Sha256(Sha256),
+}
+
+impl Hasher {
+    fn update(&mut self, data: &[u8]) {
+        match self {
+            Self::Sha1(hasher) => hasher.update(data),
+            Self::Sha256(hasher) => hasher.update(data),
+        }
+    }
+
+    fn finalize_hex(self) -> String {
+        match self {
+            Self::Sha1(hasher) => hex_encode(&hasher.finalize()),
+            Self::Sha256(hasher) => hex_encode(&hasher.finalize()),
+        }
+    }
+}
+
+async fn download_with_hash(
+    url: String,
+    destination: String,
+    expected_digest: String,
+    expected_size: i64,
+    timeout_secs: i64,
+    algorithm: HashAlgorithm,
+) -> io::Result<i64> {
     if expected_size < 0 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "expected size must not be negative",
         ));
     }
-    if expected_sha1.len() != 40 || !expected_sha1.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if expected_digest.len() != algorithm.expected_len()
+        || !expected_digest.bytes().all(|b| b.is_ascii_hexdigit())
+    {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "expected SHA-1 must be 40 hexadecimal characters",
+            format!(
+                "expected {} must be {} hexadecimal characters",
+                algorithm.label(),
+                algorithm.expected_len()
+            ),
         ));
     }
 
@@ -66,12 +161,16 @@ async fn download(
         }
     }
     let (tmp, file) = create_temp_file(&destination).await?;
+    let expected = ExpectedDigest {
+        algorithm,
+        expected: expected_digest,
+    };
     let result = download_to(
         &url,
         &tmp,
         file,
         &destination,
-        &expected_sha1,
+        &expected,
         expected_size,
         Duration::from_secs(timeout_secs.clamp(1, 3600) as u64),
     )
@@ -199,12 +298,17 @@ async fn cache_asset_to(
     Ok(total)
 }
 
+struct ExpectedDigest {
+    algorithm: HashAlgorithm,
+    expected: String,
+}
+
 async fn download_to(
     url: &str,
     tmp: &Path,
     file: tokio::fs::File,
     destination: &Path,
-    expected_sha1: &str,
+    expected: &ExpectedDigest,
     expected_size: i64,
     timeout: Duration,
 ) -> io::Result<i64> {
@@ -239,7 +343,7 @@ async fn download_to(
     }
 
     let mut writer = tokio::io::BufWriter::with_capacity(64 * 1024, file);
-    let mut hasher = Sha1::new();
+    let mut hasher = expected.algorithm.hasher();
     let mut total: i64 = 0;
 
     let transfer = async {
@@ -281,11 +385,15 @@ async fn download_to(
         ));
     }
 
-    let actual_sha1 = hex_encode(&hasher.finalize());
-    if !actual_sha1.eq_ignore_ascii_case(expected_sha1) {
+    let actual_digest = hasher.finalize_hex();
+    if !actual_digest.eq_ignore_ascii_case(&expected.expected) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            format!("SHA-1 mismatch for {url}: expected {expected_sha1}, got {actual_sha1}"),
+            format!(
+                "{} mismatch for {url}: expected {}, got {actual_digest}",
+                expected.algorithm.label(),
+                expected.expected
+            ),
         ));
     }
 
@@ -568,6 +676,44 @@ mod tests {
             .map(|entry| entry.unwrap().file_name())
             .collect();
         assert_eq!(entries, vec![std::ffi::OsString::from("file.bin")]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn downloads_and_verifies_sha256() {
+        let body = b"sha256-verified-body";
+        let digest: String = sha2::Sha256::digest(body)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let url = serve_once(http_response("200 OK", body)).await;
+        let root = temp_dir("sha256");
+        let destination = root.join("file.bin");
+        let written = download_sha256(
+            url,
+            destination.to_string_lossy().into_owned(),
+            digest,
+            body.len() as i64,
+            10,
+        )
+        .await
+        .unwrap();
+        assert_eq!(written, body.len() as i64);
+        assert_eq!(std::fs::read(&destination).unwrap(), body);
+
+        let url = serve_once(http_response("200 OK", b"tampered")).await;
+        let mismatch = root.join("mismatch.bin");
+        let error = download_sha256(
+            url,
+            mismatch.to_string_lossy().into_owned(),
+            "0".repeat(64),
+            8,
+            10,
+        )
+        .await
+        .expect_err("SHA-256 mismatch must fail");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(!mismatch.exists());
         std::fs::remove_dir_all(&root).unwrap();
     }
 
