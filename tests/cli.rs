@@ -5,7 +5,7 @@ use std::io::{Cursor, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -39,6 +39,7 @@ impl Drop for TempDir {
 struct FixtureServer {
     base_url: String,
     stop: Arc<AtomicBool>,
+    requests: Arc<AtomicUsize>,
     handle: Option<thread::JoinHandle<()>>,
 }
 
@@ -48,12 +49,17 @@ impl FixtureServer {
         let addr = listener.local_addr().unwrap();
         let routes = Arc::new(Mutex::new(routes));
         let stop = Arc::new(AtomicBool::new(false));
+        let requests = Arc::new(AtomicUsize::new(0));
         let stop_thread = Arc::clone(&stop);
+        let requests_thread = Arc::clone(&requests);
 
         let handle = thread::spawn(move || {
             while !stop_thread.load(Ordering::Relaxed) {
                 match listener.accept() {
-                    Ok((stream, _)) => handle_connection(stream, &routes),
+                    Ok((stream, _)) => {
+                        requests_thread.fetch_add(1, Ordering::SeqCst);
+                        handle_connection(stream, &routes);
+                    }
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                         thread::sleep(Duration::from_millis(5));
                     }
@@ -65,8 +71,13 @@ impl FixtureServer {
         Self {
             base_url: format!("http://{addr}"),
             stop,
+            requests,
             handle: Some(handle),
         }
+    }
+
+    fn requests(&self) -> usize {
+        self.requests.load(Ordering::SeqCst)
     }
 
     fn stop(&mut self) {
@@ -4562,4 +4573,592 @@ fn mod_loader_rejects_malicious_metadata_and_wires_gui_actions() {
     assert!(!data_dir
         .join("instances/.locks/gui-loader-create.lock")
         .exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn offline_local_accounts_launch_without_network_and_ignore_online_env_overrides() {
+    let temp = TempDir::new("offline-local");
+    let data_dir = temp.path.join("data");
+    let keyring_dir = temp.path.join("keyring");
+    let keyring_str = keyring_dir.to_str().unwrap();
+    let jdk = fake_jdk_with_script(&temp.path);
+    let native_jar = build_zip(&[("native/libtest.so", b"native-bytes")]);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let base_url = format!("http://{addr}");
+    let (routes, _) = build_fixture(&base_url, native_jar);
+    let server = FixtureServer::start(listener, routes);
+    write_fixture_config(&data_dir, &server.base_url);
+    let install = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &["install", "test-release", "--instance", "fixture"],
+        &[],
+    );
+    assert_success(&install, "install fixture for offline local account");
+    let keyring_env = [("SIGILNEST_KEYRING_TEST_DIR", keyring_str)];
+
+    let add = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &["accounts", "add-offline", "Steve"],
+        &keyring_env,
+    );
+    assert_success(&add, "add offline account");
+    assert_eq!(count_files(&keyring_dir), 0);
+    let store: Value =
+        serde_json::from_str(&fs::read_to_string(data_dir.join("accounts.json")).unwrap()).unwrap();
+    assert_eq!(store["schema"], json!(2));
+    assert_eq!(store["accounts"][0]["account_type"], json!("offline"));
+    assert_eq!(store["accounts"][0]["name"], json!("Steve"));
+    assert_eq!(
+        store["accounts"][0]["uuid"],
+        json!("5627dd98e6be3c21b8a8e92344183641")
+    );
+    assert_eq!(
+        store["accounts"][0]["account_id"], store["active"],
+        "offline account selected by stable id"
+    );
+    assert_eq!(store["accounts"][0]["owned_minecraft"], json!(false));
+    let stable_id = store["accounts"][0]["account_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let short = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &["accounts", "add-offline", "A"],
+        &keyring_env,
+    );
+    assert_eq!(short.status.code(), Some(1));
+    let duplicate = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &["accounts", "add-offline", "steve"],
+        &keyring_env,
+    );
+    assert_eq!(duplicate.status.code(), Some(1));
+    let info = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &["accounts", "info", "Steve"],
+        &keyring_env,
+    );
+    assert_success(&info, "offline account info");
+    let info_stdout = String::from_utf8_lossy(&info.stdout);
+    assert!(info_stdout.contains("Type:               offline"));
+    assert!(info_stdout.contains("Offline eligible:   true"));
+
+    let world = data_dir.join("instances/fixture/minecraft/saves/world/level.dat");
+    fs::create_dir_all(world.parent().unwrap()).unwrap();
+    fs::write(&world, b"world-preserved").unwrap();
+    let rename = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &["accounts", "rename", &stable_id, "Alex"],
+        &keyring_env,
+    );
+    assert_success(&rename, "rename offline account");
+    let store: Value =
+        serde_json::from_str(&fs::read_to_string(data_dir.join("accounts.json")).unwrap()).unwrap();
+    assert_eq!(store["accounts"][0]["name"], json!("Alex"));
+    assert_eq!(store["accounts"][0]["account_id"], json!(stable_id));
+    assert_eq!(
+        store["accounts"][0]["uuid"],
+        json!("36532b5ec4423dbba24cc7e55d0f979a")
+    );
+    assert_eq!(store["active"], json!(stable_id));
+    assert_eq!(fs::read(&world).unwrap(), b"world-preserved");
+    assert_eq!(count_files(&keyring_dir), 0);
+
+    let remove = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &["accounts", "remove", "Alex"],
+        &keyring_env,
+    );
+    assert_success(&remove, "remove offline account");
+    let store: Value =
+        serde_json::from_str(&fs::read_to_string(data_dir.join("accounts.json")).unwrap()).unwrap();
+    assert_eq!(store["accounts"].as_array().unwrap().len(), 0);
+    assert_eq!(store["active"], json!(""));
+    assert_eq!(count_files(&keyring_dir), 0);
+    assert_eq!(fs::read(&world).unwrap(), b"world-preserved");
+
+    let add = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &["accounts", "add-offline", "Steve"],
+        &keyring_env,
+    );
+    assert_success(&add, "re-add offline account");
+    let online_plan = run_sigilnest(&data_dir, &jdk, &["plan", "fixture"], &keyring_env);
+    assert_eq!(online_plan.status.code(), Some(1));
+    let online_stderr = String::from_utf8_lossy(&online_plan.stderr);
+    assert!(
+        online_stderr.contains("cannot launch online") || online_stderr.contains("use --offline"),
+        "stderr: {online_stderr}"
+    );
+
+    let override_env = [
+        ("SIGILNEST_KEYRING_TEST_DIR", keyring_str),
+        ("SIGILNEST_MINECRAFT_ACCESS_TOKEN", "override-secret-token"),
+        (
+            "SIGILNEST_MINECRAFT_UUID",
+            "fedcba9876543210fedcba9876543210",
+        ),
+        ("SIGILNEST_MINECRAFT_USERNAME", "OverrideUser"),
+    ];
+    let requests_before = server.requests();
+    let offline_plan = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &["plan", "fixture", "--offline"],
+        &override_env,
+    );
+    assert_success(&offline_plan, "offline plan with env override present");
+    let plan_stdout = String::from_utf8_lossy(&offline_plan.stdout);
+    assert!(
+        plan_stdout.contains("Mode:      offline"),
+        "stdout: {plan_stdout}"
+    );
+    assert!(plan_stdout.contains("Steve"));
+    assert!(plan_stdout.contains("5627dd98e6be3c21b8a8e92344183641"));
+    assert!(plan_stdout.contains("<redacted>"));
+    assert!(!plan_stdout.contains("OverrideUser"));
+    assert!(!plan_stdout.contains("override-secret-token"));
+    assert_eq!(
+        server.requests(),
+        requests_before,
+        "offline plan made no network request"
+    );
+
+    let capture = temp.path.join("offline-local-capture.txt");
+    let mut launch_env = override_env.to_vec();
+    launch_env.push(("SIGILNEST_TEST_CAPTURE", capture.to_str().unwrap()));
+    launch_env.push(("SIGILNEST_TEST_EXIT", "0"));
+    let launch = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &["launch", "fixture", "--offline"],
+        &launch_env,
+    );
+    assert_success(&launch, "offline local launch");
+    assert_eq!(
+        server.requests(),
+        requests_before,
+        "offline launch made no network request"
+    );
+    let captured = fs::read_to_string(&capture).unwrap();
+    assert!(captured.lines().any(|line| line == "ARG=Steve"));
+    assert!(captured
+        .lines()
+        .any(|line| line == "ARG=5627dd98e6be3c21b8a8e92344183641"));
+    assert!(captured.lines().any(|line| line == "ARG=0"));
+    assert!(!captured.contains("OverrideUser"));
+    assert!(!captured.contains("override-secret-token"));
+    assert!(captured.lines().any(|line| line == "TOKEN_ENV="));
+
+    let config_on = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &["config", "set", "offline_mode", "true"],
+        &override_env,
+    );
+    assert_success(&config_on, "enable offline mode");
+    let config_text = fs::read_to_string(data_dir.join("config.toml")).unwrap();
+    assert!(config_text.contains("offline_mode = true"));
+    let requests_before = server.requests();
+    let offline_plan = run_sigilnest(&data_dir, &jdk, &["plan", "fixture"], &override_env);
+    assert_success(&offline_plan, "global offline_mode plan");
+    let plan_stdout = String::from_utf8_lossy(&offline_plan.stdout);
+    assert!(plan_stdout.contains("Mode:      offline"));
+    assert!(plan_stdout.contains("Steve"));
+    assert!(!plan_stdout.contains("OverrideUser"));
+
+    for args in [
+        vec!["manifest", "--refresh"],
+        vec!["versions", "--refresh"],
+        vec!["login"],
+        vec!["java", "install", "21"],
+        vec!["loader", "list", "Fabric", "test-release"],
+        vec!["install", "test-release", "--instance", "blocked-offline"],
+    ] {
+        let output = run_sigilnest(&data_dir, &jdk, &args, &override_env);
+        assert_eq!(output.status.code(), Some(1), "args: {args:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("offline mode is enabled"),
+            "args {args:?} stderr: {stderr}"
+        );
+    }
+    assert_eq!(
+        server.requests(),
+        requests_before,
+        "offline mode blocked all fixture network requests"
+    );
+
+    let config_off = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &["config", "set", "offline_mode", "false"],
+        &override_env,
+    );
+    assert_success(&config_off, "disable offline mode");
+    let refresh = run_sigilnest(&data_dir, &jdk, &["manifest", "--refresh"], &[]);
+    assert_success(&refresh, "manifest refresh after disabling offline mode");
+    assert!(server.requests() > requests_before);
+}
+
+#[test]
+fn offline_loader_readiness_and_prepare_offline_repair_cached_resources() {
+    let temp = TempDir::new("offline-ready");
+    let data_dir = temp.path.join("data");
+    let keyring_dir = temp.path.join("keyring");
+    let keyring_str = keyring_dir.to_str().unwrap();
+    let jdk = fake_jdk(&temp.path);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let base_url = format!("http://{addr}");
+    let (mut routes, _) = build_fixture_with_native(&base_url, None);
+    add_meta_loader_fixture(
+        &mut routes,
+        &base_url,
+        "Fabric",
+        "test-release",
+        &[("0.20.1", true)],
+        None,
+    );
+    let server = FixtureServer::start(listener, routes);
+    write_fixture_config(&data_dir, &server.base_url);
+    enable_fixture_loaders(&data_dir, &server.base_url);
+    let java_path = jdk.join("bin/java").to_string_lossy().into_owned();
+    let install = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &[
+            "install",
+            "test-release",
+            "--instance",
+            "fixture",
+            "--loader",
+            "Fabric",
+            "--loader-version",
+            "0.20.1",
+            "--java",
+            &java_path,
+        ],
+        &[],
+    );
+    assert_success(&install, "install Fabric fixture for offline readiness");
+    let keyring_env = [("SIGILNEST_KEYRING_TEST_DIR", keyring_str)];
+    let add = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &["accounts", "add-offline", "ReadyPlayer"],
+        &keyring_env,
+    );
+    assert_success(&add, "add offline account for readiness");
+
+    let ready = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &["instance", "offline-ready", "fixture"],
+        &keyring_env,
+    );
+    assert_success(&ready, "offline readiness with Fabric");
+    let ready_stdout = String::from_utf8_lossy(&ready.stdout);
+    assert!(ready_stdout.contains("[ok"), "stdout: {ready_stdout}");
+    assert!(ready_stdout.contains("metadata"), "stdout: {ready_stdout}");
+    assert!(ready_stdout.contains("loader"), "stdout: {ready_stdout}");
+    assert!(
+        ready_stdout.contains("ready for offline play"),
+        "stdout: {ready_stdout}"
+    );
+
+    let world = data_dir.join("instances/fixture/minecraft/saves/world/level.dat");
+    fs::create_dir_all(world.parent().unwrap()).unwrap();
+    fs::write(&world, b"offline-world").unwrap();
+    let profile = data_dir.join("meta/loaders/test-release/fabric-loader-0.20.1-test-release.json");
+    let loader_library = data_dir.join("libraries/example/fabric-b/1.0/fabric-b-1.0.jar");
+    assert!(profile.is_file());
+    assert!(loader_library.is_file());
+    fs::remove_file(&profile).unwrap();
+    fs::remove_file(&loader_library).unwrap();
+
+    let requests_before = server.requests();
+    let not_ready = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &["instance", "offline-ready", "fixture"],
+        &keyring_env,
+    );
+    assert_eq!(not_ready.status.code(), Some(1));
+    let not_ready_stdout = String::from_utf8_lossy(&not_ready.stdout);
+    assert!(
+        not_ready_stdout.contains("missing"),
+        "stdout: {not_ready_stdout}"
+    );
+    assert_eq!(
+        server.requests(),
+        requests_before,
+        "readiness check made no network request"
+    );
+
+    let prepare = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &[
+            "instance",
+            "prepare-offline",
+            "fixture",
+            "--java",
+            &java_path,
+        ],
+        &keyring_env,
+    );
+    assert_success(
+        &prepare,
+        "prepare offline repairs cached loader and library",
+    );
+    let prepare_stdout = String::from_utf8_lossy(&prepare.stdout);
+    assert!(
+        prepare_stdout.contains("Prepared 'fixture' for offline play"),
+        "stdout: {prepare_stdout}"
+    );
+    assert!(profile.is_file());
+    assert!(loader_library.is_file());
+    assert_eq!(fs::read(&world).unwrap(), b"offline-world");
+    assert!(server.requests() > requests_before);
+
+    let ready_again = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &["instance", "offline-ready", "fixture"],
+        &keyring_env,
+    );
+    assert_success(&ready_again, "readiness after prepare-offline");
+    let config_on = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &["config", "set", "offline_mode", "true"],
+        &keyring_env,
+    );
+    assert_success(&config_on, "enable offline mode for readiness");
+    let blocked_prepare = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &["instance", "prepare-offline", "fixture"],
+        &keyring_env,
+    );
+    assert_eq!(blocked_prepare.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&blocked_prepare.stderr);
+    assert!(
+        stderr.contains("offline mode is enabled"),
+        "stderr: {stderr}"
+    );
+    let ready_offline = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &["instance", "offline-ready", "fixture"],
+        &keyring_env,
+    );
+    assert_success(
+        &ready_offline,
+        "readiness works while offline_mode is enabled",
+    );
+}
+
+#[test]
+fn cached_microsoft_profile_offline_play_and_no_silent_downgrade() {
+    let temp = TempDir::new("offline-msa");
+    let data_dir = temp.path.join("data");
+    let keyring_dir = temp.path.join("keyring");
+    let keyring_str = keyring_dir.to_str().unwrap();
+    let jdk = fake_jdk_with_script(&temp.path);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let base_url = format!("http://{addr}");
+    let (routes, _) = build_fixture(
+        &base_url,
+        build_zip(&[("native/libtest.so", b"native-bytes")]),
+    );
+    let asset_server = FixtureServer::start(listener, routes);
+    write_fixture_config(&data_dir, &asset_server.base_url);
+    let install = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &["install", "test-release", "--instance", "fixture"],
+        &[],
+    );
+    assert_success(&install, "install fixture for cached Microsoft account");
+
+    let auth_server = AuthMockServer::start();
+    let auth_env = [
+        (
+            "SIGILNEST_AUTH_TEST_BASE_URL",
+            auth_server.base_url.as_str(),
+        ),
+        ("SIGILNEST_KEYRING_TEST_DIR", keyring_str),
+        ("SIGILNEST_MICROSOFT_CLIENT_ID", TEST_CLIENT_ID),
+    ];
+    let login = run_sigilnest(&data_dir, &jdk, &["login"], &auth_env);
+    assert_success(&login, "login for cached Microsoft offline test");
+    let accounts_path = data_dir.join("accounts.json");
+    let store: Value = serde_json::from_str(&fs::read_to_string(&accounts_path).unwrap()).unwrap();
+    let account_uuid = store["accounts"][0]["uuid"].as_str().unwrap().to_string();
+    assert_eq!(account_uuid, "0123456789abcdef0123456789abcdef");
+    assert_eq!(store["accounts"][0]["account_type"], json!("microsoft"));
+    let secret_path = test_keyring_secret_path(
+        &keyring_dir,
+        "sigilnest",
+        &format!("account:{account_uuid}"),
+    );
+    let secret_bytes = fs::read(&secret_path).unwrap();
+    fs::remove_file(&secret_path).unwrap();
+
+    // Offline play from a cached verified profile must not need keyring credentials or network.
+    let asset_requests = asset_server.requests();
+    let refresh_before = auth_server.refresh_calls();
+    let plan = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &["plan", "fixture", "--offline"],
+        &auth_env,
+    );
+    assert_success(
+        &plan,
+        "offline plan for cached Microsoft profile without keyring secret",
+    );
+    let plan_stdout = String::from_utf8_lossy(&plan.stdout);
+    assert!(
+        plan_stdout.contains("Mode:      offline"),
+        "stdout: {plan_stdout}"
+    );
+    assert!(plan_stdout.contains("AuthPlayer"));
+    assert!(plan_stdout.contains(&account_uuid));
+    assert!(plan_stdout.contains("<redacted>"));
+    let capture = temp.path.join("msa-offline-capture.txt");
+    let mut offline_env = auth_env.to_vec();
+    offline_env.push(("SIGILNEST_TEST_CAPTURE", capture.to_str().unwrap()));
+    offline_env.push(("SIGILNEST_TEST_EXIT", "0"));
+    let launch = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &["launch", "fixture", "--offline"],
+        &offline_env,
+    );
+    assert_success(
+        &launch,
+        "offline launch for cached Microsoft profile without keyring secret",
+    );
+    assert_eq!(asset_server.requests(), asset_requests);
+    assert_eq!(auth_server.refresh_calls(), refresh_before);
+    let captured = fs::read_to_string(&capture).unwrap();
+    assert!(captured.lines().any(|line| line == "ARG=AuthPlayer"));
+    assert!(captured
+        .lines()
+        .any(|line| line == format!("ARG={account_uuid}").as_str()));
+    assert!(captured.lines().any(|line| line == "ARG=0"));
+    fs::write(&secret_path, secret_bytes).unwrap();
+
+    // Expired token plus unreachable auth service: online launch fails without an implicit fallback.
+    let mut store: Value =
+        serde_json::from_str(&fs::read_to_string(&accounts_path).unwrap()).unwrap();
+    store["accounts"][0]["minecraft_expires_at"] = json!(0);
+    fs::write(&accounts_path, serde_json::to_vec(&store).unwrap()).unwrap();
+    let outage_env = [
+        ("SIGILNEST_AUTH_TEST_BASE_URL", "http://127.0.0.1:1"),
+        ("SIGILNEST_KEYRING_TEST_DIR", keyring_str),
+        ("SIGILNEST_MICROSOFT_CLIENT_ID", TEST_CLIENT_ID),
+    ];
+    let failed_capture = temp.path.join("msa-outage-capture.txt");
+    let mut online_env = outage_env.to_vec();
+    online_env.push(("SIGILNEST_TEST_CAPTURE", failed_capture.to_str().unwrap()));
+    online_env.push(("SIGILNEST_TEST_EXIT", "0"));
+    let online = run_sigilnest(&data_dir, &jdk, &["launch", "fixture"], &online_env);
+    assert_eq!(
+        online.status.code(),
+        Some(1),
+        "online outage must not silently launch"
+    );
+    let online_stderr = String::from_utf8_lossy(&online.stderr);
+    assert!(
+        online_stderr.contains("online authentication failed")
+            && online_stderr.contains("can launch offline"),
+        "stderr: {online_stderr}"
+    );
+    assert!(
+        !failed_capture.exists(),
+        "no process launched without offline confirmation"
+    );
+    let gui_launch = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &[
+            "gui-dispatch",
+            &json!({"action": "launch", "name": "fixture"}).to_string(),
+        ],
+        &outage_env,
+    );
+    assert_success(&gui_launch, "gui launch reports offline fallback offer");
+    let gui_launch_json: Value = serde_json::from_slice(&gui_launch.stdout).unwrap();
+    assert_eq!(gui_launch_json["ok"], json!(true));
+    assert_eq!(gui_launch_json["offline_fallback"], json!(true));
+    assert!(gui_launch_json["message"]
+        .as_str()
+        .unwrap()
+        .contains("can launch offline"));
+    let explicit_capture = temp.path.join("msa-outage-offline-capture.txt");
+    let mut explicit_env = outage_env.to_vec();
+    explicit_env.push(("SIGILNEST_TEST_CAPTURE", explicit_capture.to_str().unwrap()));
+    explicit_env.push(("SIGILNEST_TEST_EXIT", "0"));
+    let explicit = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &["launch", "fixture", "--offline"],
+        &explicit_env,
+    );
+    assert_success(
+        &explicit,
+        "explicit offline launch after temporary auth outage",
+    );
+    let explicit_captured = fs::read_to_string(&explicit_capture).unwrap();
+    assert!(explicit_captured
+        .lines()
+        .any(|line| line == "ARG=AuthPlayer"));
+    assert!(explicit_captured.lines().any(|line| line == "ARG=0"));
+
+    // Explicit revocation/expired grant must not offer or silently perform offline play.
+    auth_server.set_reject_refresh(true);
+    let revoke_capture = temp.path.join("msa-revoke-capture.txt");
+    let mut revoke_env = auth_env.to_vec();
+    revoke_env.push(("SIGILNEST_TEST_CAPTURE", revoke_capture.to_str().unwrap()));
+    revoke_env.push(("SIGILNEST_TEST_EXIT", "0"));
+    let revoked = run_sigilnest(&data_dir, &jdk, &["launch", "fixture"], &revoke_env);
+    assert_eq!(revoked.status.code(), Some(1));
+    let revoked_stderr = String::from_utf8_lossy(&revoked.stderr);
+    assert!(
+        revoked_stderr.contains("expired or revoked"),
+        "stderr: {revoked_stderr}"
+    );
+    assert!(!revoke_capture.exists());
+    let store: Value = serde_json::from_str(&fs::read_to_string(&accounts_path).unwrap()).unwrap();
+    assert_eq!(store["accounts"][0]["needs_reauth"], json!(true));
+    let offline_revoked = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &["launch", "fixture", "--offline"],
+        &revoke_env,
+    );
+    assert_eq!(offline_revoked.status.code(), Some(1));
+    let offline_revoked_stderr = String::from_utf8_lossy(&offline_revoked.stderr);
+    assert!(
+        offline_revoked_stderr.contains("cannot launch offline"),
+        "stderr: {offline_revoked_stderr}"
+    );
+    assert!(!revoke_capture.exists());
+    assert_eq!(auth_server.refresh_calls(), 1);
 }

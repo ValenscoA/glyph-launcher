@@ -1,0 +1,448 @@
+use crate::accounts;
+use crate::config;
+use crate::download;
+use crate::instance;
+use crate::java;
+use crate::loader;
+use crate::manifest;
+use crate::metadata;
+use crate::util;
+use sigilnest::fs;
+use sigilnest::platform;
+use sigilnest::ui;
+
+fn option_string(options, key) {
+    match options.get(key) {
+        Some(value) => {
+            if value is String {
+                value
+            } else {
+                ""
+            }
+        }
+        None => "",
+    }
+}
+
+fn option_bool(options, key, default_value) {
+    match util::opt_bool(options, key) {
+        Some(value) => value,
+        None => default_value,
+    }
+}
+
+fn resolve_java_override(options, settings, cfg) {
+    let java_override = option_string(options, "java_path");
+    if java_override == "" {
+        let stored = settings["java_path"];
+        if stored != "" && fs::is_file(stored) {
+            java_override = stored;
+        }
+    }
+    if java_override == "" {
+        java_override = cfg["java_path"];
+    }
+    Ok(java_override)
+}
+
+fn verify_downloads_quick(downloads) {
+    let total = downloads.len();
+    let verified = 0;
+    let missing = [];
+    let mismatched = [];
+    let index = 0;
+    while index < total {
+        if index == 0 || index % 64 == 0 || index + 1 == total {
+            util::check_cancelled()?;
+            ui::progress(index, total, "Checking managed files");
+        }
+        let item = downloads[index];
+        let path = util::req_str(item.clone(), "path")?;
+        let expected_size = util::req_i64(item, "size")?;
+        if !fs::exists(path.clone()) {
+            missing.push(path);
+        } else {
+            let actual_size = match fs::file_size(path.clone()) {
+                Ok(value) => value,
+                Err(_) => -1,
+            };
+            if actual_size == expected_size {
+                verified += 1;
+            } else {
+                mismatched.push(path);
+            }
+        }
+        index += 1;
+    }
+    ui::progress(total, total, "Readiness check complete");
+    Ok(#{
+        "total": total,
+        "verified": verified,
+        "missing": missing,
+        "mismatched": mismatched,
+    })
+}
+
+fn combine_file_summaries(first, second) {
+    let combined = #{
+        "total": first["total"] + second["total"],
+        "verified": first["verified"] + second["verified"],
+        "missing": [],
+        "mismatched": [],
+    };
+    for item in first["missing"] {
+        combined["missing"].push(item);
+    }
+    for item in second["missing"] {
+        combined["missing"].push(item);
+    }
+    for item in first["mismatched"] {
+        combined["mismatched"].push(item);
+    }
+    for item in second["mismatched"] {
+        combined["mismatched"].push(item);
+    }
+    Ok(combined)
+}
+
+fn account_check(data_dir, now) {
+    let check = #{
+        "id": "account",
+        "status": "missing",
+        "message": "No active account is available for offline play",
+    };
+    let kind = "";
+    let name = "";
+    let store = match accounts::load_store(data_dir) {
+        Ok(value) => value,
+        Err(error) => {
+            check["status"] = "error";
+            check["message"] = `Cannot read account store: ${error}`;
+            return Ok((check, false, kind, name));
+        }
+    };
+    let active = match accounts::active_account(store) {
+        Ok(Some(account)) => account,
+        Ok(None) => return Ok((check, false, kind, name)),
+        Err(error) => {
+            check["status"] = "error";
+            check["message"] = `Cannot resolve active account: ${error}`;
+            return Ok((check, false, kind, name));
+        }
+    };
+    name = util::req_str(active.clone(), "name")?;
+    let status = accounts::account_status_at(active, now)?;
+    kind = status["kind"];
+    if status["offline_eligible"] == true {
+        let label = if kind == "offline" {
+            `Local offline account '${name}' is ready`
+        } else {
+            `Cached Microsoft profile '${name}' is ready for offline play`
+        };
+        check["status"] = "ok";
+        check["message"] = label;
+        return Ok((check, true, kind, name));
+    }
+    check["status"] = "error";
+    check["message"] = status["offline_reason"];
+    Ok((check, false, kind, name))
+}
+
+pub async fn check(data_dir, cfg, env, instance_name, options) {
+    util::check_cancelled()?;
+    let info = instance::load(data_dir.clone(), instance_name.clone())?;
+    let version_id = util::req_str(info.clone(), "version_id")?;
+    let loader_name = instance::loader_name(info.clone())?;
+    let comprehensive = option_bool(options, "comprehensive", true);
+    let checks = [];
+    let missing = [];
+    let mismatched = [];
+    let file_summary = #{
+        "total": 0,
+        "verified": 0,
+        "missing": [],
+        "mismatched": [],
+    };
+    let loader_summary = #{
+        "total": 0,
+        "verified": 0,
+        "missing": [],
+        "mismatched": [],
+    };
+    let java_result = #{
+        "ready": false,
+        "path": "",
+        "major": 0,
+        "description": "",
+        "message": "",
+    };
+    let ready = true;
+
+    ui::status("Checking cached metadata");
+    let version_json_result = loader::load_effective_version_cached(cfg.clone(), data_dir.clone(), info.clone());
+    let version_json = match version_json_result {
+        Ok(value) => {
+            checks.push(#{
+                "id": "metadata",
+                "status": "ok",
+                "message": "Cached Minecraft and loader metadata are available",
+            });
+            value
+        }
+        Err(error) => {
+            ready = false;
+            checks.push(#{
+                "id": "metadata",
+                "status": "missing",
+                "message": error,
+            });
+            let account = account_check(data_dir.clone(), platform::now_unix())?;
+            checks.push(account.0);
+            if account.1 != true {
+                ready = false;
+            }
+            return Ok(#{
+                "instance": instance_name,
+                "version_id": version_id,
+                "loader": loader_name,
+                "ready": false,
+                "comprehensive": comprehensive,
+                "checks": checks,
+                "files": file_summary,
+                "loader_files": loader_summary,
+                "java": java_result,
+                "account": #{
+                    "ready": account.1,
+                    "kind": account.2,
+                    "name": account.3,
+                },
+                "missing": missing,
+                "mismatched": mismatched,
+                "message": `'${instance_name}' is not ready for offline play`,
+            });
+        }
+    };
+    util::check_cancelled()?;
+
+    ui::status("Checking mod loader files");
+    let loader_check = loader::verify_loader(data_dir.clone(), info.clone())?;
+    loader_summary = loader_check;
+    if loader_summary["total"] == 0 {
+        checks.push(#{
+            "id": "loader",
+            "status": "ok",
+            "message": "No mod loader profile is required",
+        });
+    } else if loader_summary["verified"] == loader_summary["total"] {
+        checks.push(#{
+            "id": "loader",
+            "status": "ok",
+            "message": `Loader profile and outputs verified (${loader_summary["verified"]}/${loader_summary["total"]})`,
+        });
+    } else {
+        ready = false;
+        for item in loader_summary["missing"] {
+            missing.push(item);
+        }
+        for item in loader_summary["mismatched"] {
+            mismatched.push(item);
+        }
+        checks.push(#{
+            "id": "loader",
+            "status": "missing",
+            "message": `Loader files incomplete (${loader_summary["verified"]}/${loader_summary["total"]} verified)`,
+        });
+    }
+    util::check_cancelled()?;
+
+    ui::status("Checking managed files");
+    let paths = metadata::data_paths(data_dir.clone());
+    let plans_result = metadata::build_full_plans(version_json.clone(), paths.clone(), util::platform_context(env.clone()), cfg.clone());
+    let plans = #{
+        "base": #{ "java_major": 0 },
+        "downloads": [],
+    };
+    let plans_ok = true;
+    match plans_result {
+        Ok(value) => {
+            plans = value;
+            plans_ok = true;
+        }
+        Err(error) => {
+            plans_ok = false;
+            ready = false;
+            checks.push(#{
+                "id": "files",
+                "status": "missing",
+                "message": error,
+            });
+        }
+    }
+    let downloads = plans["downloads"];
+    let required_java = 0;
+    if plans_ok {
+        required_java = util::req_i64(plans["base"], "java_major")?;
+        let summary = if comprehensive {
+            download::verify_downloads(downloads.clone())?
+        } else {
+            verify_downloads_quick(downloads.clone())?
+        };
+        file_summary = summary;
+        if file_summary["verified"] == file_summary["total"] {
+            checks.push(#{
+                "id": "files",
+                "status": "ok",
+                "message": `Managed files verified (${file_summary["verified"]}/${file_summary["total"]})`,
+            });
+        } else {
+            ready = false;
+            for item in file_summary["missing"] {
+                missing.push(item);
+            }
+            for item in file_summary["mismatched"] {
+                mismatched.push(item);
+            }
+            checks.push(#{
+                "id": "files",
+                "status": "missing",
+                "message": `Managed files incomplete (${file_summary["verified"]}/${file_summary["total"]} verified, ${file_summary["missing"].len()} missing, ${file_summary["mismatched"].len()} mismatched)`,
+            });
+        }
+    }
+    util::check_cancelled()?;
+
+    ui::status("Checking Java runtime");
+    let settings = instance::settings_effective(info.clone())?;
+    let java_override = resolve_java_override(options, settings, cfg.clone())?;
+    let java_outcome = java::resolve_offline_for(required_java, java_override, cfg.clone(), env.clone()).await;
+    match java_outcome {
+        Ok(java_info) => {
+            java_result = #{
+                "ready": true,
+                "path": java_info["path"],
+                "major": java_info["major"],
+                "description": java::describe(java_info),
+                "message": "Compatible Java runtime is available locally",
+            };
+            checks.push(#{
+                "id": "java",
+                "status": "ok",
+                "message": java_result["description"],
+            });
+        }
+        Err(error) => {
+            ready = false;
+            java_result["message"] = error;
+            checks.push(#{
+                "id": "java",
+                "status": "missing",
+                "message": error,
+            });
+        }
+    }
+    util::check_cancelled()?;
+
+    ui::status("Checking offline account");
+    let account = account_check(data_dir.clone(), platform::now_unix())?;
+    checks.push(account.0);
+    if account.1 != true {
+        ready = false;
+    }
+    util::check_cancelled()?;
+
+    Ok(#{
+        "instance": instance_name,
+        "version_id": version_id,
+        "loader": loader_name,
+        "ready": ready,
+        "comprehensive": comprehensive,
+        "checks": checks,
+        "files": file_summary,
+        "loader_files": loader_summary,
+        "java": java_result,
+        "account": #{
+            "ready": account.1,
+            "kind": account.2,
+            "name": account.3,
+        },
+        "missing": missing,
+        "mismatched": mismatched,
+        "message": if ready {
+            `'${instance_name}' is ready for offline play`
+        } else {
+            `'${instance_name}' is not ready for offline play; run 'sigilnest instance prepare-offline ${instance_name}' while online`
+        },
+    })
+}
+
+pub async fn prepare(data_dir, cfg, env, instance_name, options) {
+    util::check_cancelled()?;
+    if config::offline_mode_enabled(cfg.clone()) {
+        return Err("offline mode is enabled; disable offline_mode before preparing offline resources");
+    }
+    let info = instance::load(data_dir.clone(), instance_name.clone())?;
+    let version_id = util::req_str(info.clone(), "version_id")?;
+    let loader_name = instance::loader_name(info.clone())?;
+    let settings = instance::settings_effective(info.clone())?;
+    let java_override = resolve_java_override(options, settings, cfg.clone())?;
+
+    ui::status("Preparing Minecraft metadata");
+    let base_version = manifest::load_version_for_instance(cfg.clone(), version_id.clone()).await?;
+    util::check_cancelled()?;
+
+    let paths = metadata::data_paths(data_dir.clone());
+    let base_plan = metadata::build_base_plan(base_version.clone(), paths.clone(), util::platform_context(env.clone()))?;
+    let base_summary = download::download_all(base_plan["downloads"], cfg.clone()).await?;
+    util::check_cancelled()?;
+
+    let asset_index = metadata::load_asset_index(base_plan["asset_index_path"])?;
+    let asset_plan = metadata::build_asset_plan(asset_index, paths.clone(), cfg.clone())?;
+    let asset_summary = download::download_all(asset_plan["downloads"], cfg.clone()).await?;
+    util::check_cancelled()?;
+
+    ui::status("Preparing Java runtime");
+    let java_info = java::resolve_for(base_plan["java_major"], java_override.clone(), cfg.clone(), env.clone()).await?;
+    util::check_cancelled()?;
+
+    let repaired_loader = false;
+    let info_after = info;
+    if loader_name != "Vanilla" {
+        let initial_loader = loader::verify_loader(data_dir.clone(), info_after.clone())?;
+        if initial_loader["verified"] != initial_loader["total"] {
+            ui::status(`Repairing ${loader_name} loader for offline use`);
+            let _repaired = loader::repair_loader(env.clone(), cfg.clone(), instance_name.clone(), java_override.clone(), true).await?;
+            info_after = instance::load(data_dir.clone(), instance_name.clone())?;
+            repaired_loader = true;
+        }
+    }
+    util::check_cancelled()?;
+
+    ui::status("Preparing loader and library files");
+    let effective = loader::load_effective_version(cfg.clone(), data_dir.clone(), info_after.clone()).await?;
+    let full_plans = metadata::build_full_plans(effective, paths, util::platform_context(env.clone()), cfg.clone())?;
+    let full_summary = download::download_all(full_plans["downloads"], cfg.clone()).await?;
+    util::check_cancelled()?;
+
+    let file_summary = download::verify_downloads(full_plans["downloads"])?;
+    let loader_summary = loader::verify_loader(data_dir.clone(), info_after)?;
+    let combined = combine_file_summaries(file_summary, loader_summary)?;
+    if combined["verified"] != combined["total"] {
+        return Err(`offline preparation incomplete: ${combined["verified"]}/${combined["total"]} managed files verified; ${combined["missing"].len()} missing, ${combined["mismatched"].len()} mismatched`);
+    }
+    util::check_cancelled()?;
+
+    Ok(#{
+        "instance": instance_name,
+        "version_id": version_id,
+        "loader": loader_name,
+        "prepared": true,
+        "complete": true,
+        "repaired_loader": repaired_loader,
+        "java": java::describe(java_info),
+        "base": base_summary,
+        "assets": asset_summary,
+        "files": full_summary,
+        "verified": combined,
+        "message": `Prepared '${instance_name}' for offline play`,
+    })
+}

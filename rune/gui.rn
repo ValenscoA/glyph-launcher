@@ -8,6 +8,7 @@ use crate::launch_flow;
 use crate::loader;
 use crate::manifest;
 use crate::migration;
+use crate::offline;
 use crate::util;
 use sigilnest::fs;
 use sigilnest::log;
@@ -22,48 +23,36 @@ fn empty_manifest_summary() {
     }
 }
 
-fn account_label(account) {
-    let status = "ready";
-    if let Some(needs) = util::opt_bool(account, "needs_reauth") {
-        if needs {
-            status = "re-authentication required";
-        }
-    }
-    if status == "ready" {
-        let expires = match util::opt_i64(account, "minecraft_expires_at") {
-            Some(value) => value,
-            None => 0,
-        };
-        let now = platform::now_unix();
-        if expires <= now {
-            status = "token expired; refresh on launch";
-        } else if expires - now < 300 {
-            status = "token expires soon";
-        }
-    }
-    status
-}
-
 fn account_state(data_dir) {
     let account = #{
         "signed_in": false,
         "name": "",
         "uuid": "",
-        "status": "not signed in; run 'sigilnest login' in a terminal",
+        "account_id": "",
+        "account_type": "",
+        "status": "not signed in; run 'sigilnest login' or add an offline account",
         "owned_minecraft": false,
+        "offline_eligible": false,
+        "offline_state": "",
+        "offline_reason": "",
         "accounts": [],
     };
-    let store = accounts::load_store(data_dir)?;
+    let store = accounts::load_store(data_dir.clone())?;
     let summaries = [];
-    let active = match util::opt_str(store.clone(), "active") {
-        Some(value) => value,
+    let active_entry = accounts::active_account(store.clone())?;
+    let active_id = match active_entry.clone() {
+        Some(entry) => accounts::account_id(entry)?,
         None => "",
     };
     let accounts_list = util::req_vec(store.clone(), "accounts")?;
+    let now = platform::now_unix();
     for entry in accounts_list {
-        let uuid = util::req_str(entry, "uuid")?;
-        let name = util::req_str(entry, "name")?;
-        let owned = match util::opt_bool(entry, "owned_minecraft") {
+        let uuid = util::req_str(entry.clone(), "uuid")?;
+        let id = accounts::account_id(entry.clone())?;
+        let name = util::req_str(entry.clone(), "name")?;
+        let kind = accounts::account_type(entry.clone())?;
+        let status = accounts::account_status_at(entry.clone(), now)?;
+        let owned = match util::opt_bool(entry.clone(), "owned_minecraft") {
             Some(value) => value,
             None => false,
         };
@@ -74,25 +63,38 @@ fn account_state(data_dir) {
         };
         summaries.push(#{
             "uuid": uuid,
+            "account_id": id,
+            "account_type": kind,
             "name": name,
-            "active": uuid == active,
-            "status": account_label(entry.clone()),
+            "active": id == active_id,
+            "status": status["status"],
+            "offline_eligible": status["offline_eligible"],
+            "offline_state": status["offline_state"],
+            "offline_reason": status["offline_reason"],
             "owned_minecraft": owned,
             "avatar": avatar,
             "has_skin": has_skin,
         });
     }
     account["accounts"] = summaries;
-    if let Some(active_account) = accounts::active_account(store)? {
+    if let Some(active_account) = active_entry {
+        let kind = accounts::account_type(active_account.clone())?;
+        let uuid = util::req_str(active_account.clone(), "uuid")?;
+        let status = accounts::account_status_at(active_account.clone(), now)?;
         account["signed_in"] = true;
         account["name"] = util::req_str(active_account.clone(), "name")?;
-        account["uuid"] = util::req_str(active_account.clone(), "uuid")?;
-        account["avatar"] = accounts::cached_avatar(data_dir.clone(), account["uuid"])?;
-        account["status"] = account_label(active_account.clone());
+        account["uuid"] = uuid.clone();
+        account["account_id"] = accounts::account_id(active_account.clone())?;
+        account["account_type"] = kind;
+        account["avatar"] = accounts::cached_avatar(data_dir.clone(), uuid)?;
+        account["status"] = status["status"];
         account["owned_minecraft"] = match util::opt_bool(active_account, "owned_minecraft") {
             Some(value) => value,
             None => false,
         };
+        account["offline_eligible"] = status["offline_eligible"];
+        account["offline_state"] = status["offline_state"];
+        account["offline_reason"] = status["offline_reason"];
     }
     Ok(account)
 }
@@ -180,6 +182,7 @@ fn config_state(cfg) {
         "microsoft_client_id": cfg["microsoft_client_id"],
         "jvm_args": cfg["jvm_args"],
         "verify_on_launch": cfg["verify_on_launch"],
+        "offline_mode": cfg["offline_mode"],
         "ui_instance_view": cfg["ui_instance_view"],
         "ui_group_instances": cfg["ui_group_instances"],
         "ui_theme": cfg["ui_theme"],
@@ -674,20 +677,45 @@ async fn action_account_select(env, request) {
 async fn action_account_logout(env, request) {
     let selector = util::req_str(request, "selector")?;
     let data_dir = config::prepare_data_dir(env["data_dir"])?;
-    let store = accounts::load_store(data_dir.clone())?;
-    let account = accounts::find_account(store.clone(), selector)?;
-    let uuid = util::req_str(account.clone(), "uuid")?;
-    let name = util::req_str(account, "name")?;
-    let _deleted = accounts::delete_session(uuid.clone())?;
-    let updated = accounts::remove_account(store, uuid)?;
-    let _saved = accounts::save_store(data_dir, updated)?;
+    let outcome = accounts::delete_account(data_dir, selector)?;
     let state = build_state(env).await?;
-    Ok(#{ "state": state, "message": `Logged out ${name}` })
+    let message = if outcome["type"] == "offline" {
+        `Removed offline account ${outcome["name"]}`
+    } else {
+        `Logged out ${outcome["name"]}`
+    };
+    Ok(#{ "state": state, "message": message })
+}
+
+async fn action_account_add_offline(env, request) {
+    let username = util::req_str(request, "username")?;
+    let data_dir = config::prepare_data_dir(env["data_dir"])?;
+    let account = accounts::add_offline(data_dir, username)?;
+    let state = build_state(env).await?;
+    Ok(#{
+        "state": state,
+        "message": `Added offline account ${account["name"]} (${account["uuid"]})`,
+    })
+}
+
+async fn action_account_rename(env, request) {
+    let selector = util::req_str(request.clone(), "selector")?;
+    let username = util::req_str(request, "username")?;
+    let data_dir = config::prepare_data_dir(env["data_dir"])?;
+    let account = accounts::rename_offline(data_dir, selector, username)?;
+    let state = build_state(env).await?;
+    Ok(#{
+        "state": state,
+        "message": `Renamed offline account to ${account["name"]}`,
+    })
 }
 
 async fn action_account_login(env) {
     let data_dir = config::prepare_data_dir(env["data_dir"])?;
     let cfg = config::load(data_dir.clone())?;
+    if config::offline_mode_enabled(cfg.clone()) {
+        return Err("offline mode is enabled; Microsoft sign-in requires network access; disable offline mode first");
+    }
     let client_id = auth::resolve_client_id("", cfg)?;
     match sigilnest::keyring::available() {
         Ok(_) => {}
@@ -728,6 +756,46 @@ async fn action_account_login(env) {
         `Signed in as ${profile_name} (${profile_id}); no Minecraft Java entitlement detected`
     };
     Ok(#{ "state": state, "message": message })
+}
+
+async fn action_offline_ready(env, request) {
+    let name = util::req_str(request.clone(), "name")?;
+    let data_dir = config::prepare_data_dir(env["data_dir"])?;
+    let cfg = config::load(data_dir.clone())?;
+    let options = #{
+        "comprehensive": match util::opt_bool(request.clone(), "comprehensive") {
+            Some(value) => value,
+            None => true,
+        },
+        "java_path": match util::opt_str(request, "java_path") {
+            Some(value) => value,
+            None => "",
+        },
+    };
+    let result = offline::check(data_dir, cfg, env, name, options).await?;
+    Ok(#{
+        "result": result.clone(),
+        "message": result["message"],
+    })
+}
+
+async fn action_prepare_offline(env, request) {
+    let name = util::req_str(request.clone(), "name")?;
+    let data_dir = config::prepare_data_dir(env["data_dir"])?;
+    let cfg = config::load(data_dir.clone())?;
+    let options = #{
+        "java_path": match util::opt_str(request, "java_path") {
+            Some(value) => value,
+            None => "",
+        },
+    };
+    let result = offline::prepare(data_dir, cfg, env.clone(), name, options).await?;
+    let state = build_state(env).await?;
+    Ok(#{
+        "state": state,
+        "result": result.clone(),
+        "message": result["message"],
+    })
 }
 
 async fn action_avatar_cache(env, request) {
@@ -772,11 +840,15 @@ fn action_logs(env, request) {
 }
 
 async fn action_plan(env, request) {
-    let name = util::req_str(request, "name")?;
+    let name = util::req_str(request.clone(), "name")?;
     let data_dir = config::prepare_data_dir(env["data_dir"])?;
     let cfg = config::load(data_dir.clone())?;
     let options = #{
         "dry_run": true,
+        "offline": match util::opt_bool(request.clone(), "offline") {
+            Some(value) => value,
+            None => false,
+        },
         "java_path": match util::opt_str(request.clone(), "java_path") {
             Some(value) => value,
             None => "",
@@ -792,10 +864,20 @@ async fn action_plan(env, request) {
             None => "",
         },
     };
-    let prepared = launch_flow::prepare(data_dir, cfg, env.clone(), name, options).await?;
+    let prepared = match launch_flow::prepare(data_dir, cfg, env.clone(), name, options).await {
+        Ok(value) => value,
+        Err(error) => {
+            if error.contains("can launch offline") {
+                let state = build_state(env).await?;
+                return Ok(#{"state": state, "offline_fallback": true, "message": error});
+            }
+            return Err(error);
+        }
+    };
     let spec = prepared["spec"];
     let command_args = spec["command_args"];
     ui::log("app", `Instance: ${prepared["instance_name"]}`);
+    ui::log("app", `Mode: ${prepared["launch_mode"]}`);
     ui::log("app", `Version: ${prepared["version_id"]}`);
     ui::log("app", `Java: ${prepared["java_description"]}`);
     ui::log("app", `Directory: ${spec["cwd"]}`);
@@ -811,6 +893,8 @@ async fn action_plan(env, request) {
             "instance": prepared["instance_name"],
             "version": prepared["version_id"],
             "java": prepared["java_description"],
+            "launch_mode": prepared["launch_mode"],
+            "offline": prepared["offline"],
             "cwd": spec["cwd"],
             "command_args": command_args,
         },
@@ -819,11 +903,15 @@ async fn action_plan(env, request) {
 }
 
 async fn action_launch(env, request) {
-    let name = util::req_str(request, "name")?;
+    let name = util::req_str(request.clone(), "name")?;
     let data_dir = config::prepare_data_dir(env["data_dir"])?;
     let cfg = config::load(data_dir.clone())?;
     let options = #{
         "dry_run": false,
+        "offline": match util::opt_bool(request.clone(), "offline") {
+            Some(value) => value,
+            None => false,
+        },
         "java_path": match util::opt_str(request.clone(), "java_path") {
             Some(value) => value,
             None => "",
@@ -839,12 +927,22 @@ async fn action_launch(env, request) {
             None => "",
         },
     };
-    let prepared = launch_flow::prepare(data_dir.clone(), cfg, env.clone(), name.clone(), options).await?;
+    let prepared = match launch_flow::prepare(data_dir.clone(), cfg, env.clone(), name.clone(), options).await {
+        Ok(value) => value,
+        Err(error) => {
+            if error.contains("can launch offline") {
+                let state = build_state(env).await?;
+                return Ok(#{"state": state, "offline_fallback": true, "message": error});
+            }
+            return Err(error);
+        }
+    };
+    let launch_mode = prepared["launch_mode"];
     let log_path = instance::latest_log_path(data_dir, name.clone())?;
     let code = launch_flow::run_streaming(prepared, log_path).await?;
     let state = build_state(env).await?;
     Ok(#{
-        "result": #{"exit_code": code, "instance": name},
+        "result": #{"exit_code": code, "instance": name, "launch_mode": launch_mode},
         "state": state,
         "message": `Minecraft exited with code ${code}`,
     })
@@ -855,6 +953,7 @@ pub async fn dispatch(data_dir_arg, launcher_version, launcher_name, mc_os, mc_a
         Ok(_) => {}
         Err(error) => log::warn(`pending data migration cleanup failed: ${error}`),
     }
+    let _ = config::sync_network_policy(data_dir_arg.clone());
     let request = match json::from_string(request_json) {
         Ok(value) => value,
         Err(_) => return error_envelope("invalid GUI request JSON"),
@@ -900,6 +999,10 @@ pub async fn dispatch(data_dir_arg, launcher_version, launcher_name, mc_os, mc_a
         "account_select" => action_account_select(env.clone(), request.clone()).await,
         "account_logout" => action_account_logout(env.clone(), request.clone()).await,
         "account_login" => action_account_login(env.clone()).await,
+        "account_add_offline" => action_account_add_offline(env.clone(), request.clone()).await,
+        "account_rename" => action_account_rename(env.clone(), request.clone()).await,
+        "offline_ready" => action_offline_ready(env.clone(), request.clone()).await,
+        "prepare_offline" => action_prepare_offline(env.clone(), request.clone()).await,
         "avatar_cache" => action_avatar_cache(env.clone(), request.clone()).await,
         "config_update" => action_config_update(env.clone(), request.clone()).await,
         "verify" => action_verify(env.clone(), request.clone()).await,

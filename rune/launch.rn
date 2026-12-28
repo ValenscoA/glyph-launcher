@@ -144,6 +144,29 @@ pub fn session_fields(session) {
     })
 }
 
+pub fn offline_auth_fields(uuid, player_name, dry_run) {
+    let uuid_valid = sigilnest::util::regex_is_match("^[0-9a-fA-F]{32}$|^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", uuid)?;
+    if !uuid_valid {
+        return Err("offline profile UUID is invalid");
+    }
+    if player_name == "" || player_name.contains("\n") || player_name.contains("\r") || player_name.contains("\0") {
+        return Err("offline player name is invalid");
+    }
+    let access_token = "0";
+    if dry_run {
+        access_token = "<redacted>";
+    }
+    Ok(#{
+        "access_token": access_token,
+        "uuid": uuid,
+        "player_name": player_name,
+        "xuid": "",
+        "user_type": "offline",
+        "client_id": "",
+        "session": "-",
+    })
+}
+
 pub fn redacted_auth(session) {
     if let Some(fields) = session {
         let valid = fields.0 != "" && fields.1 != "" && fields.2 != "";

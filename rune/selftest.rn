@@ -113,6 +113,7 @@ pub fn run(data_dir) {
     let defaults = config::defaults(root);
     check(counter, defaults["download_concurrency"] == 16, "default download concurrency")?;
     check(counter, defaults["microsoft_client_id"] == "", "default Microsoft client ID is empty")?;
+    check(counter, defaults["offline_mode"] == false, "offline mode defaults off")?;
     check(counter, config::validate(defaults)? == true, "defaults validate")?;
     let client_config = config::defaults(root);
     client_config["microsoft_client_id"] = "00001111-aaaa-2222-bbbb-3333cccc4444";
@@ -122,6 +123,9 @@ pub fn run(data_dir) {
     let bad_config = config::defaults(root);
     bad_config["download_concurrency"] = 0;
     check(counter, is_err(config::validate(bad_config)), "invalid concurrency rejected")?;
+    let bad_offline_config = config::defaults(root);
+    bad_offline_config["offline_mode"] = "yes";
+    check(counter, is_err(config::validate(bad_offline_config)), "invalid offline_mode rejected")?;
 
     // Placeholder substitution and auth helpers
     let tokens = #{"auth_player_name": "Steve", "classpath": "a:b"};
@@ -137,6 +141,25 @@ pub fn run(data_dir) {
     check(counter, !redacted_session["session"].contains("token-value"), "dry-run session omits raw token")?;
     let bad_session = ("token-value", "not-a-uuid", "Steve", "", "", "");
     check(counter, is_err(launch::session_fields(bad_session)), "invalid session UUID rejected")?;
+
+    // M4.3 local offline account identity and launch auth
+    check(counter, accounts::offline_uuid("Steve")? == "5627dd98e6be3c21b8a8e92344183641", "offline UUID Java vector: Steve")?;
+    check(counter, accounts::offline_uuid("Alex")? == "36532b5ec4423dbba24cc7e55d0f979a", "offline UUID Java vector: Alex")?;
+    check(counter, accounts::offline_uuid("player_123")? == "639c2c6455e034a9ba1cf631aef4b628", "offline UUID Java vector: player_123")?;
+    check(counter, accounts::offline_uuid("STEVE")? == "af74c7dc26133e4e850ce6b1a849a686", "offline UUID preserves case")?;
+    check(counter, accounts::offline_uuid("STEVE")? != accounts::offline_uuid("steve")?, "offline UUID case-sensitive")?;
+    check(counter, is_err(accounts::offline_uuid("A")), "offline UUID rejects short username")?;
+    check(counter, is_err(accounts::offline_uuid("Player One")), "offline UUID rejects spaces")?;
+    check(counter, accounts::validate_offline_username("Player_123")? == true, "offline username validation accepts allowed name")?;
+    check(counter, is_err(accounts::validate_offline_username("has-hyphen")), "offline username rejects hyphen")?;
+    check(counter, is_err(accounts::validate_offline_username("abcdefghijklmnopq")), "offline username rejects 17 characters")?;
+    let offline_fields = launch::offline_auth_fields("5627dd98e6be3c21b8a8e92344183641", "Steve", false)?;
+    check(counter, offline_fields["access_token"] == "0" && offline_fields["user_type"] == "offline" && offline_fields["session"] == "-", "offline launch session avoids online token semantics")?;
+    let offline_redacted = launch::offline_auth_fields("5627dd98e6be3c21b8a8e92344183641", "Steve", true)?;
+    check(counter, offline_redacted["access_token"] == "<redacted>" && offline_redacted["session"] == "-", "offline dry-run redacts placeholder token")?;
+    check(counter, accounts::temporary_auth_error("request to https://example.invalid/token failed: connection timed out"), "temporary auth outage classified")?;
+    check(counter, !accounts::temporary_auth_error("refresh token expired or revoked"), "revoked auth is not temporary")?;
+    check(counter, !accounts::temporary_auth_error("Minecraft ownership was rejected"), "entitlement rejection is not temporary")?;
 
     // Metadata, library, classifier, and launch spec fixture
     let paths = metadata::data_paths(root);
@@ -401,6 +424,11 @@ pub fn run(data_dir) {
     let loaded_jvm = loaded_cfg["jvm_args"];
     check(counter, updated_cfg["verify_on_launch"] == false && loaded_jvm[0] == "-Xmx3G", "config update persisted")?;
     check(counter, is_err(config::update(root.clone(), #{"unknown_field": 1})), "unknown config update rejected")?;
+    let offline_cfg = config::update(root.clone(), #{"offline_mode": true})?;
+    check(counter, offline_cfg["offline_mode"] == true && config::load(root.clone())?["offline_mode"] == true, "offline_mode persisted")?;
+    check(counter, sigilnest::net::offline_mode() == true, "offline_mode applies native network boundary")?;
+    let online_cfg = config::update(root.clone(), #{"offline_mode": false})?;
+    check(counter, online_cfg["offline_mode"] == false && sigilnest::net::offline_mode() == false, "offline_mode can be disabled")?;
     let default_cfg = config::defaults(root.clone());
     check(counter, default_cfg["ui_instance_view"] == "grid" && default_cfg["ui_group_instances"] == true, "UI preference defaults present")?;
     check(counter, default_cfg["ui_theme"] == "dark" && default_cfg["ui_accent"] == "#92e358" && default_cfg["ui_watermark"] == true && default_cfg["ui_transparency"] == false, "appearance defaults present")?;
@@ -687,6 +715,29 @@ pub fn run(data_dir) {
     check(counter, switched["active"] == account_b["uuid"], "active account switched")?;
     let removed = accounts::remove_account(switched, account_b["uuid"])?;
     check(counter, removed["active"] == account_a["uuid"] && removed["accounts"].len() == 1, "removing active account selects remaining account")?;
+    accounts::save_store(root.clone(), removed.clone())?;
+    check(counter, loaded_store["schema"] == 2, "legacy account schema migrates in memory")?;
+    check(counter, loaded_store["accounts"][0]["account_type"] == "microsoft" && loaded_store["accounts"][0]["account_id"] == account_a["uuid"], "legacy Microsoft account gains type and stable id")?;
+    let microsoft_ready = accounts::account_status_at(account_a.clone(), 100)?;
+    check(counter, microsoft_ready["offline_eligible"] == true && microsoft_ready["offline_state"] == "expired_credentials", "verified Microsoft profile is eligible offline with expired token")?;
+    let microsoft_reauth = accounts::account_status_at(account_b.clone(), 100)?;
+    check(counter, microsoft_reauth["offline_eligible"] == false && microsoft_reauth["offline_state"] == "needs_reauth", "re-authentication blocks Microsoft offline play")?;
+    let no_entitlement = account_a.clone();
+    no_entitlement["owned_minecraft"] = false;
+    let no_entitlement_status = accounts::account_status_at(no_entitlement, 100)?;
+    check(counter, no_entitlement_status["offline_eligible"] == false && no_entitlement_status["offline_state"] == "no_entitlement", "entitlement rejection blocks Microsoft offline play")?;
+    let offline_added = accounts::add_offline(root.clone(), "LocalOne")?;
+    check(counter, offline_added["account_type"] == "offline" && offline_added["uuid"] == accounts::offline_uuid("LocalOne")?, "offline account created with deterministic UUID")?;
+    let offline_store = accounts::load_store(root.clone())?;
+    check(counter, offline_store["active"] == offline_added["account_id"], "offline account selected active by stable id")?;
+    check(counter, is_err(accounts::add_offline(root.clone(), "localone")), "duplicate offline account rejected case-insensitively")?;
+    let offline_renamed = accounts::rename_offline(root.clone(), offline_added["account_id"], "LocalTwo")?;
+    check(counter, offline_renamed["name"] == "LocalTwo" && offline_renamed["account_id"] == offline_added["account_id"] && offline_renamed["uuid"] == accounts::offline_uuid("LocalTwo")?, "offline rename keeps stable id and updates derived UUID")?;
+    let offline_status = accounts::account_status(offline_renamed.clone())?;
+    check(counter, offline_status["offline_eligible"] == true && offline_status["offline_state"] == "local_only", "local offline account is always offline eligible")?;
+    let removed_offline = accounts::remove_account(accounts::load_store(root.clone())?, offline_renamed["account_id"])?;
+    check(counter, removed_offline["accounts"].len() == 1 && removed_offline["active"] == account_a["uuid"], "offline account removal preserves remaining Microsoft account")?;
+    accounts::save_store(root.clone(), removed_offline)?;
 
     if fs::is_dir(root) {
         fs::remove_dir_all(root)?;

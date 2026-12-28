@@ -21,6 +21,9 @@ import {
     DeleteInstanceDialog,
     LaunchOptionsDialog,
     LoginDialog,
+    OfflineAccountDialog,
+    OfflineFallbackDialog,
+    OfflineReadinessDialog,
     ShortcutsDialog,
     AboutDialog
 } from "windows/dialogs.slint";
@@ -133,12 +136,17 @@ export component MainWindow inherits Window {
     in-out property <bool> signed-in: false;
     in-out property <string> account-name: "";
     in-out property <string> account-uuid: "";
+    in-out property <string> account-type: "";
     in-out property <string> account-status: "";
     in-out property <bool> account-owned: false;
+    in-out property <bool> account-offline-eligible: false;
+    in-out property <string> account-offline-reason: "";
     in-out property <[AccountItem]> accounts;
     in-out property <image> account-avatar;
     in-out property <bool> account-has-avatar: false;
     in-out property <int> account-avatar-variant: 0;
+    in-out property <bool> offline-mode: false;
+    in-out property <string> offline-readiness-text: "";
 
     // Java and global configuration.
     in-out property <[JavaItem]> java-list;
@@ -153,6 +161,7 @@ export component MainWindow inherits Window {
     in-out property <string> config-http-timeout: "30";
     in-out property <string> config-download-timeout: "300";
     in-out property <bool> config-verify-on-launch: true;
+    in-out property <bool> config-offline-mode: false;
     in-out property <string> java-install-major: "21";
     in-out property <bool> java-auto-install: true;
 
@@ -179,6 +188,8 @@ export component MainWindow inherits Window {
         || root.duplicate-dialog-open || root.export-dialog-open
         || root.shortcut-dialog-open || root.delete-dialog-open
         || root.launch-options-open || root.login-dialog-open
+        || root.offline-account-open || root.offline-fallback-open
+        || root.offline-readiness-open
         || root.shortcuts-dialog-open || root.about-dialog-open;
     property <bool> menu-open: root.help-menu-open || root.folder-menu-open
         || root.download-menu-open || root.account-menu-open || root.context-menu-open;
@@ -231,8 +242,14 @@ export component MainWindow inherits Window {
     callback log-view-width-changed(width: length);
     callback account-select(selector: string);
     callback account-logout(selector: string);
+    callback account-add-offline-submit(username: string);
+    callback account-rename-submit(selector: string, username: string);
     callback add-account();
     callback open-login-url();
+    callback launch-offline-instance();
+    callback offline-ready-requested();
+    callback offline-prepare-requested();
+    callback offline-fallback-confirm();
     callback appearance-changed();
     callback refresh-avatars();
 
@@ -278,6 +295,38 @@ export component MainWindow inherits Window {
             root.close-all-menus();
             root.account-menu-open = true;
         }
+    }
+
+    in-out property <bool> offline-account-open: false;
+    in-out property <string> offline-account-selector: "";
+    in-out property <string> offline-account-dialog-title: "Add Offline Account";
+    in-out property <string> offline-account-dialog-hint: "";
+    in-out property <string> offline-account-username: "";
+    in-out property <string> offline-account-submit-label: "Create Offline Account";
+    in-out property <bool> offline-fallback-open: false;
+    in-out property <string> offline-fallback-message: "";
+    in-out property <bool> offline-readiness-open: false;
+    in-out property <bool> offline-ready: false;
+    in-out property <string> offline-readiness-report: "";
+
+    function open-add-offline-dialog() {
+        root.close-all-menus();
+        root.offline-account-selector = "";
+        root.offline-account-dialog-title = "Add Offline Account";
+        root.offline-account-dialog-hint = "";
+        root.offline-account-username = "";
+        root.offline-account-submit-label = "Create Offline Account";
+        root.offline-account-open = true;
+    }
+
+    function open-rename-offline-dialog(selector: string, name: string) {
+        root.close-all-menus();
+        root.offline-account-selector = selector;
+        root.offline-account-dialog-title = "Rename Offline Account";
+        root.offline-account-dialog-hint = "Renaming changes the derived player UUID. Existing worlds and launcher data are not modified.";
+        root.offline-account-username = name;
+        root.offline-account-submit-label = "Rename Account";
+        root.offline-account-open = true;
     }
 
     function show-create-dialog() {
@@ -326,6 +375,9 @@ export component MainWindow inherits Window {
                 root.shortcut-dialog-open = false;
                 root.delete-dialog-open = false;
                 root.launch-options-open = false;
+                root.offline-account-open = false;
+                root.offline-fallback-open = false;
+                root.offline-readiness-open = false;
                 root.shortcuts-dialog-open = false;
                 root.about-dialog-open = false;
             }
@@ -641,6 +693,7 @@ export component MainWindow inherits Window {
                         signed-in: root.signed-in;
                         account-name: root.account-name;
                         account-status: root.account-status;
+                        offline-mode: root.offline-mode;
                         account-avatar: root.account-avatar;
                         account-has-avatar: root.account-has-avatar;
                         account-avatar-variant: root.account-avatar-variant;
@@ -783,6 +836,8 @@ export component MainWindow inherits Window {
                         config-http-timeout <=> root.config-http-timeout;
                         config-download-timeout <=> root.config-download-timeout;
                         config-verify-on-launch <=> root.config-verify-on-launch;
+                        config-offline-mode <=> root.config-offline-mode;
+                        offline-mode: root.offline-mode;
                         java-install-major <=> root.java-install-major;
                         java-auto-install <=> root.java-auto-install;
                         list-view <=> root.list-view;
@@ -816,8 +871,10 @@ export component MainWindow inherits Window {
                         refresh-state => { root.refresh-state(); }
                         refresh-versions => { root.refresh-versions(); }
                         add-account => { root.add-account(); }
+                        add-offline-account => { root.open-add-offline-dialog(); }
                         account-select(uuid) => { root.account-select(uuid); }
                         account-logout(uuid) => { root.account-logout(uuid); }
+                        account-rename(selector, name) => { root.open-rename-offline-dialog(selector, name); }
                     }
                 }
             }
@@ -968,7 +1025,7 @@ export component MainWindow inherits Window {
                 x: 20px;
                 y: root.height - 82px - self.height;
                 surface-width: 316px;
-                surface-height: root.accounts.length == 0 ? 124px : min(420px, 124px + root.accounts.length * 54px);
+                surface-height: root.accounts.length == 0 ? 164px : min(464px, 164px + root.accounts.length * 54px);
 
                 Rectangle {
                     height: 24px;
@@ -979,7 +1036,7 @@ export component MainWindow inherits Window {
                         y: 0;
                         width: parent.width - 20px;
                         height: parent.height;
-                        text: "Microsoft Accounts";
+                        text: root.offline-mode ? "Accounts · Offline Mode" : "Accounts";
                         color: Theme.text-faint;
                         font-size: 11px;
                         font-weight: 700;
@@ -1025,7 +1082,7 @@ export component MainWindow inherits Window {
                         y: 28px;
                         width: parent.width - 96px;
                         height: 17px;
-                        text: account.status;
+                        text: account.account-type == "offline" ? "Local offline · " + account.status : account.status;
                         color: Theme.text-muted;
                         font-size: 11px;
                         vertical-alignment: center;
@@ -1056,6 +1113,12 @@ export component MainWindow inherits Window {
                     clicked => { root.close-all-menus(); root.add-account(); }
                 }
                 MenuItem {
+                    label: "Add Offline Account";
+                    icon: "plus";
+                    enabled: !root.busy;
+                    clicked => { root.open-add-offline-dialog(); }
+                }
+                MenuItem {
                     label: "Manage Accounts";
                     icon: "sliders";
                     clicked => { root.close-all-menus(); root.current-view = 2; root.settings-section = "accounts"; }
@@ -1065,9 +1128,9 @@ export component MainWindow inherits Window {
             // Instance context menu.
             if root.context-menu-open : MenuSurface {
                 x: min(root.width - 244px, max(8px, root.context-menu-x));
-                y: min(root.height - 272px, max(60px, root.context-menu-y));
+                y: min(root.height - 308px, max(60px, root.context-menu-y));
                 surface-width: 238px;
-                surface-height: 264px;
+                surface-height: 300px;
 
                 MenuItem {
                     label: "Launch";
@@ -1075,6 +1138,12 @@ export component MainWindow inherits Window {
                     shortcut: "Enter";
                     enabled: !root.busy && !root.launching;
                     clicked => { root.close-all-menus(); root.launch-instance(); }
+                }
+                MenuItem {
+                    label: "Launch Offline";
+                    icon: "shield";
+                    enabled: !root.busy && !root.launching;
+                    clicked => { root.close-all-menus(); root.launch-offline-instance(); }
                 }
                 MenuItem {
                     label: "Edit Instance";
@@ -1210,10 +1279,63 @@ export component MainWindow inherits Window {
                 quick-world <=> root.quick-world;
                 busy: root.busy;
                 launching: root.launching;
+                offline-mode: root.offline-mode;
+                offline-readiness-text: root.offline-readiness-text;
                 close-requested => { root.launch-options-open = false; }
                 preview-requested => { root.launch-options-open = false; root.preview-launch(); }
                 verify-requested => { root.launch-options-open = false; root.verify-instance(); }
                 launch-requested => { root.launch-options-open = false; root.launch-instance(); }
+                launch-offline-requested => { root.launch-options-open = false; root.launch-offline-instance(); }
+                check-offline-requested => { root.launch-options-open = false; root.offline-ready-requested(); }
+                prepare-offline-requested => { root.launch-options-open = false; root.offline-prepare-requested(); }
+            }
+
+            if root.offline-account-open : OfflineAccountDialog {
+                x: 0;
+                y: 0;
+                width: 100%;
+                height: 100%;
+                title: root.offline-account-dialog-title;
+                hint: root.offline-account-dialog-hint;
+                username <=> root.offline-account-username;
+                submit-label: root.offline-account-submit-label;
+                busy: root.busy;
+                close-requested => { root.offline-account-open = false; }
+                submit-requested => {
+                    let selector = root.offline-account-selector;
+                    let username = root.offline-account-username;
+                    root.offline-account-open = false;
+                    if selector == "" {
+                        root.account-add-offline-submit(username);
+                    } else {
+                        root.account-rename-submit(selector, username);
+                    }
+                }
+            }
+
+            if root.offline-fallback-open : OfflineFallbackDialog {
+                x: 0;
+                y: 0;
+                width: 100%;
+                height: 100%;
+                message: root.offline-fallback-message;
+                busy: root.busy;
+                close-requested => { root.offline-fallback-open = false; }
+                confirm-requested => { root.offline-fallback-open = false; root.offline-fallback-confirm(); }
+            }
+
+            if root.offline-readiness-open : OfflineReadinessDialog {
+                x: 0;
+                y: 0;
+                width: 100%;
+                height: 100%;
+                report: root.offline-readiness-report;
+                ready: root.offline-ready;
+                instance-name: root.selected-name;
+                busy: root.busy;
+                close-requested => { root.offline-readiness-open = false; }
+                check-requested => { root.offline-ready-requested(); }
+                prepare-requested => { root.offline-prepare-requested(); }
             }
 
             if root.login-dialog-open : LoginDialog {

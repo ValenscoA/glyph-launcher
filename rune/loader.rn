@@ -674,6 +674,17 @@ pub async fn load_effective_version(config, data_dir, info) {
     metadata::merge_versions(base, profile, mc_version)
 }
 
+pub fn load_effective_version_cached(config, data_dir, info) {
+    let mc_version = util::req_str(info.clone(), "version_id")?;
+    let base = manifest::load_version_for_instance_cached(config, mc_version.clone())?;
+    let loader = instance::loader_name(info)?;
+    if loader == "Vanilla" {
+        return Ok(base);
+    }
+    let profile = load_profile(data_dir, info)?;
+    metadata::merge_versions(base, profile, mc_version)
+}
+
 fn sort_versions_descending(items) {
     let outer = 0;
     while outer < items.len() {
@@ -927,6 +938,9 @@ pub async fn list_versions(env, config, loader_name, mc_version, stable_only) {
     util::validate_id(mc_version.clone(), "Minecraft version id")?;
     if loader == "Vanilla" {
         return Ok([#{ "loader": "Vanilla", "version": mc_version, "stable": true, "minecraft_version": mc_version, "source": "vanilla" }]);
+    }
+    if sigilnest::net::offline_mode() {
+        return Err("offline mode is enabled; listing mod loader versions requires network access; disable offline_mode first");
     }
     if loader == "Fabric" {
         return list_fabric_versions(config, mc_version, stable_only).await;
@@ -1916,6 +1930,9 @@ async fn install_forge_loader(env, config, loader, mc_version, loader_version, d
 }
 
 pub async fn install_loader_locked(env, config, data_dir, instance_name, loader_name, requested_version, java_override, refresh) {
+    if sigilnest::net::offline_mode() {
+        return Err("offline mode is enabled; loader installation requires network access; disable offline_mode first");
+    }
     let loader = canonical_loader(loader_name)?;
     if loader == "Vanilla" {
         return Err("use 'sigilnest loader remove' to return an instance to Vanilla");
@@ -1970,6 +1987,9 @@ pub async fn install_loader_locked(env, config, data_dir, instance_name, loader_
 }
 
 pub async fn install_loader(env, config, instance_name, loader_name, loader_version, java_override, refresh) {
+    if sigilnest::net::offline_mode() {
+        return Err("offline mode is enabled; loader installation requires network access; disable offline_mode first");
+    }
     let data_dir = config::prepare_data_dir(env["data_dir"])?;
     instance::validate_name(instance_name.clone())?;
     let lock = instance::acquire_lock(data_dir.clone(), instance_name.clone())?;
@@ -2088,6 +2108,9 @@ pub async fn remove_loader(env, config, instance_name) {
 }
 
 pub async fn repair_loader(env, config, instance_name, java_override, refresh) {
+    if sigilnest::net::offline_mode() {
+        return Err("offline mode is enabled; loader repair requires network access; disable offline_mode first");
+    }
     let data_dir = config::prepare_data_dir(env["data_dir"])?;
     instance::validate_name(instance_name.clone())?;
     let lock = instance::acquire_lock(data_dir.clone(), instance_name.clone())?;

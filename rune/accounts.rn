@@ -52,7 +52,11 @@ pub async fn cache_account_avatars(data_dir, force) {
     let cached_count = 0;
     let failed_count = 0;
     let cache_dir = fs::join_path(data_dir.clone(), "cache/avatars");
+    let network_disabled = sigilnest::net::offline_mode();
     for entry in accounts {
+        if account_type(entry.clone())? == "offline" {
+            continue;
+        }
         let skin_url = match util::opt_str(entry.clone(), "skin_url") {
             Some(value) => value,
             None => "",
@@ -68,6 +72,12 @@ pub async fn cache_account_avatars(data_dir, force) {
         }
         if !force && cached_avatar(data_dir.clone(), uuid)? != "" {
             cached_count += 1;
+            continue;
+        }
+        if network_disabled {
+            if cached_avatar(data_dir.clone(), uuid)? != "" {
+                cached_count += 1;
+            }
             continue;
         }
         let valid = (skin_url.starts_with("https://") || skin_url.starts_with("http://")) && skin_url.len() <= 2048;
@@ -91,35 +101,194 @@ pub async fn cache_account_avatars(data_dir, force) {
 
 fn empty_store() {
     #{
-        "schema": 1,
+        "schema": 2,
         "active": "",
         "accounts": [],
     }
+}
+
+fn variant_hex_nibble(value) {
+    if value == "0" || value == "4" || value == "8" || value == "c" {
+        return "8";
+    }
+    if value == "1" || value == "5" || value == "9" || value == "d" {
+        return "9";
+    }
+    if value == "2" || value == "6" || value == "a" || value == "e" {
+        return "a";
+    }
+    return "b";
+}
+
+pub fn validate_offline_username(username) {
+    if username == "" {
+        return Err("offline username must not be empty");
+    }
+    let valid = sigilnest::util::regex_is_match("^[A-Za-z0-9_]{3,16}$", username)?;
+    if !valid {
+        return Err("offline username must be 3-16 characters using English letters, numbers, and underscores");
+    }
+    Ok(true)
+}
+
+/// Deterministic Java-compatible offline player UUID over UTF-8
+/// `OfflinePlayer:<username>`: MD5 with UUID version 3 and IETF variant bits.
+/// The native layer only computes MD5; identity policy stays here in Rune.
+pub fn offline_uuid(username) {
+    validate_offline_username(username.clone())?;
+    let digest = sigilnest::crypto::md5_hex("OfflinePlayer:" + username);
+    if digest.len() != 32 {
+        return Err("offline username could not be mapped to a UUID");
+    }
+    let variant = variant_hex_nibble(digest[16..17]);
+    Ok(digest[0..12] + "3" + digest[13..16] + variant + digest[17..32])
+}
+
+pub fn account_type(account) {
+    if !(account is Object) {
+        return Err("invalid account entry: expected an object");
+    }
+    let value = match util::opt_str(account, "account_type") {
+        Some(text) => text,
+        None => "",
+    };
+    if value == "" {
+        return Ok("microsoft");
+    }
+    if value == "microsoft" || value == "offline" {
+        return Ok(value);
+    }
+    Err(`invalid account_type '${value}'`)
+}
+
+pub fn account_id(account) {
+    let id = match util::opt_str(account.clone(), "account_id") {
+        Some(value) => value,
+        None => "",
+    };
+    if id != "" {
+        return Ok(normalize_uuid_text(id));
+    }
+    Ok(normalize_uuid_text(util::req_str(account, "uuid")?))
+}
+
+fn validate_cached_profile_text(name, uuid, strict_len) {
+    let normalized = normalize_uuid_text(uuid.clone());
+    let uuid_valid = sigilnest::util::regex_is_match("^[0-9a-f]{32}$", normalized)?;
+    if !uuid_valid {
+        return Err("cached profile has an invalid UUID");
+    }
+    if name == "" || name.contains("\n") || name.contains("\r") || name.contains("\0") {
+        return Err("cached profile has an invalid player name");
+    }
+    if strict_len {
+        let valid = sigilnest::util::regex_is_match("^[A-Za-z0-9_]{3,16}$", name)?;
+        if !valid {
+            return Err("cached profile has an invalid player name");
+        }
+    } else if name.len() > 64 {
+        return Err("cached profile has an invalid player name");
+    }
+    Ok(normalized)
+}
+
+fn validate_account_entry(account) {
+    if !(account is Object) {
+        return Err("invalid account entry: expected an object");
+    }
+    let kind = account_type(account.clone())?;
+    let uuid = util::req_str(account.clone(), "uuid")?;
+    let name = util::req_str(account.clone(), "name")?;
+    if kind == "offline" {
+        validate_offline_username(name.clone())?;
+        let derived = offline_uuid(name.clone())?;
+        if normalize_uuid_text(uuid) != derived {
+            return Err(`offline account '${name}' has a UUID that does not match its username`);
+        }
+        let stored_id = match util::opt_str(account.clone(), "account_id") {
+            Some(value) => value,
+            None => "",
+        };
+        if stored_id == "" {
+            return Err(`offline account '${name}' is missing a stable profile id`);
+        }
+        let stable_id = normalize_uuid_text(stored_id);
+        let id_valid = sigilnest::util::regex_is_match("^[0-9a-f]{32}$", stable_id)?;
+        if !id_valid {
+            return Err(`offline account '${name}' has an invalid stable profile id`);
+        }
+        account["account_type"] = "offline";
+        account["account_id"] = stable_id;
+        account["uuid"] = derived;
+        account["user_type"] = "offline";
+        account["owned_minecraft"] = false;
+        account["needs_reauth"] = false;
+        account["xuid"] = "";
+        account["client_id"] = "";
+        return Ok(account);
+    }
+    let normalized = validate_cached_profile_text(name.clone(), uuid.clone(), false)?;
+    account["account_type"] = "microsoft";
+    let existing_id = match util::opt_str(account.clone(), "account_id") {
+        Some(value) => value,
+        None => "",
+    };
+    if existing_id == "" {
+        account["account_id"] = normalized;
+    } else {
+        let id_norm = normalize_uuid_text(existing_id);
+        let id_valid = sigilnest::util::regex_is_match("^[0-9a-f]{32}$", id_norm)?;
+        if !id_valid {
+            return Err(`account '${name}' has an invalid account_id`);
+        }
+        account["account_id"] = id_norm;
+    }
+    account["uuid"] = normalized;
+    Ok(account)
 }
 
 fn validate_store(data) {
     if !(data is Object) {
         return Err("invalid accounts file: root must be an object");
     }
-    let accounts = util::req_vec(data, "accounts")?;
+    let schema = match util::opt_i64(data.clone(), "schema") {
+        Some(value) => value,
+        None => 2,
+    };
+    if schema != 1 && schema != 2 {
+        return Err(`unsupported accounts schema ${schema}`);
+    }
+    let accounts = util::req_vec(data.clone(), "accounts")?;
     let active = match util::opt_str(data, "active") {
         Some(value) => value,
         None => "",
     };
+    let normalized_accounts = [];
     let index = 0;
     while index < accounts.len() {
         let account = accounts[index];
-        if !(account is Object) {
-            return Err("invalid account entry: expected an object");
-        }
-        let _uuid = util::req_str(account, "uuid")?;
-        let _name = util::req_str(account, "name")?;
+        normalized_accounts.push(validate_account_entry(account)?);
         index += 1;
     }
+    let active_normalized = normalize_uuid_text(active.clone());
+    let normalized_active = active;
+    if active != "" {
+        let index = 0;
+        while index < normalized_accounts.len() {
+            let account = normalized_accounts[index];
+            let uuid = normalize_uuid_text(util::req_str(account.clone(), "uuid")?);
+            let id = account_id(account)?;
+            if uuid == active_normalized || id == active_normalized {
+                normalized_active = id;
+                break;
+            }
+            index += 1;
+        }
+    }
     Ok(#{
-        "schema": 1,
-        "active": active,
-        "accounts": accounts,
+        "schema": 2,
+        "active": normalized_active,
+        "accounts": normalized_accounts,
     })
 }
 
@@ -140,8 +309,9 @@ pub fn load_store(data_dir) {
 }
 
 pub fn save_store(data_dir, store) {
+    let normalized = validate_store(store)?;
     let path = accounts_path(data_dir);
-    let text = match json::to_string(store.clone()) {
+    let text = match json::to_string(normalized) {
         Ok(value) => value,
         Err(error) => return Err(`cannot serialize accounts: ${error}`),
     };
@@ -159,7 +329,7 @@ fn normalize_uuid_text(value) {
 }
 
 pub fn find_account(store, selector) {
-    let wanted_name = normalize_text(selector);
+    let wanted_name = normalize_text(selector.clone());
     let wanted_uuid = normalize_uuid_text(selector);
     if wanted_name == "" {
         return Err("account selector must not be empty");
@@ -170,9 +340,10 @@ pub fn find_account(store, selector) {
     let index = 0;
     while index < accounts.len() {
         let account = accounts[index];
-        let uuid = normalize_uuid_text(util::req_str(account, "uuid")?);
-        let name = normalize_text(util::req_str(account, "name")?);
-        if uuid == wanted_uuid {
+        let uuid = normalize_uuid_text(util::req_str(account.clone(), "uuid")?);
+        let id = account_id(account.clone())?;
+        let name = normalize_text(util::req_str(account.clone(), "name")?);
+        if uuid == wanted_uuid || id == wanted_uuid {
             uuid_matches.push(account);
         } else if name == wanted_name {
             name_matches.push(account);
@@ -183,7 +354,7 @@ pub fn find_account(store, selector) {
         return Ok(uuid_matches[0]);
     }
     if uuid_matches.len() > 1 {
-        return Err("multiple accounts share that UUID");
+        return Err("multiple accounts share that UUID or account id");
     }
     if name_matches.len() == 1 {
         return Ok(name_matches[0]);
@@ -195,18 +366,21 @@ pub fn find_account(store, selector) {
 }
 
 pub fn active_account(store) {
-    let active = match util::opt_str(store, "active") {
+    let active = match util::opt_str(store.clone(), "active") {
         Some(value) => value,
         None => "",
     };
     if active == "" {
         return Ok(None);
     }
+    let wanted = normalize_uuid_text(active);
     let accounts = util::req_vec(store, "accounts")?;
     let index = 0;
     while index < accounts.len() {
         let account = accounts[index];
-        if util::req_str(account, "uuid")? == active {
+        let uuid = normalize_uuid_text(util::req_str(account.clone(), "uuid")?);
+        let id = account_id(account.clone())?;
+        if uuid == wanted || id == wanted {
             return Ok(Some(account));
         }
         index += 1;
@@ -216,30 +390,61 @@ pub fn active_account(store) {
 
 pub fn set_active(store, selector) {
     let account = find_account(store.clone(), selector)?;
-    let uuid = util::req_str(account, "uuid")?;
-    store["active"] = uuid;
+    let id = account_id(account)?;
+    store["active"] = id;
     Ok(store)
 }
 
-pub fn remove_account(store, uuid) {
+pub fn remove_account(store, identity) {
+    let wanted = normalize_uuid_text(identity.clone());
     let accounts = util::req_vec(store, "accounts")?;
     let remaining = [];
+    let removed_ids = [];
     let index = 0;
     while index < accounts.len() {
         let account = accounts[index];
-        if util::req_str(account, "uuid")? != uuid {
+        let uuid = normalize_uuid_text(util::req_str(account.clone(), "uuid")?);
+        let id = account_id(account.clone())?;
+        if uuid == wanted || id == wanted {
+            removed_ids.push(id);
+        } else {
             remaining.push(account);
         }
         index += 1;
     }
     store["accounts"] = remaining;
-    let active = match util::opt_str(store, "active") {
+    let active = match util::opt_str(store.clone(), "active") {
         Some(value) => value,
         None => "",
     };
-    if active == uuid {
+    let active_norm = normalize_uuid_text(active);
+    let should_reassign = active == "";
+    if !should_reassign {
+        let removed_index = 0;
+        while removed_index < removed_ids.len() {
+            if removed_ids[removed_index] == active_norm {
+                should_reassign = true;
+                break;
+            }
+            removed_index += 1;
+        }
+    }
+    if !should_reassign {
+        let index = 0;
+        while index < remaining.len() {
+            let account = remaining[index];
+            let id = account_id(account)?;
+            let uuid = normalize_uuid_text(util::req_str(account, "uuid")?);
+            if active_norm == id || active_norm == uuid {
+                should_reassign = true;
+                break;
+            }
+            index += 1;
+        }
+    }
+    if should_reassign {
         if remaining.len() > 0 {
-            store["active"] = util::req_str(remaining[0], "uuid")?;
+            store["active"] = account_id(remaining[0])?;
         } else {
             store["active"] = "";
         }
@@ -248,14 +453,15 @@ pub fn remove_account(store, uuid) {
 }
 
 fn upsert_account(store, account) {
-    let uuid = util::req_str(account, "uuid")?;
+    let uuid = normalize_uuid_text(util::req_str(account.clone(), "uuid")?);
+    let id = account_id(account.clone())?;
     let accounts = util::req_vec(store, "accounts")?;
     let index = 0;
     let replaced = false;
     while index < accounts.len() {
         let existing = accounts[index];
-        if util::req_str(existing, "uuid")? == uuid {
-            accounts[index] = account;
+        if normalize_uuid_text(util::req_str(existing.clone(), "uuid")?) == uuid {
+            accounts[index] = account.clone();
             replaced = true;
         }
         index += 1;
@@ -264,8 +470,263 @@ fn upsert_account(store, account) {
         accounts.push(account);
     }
     store["accounts"] = accounts;
-    store["active"] = uuid;
+    store["active"] = id;
     Ok(store)
+}
+
+fn ensure_offline_identity_unique(store, username, uuid, account_identity, exclude_id) {
+    let wanted_name = normalize_text(username);
+    let accounts = util::req_vec(store, "accounts")?;
+    let index = 0;
+    while index < accounts.len() {
+        let existing = accounts[index];
+        let existing_id = account_id(existing.clone())?;
+        if existing_id != exclude_id {
+            let existing_name = normalize_text(util::req_str(existing.clone(), "name")?);
+            let existing_uuid = normalize_uuid_text(util::req_str(existing.clone(), "uuid")?);
+            if existing_name == wanted_name {
+                return Err(`an account named '${username}' already exists`);
+            }
+            if existing_uuid == uuid || existing_id == account_identity {
+                return Err("an account with the same profile identity already exists");
+            }
+        }
+        index += 1;
+    }
+    Ok(true)
+}
+
+pub fn add_offline(data_dir, username) {
+    validate_offline_username(username.clone())?;
+    let store = load_store(data_dir.clone())?;
+    let uuid = offline_uuid(username.clone())?;
+    let stable_id = normalize_uuid_text(platform::random_uuid_v4()?);
+    ensure_offline_identity_unique(store.clone(), username.clone(), uuid.clone(), stable_id.clone(), "")?;
+    let accounts = util::req_vec(store.clone(), "accounts")?;
+    let now = platform::now_unix();
+    let account = #{
+        "account_type": "offline",
+        "account_id": stable_id,
+        "uuid": uuid,
+        "name": username,
+        "xuid": "",
+        "user_type": "offline",
+        "client_id": "",
+        "owned_minecraft": false,
+        "needs_reauth": false,
+        "added_at": now,
+        "skin_url": "",
+        "skin_variant": "",
+    };
+    accounts.push(account.clone());
+    store["accounts"] = accounts;
+    store["active"] = stable_id;
+    save_store(data_dir, store)?;
+    Ok(account)
+}
+
+pub fn rename_offline(data_dir, selector, new_username) {
+    validate_offline_username(new_username.clone())?;
+    let store = load_store(data_dir.clone())?;
+    let account = find_account(store.clone(), selector)?;
+    if account_type(account.clone())? != "offline" {
+        return Err("only local offline accounts can be renamed");
+    }
+    let stable_id = account_id(account.clone())?;
+    let new_uuid = offline_uuid(new_username.clone())?;
+    ensure_offline_identity_unique(store.clone(), new_username.clone(), new_uuid.clone(), stable_id.clone(), stable_id.clone())?;
+    account["name"] = new_username;
+    account["uuid"] = new_uuid;
+    let accounts = util::req_vec(store.clone(), "accounts")?;
+    let index = 0;
+    while index < accounts.len() {
+        let existing = accounts[index];
+        if account_id(existing)? == stable_id {
+            accounts[index] = account.clone();
+            break;
+        }
+        index += 1;
+    }
+    store["accounts"] = accounts;
+    save_store(data_dir, store)?;
+    Ok(account)
+}
+
+pub fn delete_account(data_dir, selector) {
+    let store = load_store(data_dir.clone())?;
+    let account = find_account(store.clone(), selector)?;
+    let kind = account_type(account.clone())?;
+    let uuid = util::req_str(account.clone(), "uuid")?;
+    let name = util::req_str(account.clone(), "name")?;
+    let id = account_id(account.clone())?;
+    let credentials_deleted = false;
+    if kind == "microsoft" {
+        delete_session(uuid.clone())?;
+        credentials_deleted = true;
+    }
+    let updated = remove_account(store, id)?;
+    save_store(data_dir, updated)?;
+    Ok(#{
+        "account": account,
+        "type": kind,
+        "name": name,
+        "uuid": uuid,
+        "credentials_deleted": credentials_deleted,
+    })
+}
+
+pub fn account_status_at(account, now) {
+    let kind = account_type(account.clone())?;
+    if kind == "offline" {
+        let name = util::req_str(account.clone(), "name")?;
+        let uuid = util::req_str(account.clone(), "uuid")?;
+        let valid = true;
+        let reason = "Local offline account; no Microsoft identity or entitlement is claimed";
+        match validate_offline_username(name.clone()) {
+            Ok(_) => {}
+            Err(_) => {
+                valid = false;
+            }
+        }
+        let derived = match offline_uuid(name.clone()) {
+            Ok(value) => value,
+            Err(_) => "",
+        };
+        if normalize_uuid_text(uuid) != derived {
+            valid = false;
+        }
+        return Ok(#{
+            "kind": "offline",
+            "status": if valid { "local offline account" } else { "invalid offline profile" },
+            "offline_eligible": valid,
+            "offline_state": if valid { "local_only" } else { "invalid_profile" },
+            "offline_reason": if valid { reason } else { "offline account profile is invalid or corrupted" },
+            "offline_ready": valid,
+            "expires_at": 0,
+        });
+    }
+    let name = util::req_str(account.clone(), "name")?;
+    let needs_reauth = false;
+    if let Some(value) = util::opt_bool(account.clone(), "needs_reauth") {
+        needs_reauth = value;
+    }
+    if needs_reauth {
+        return Ok(#{
+            "kind": "microsoft",
+            "status": "re-authentication required",
+            "offline_eligible": false,
+            "offline_state": "needs_reauth",
+            "offline_reason": "account requires sign-in again; offline play is disabled until re-authenticated",
+            "offline_ready": false,
+            "expires_at": 0,
+        });
+    }
+    let owned = false;
+    let owned_known = false;
+    if let Some(value) = util::opt_bool(account.clone(), "owned_minecraft") {
+        owned = value;
+        owned_known = true;
+    }
+    if !owned_known {
+        return Ok(#{
+            "kind": "microsoft",
+            "status": "ownership unverified",
+            "offline_eligible": false,
+            "offline_state": "ownership_unverified",
+            "offline_reason": "cached profile has no verified Minecraft ownership record",
+            "offline_ready": false,
+            "expires_at": 0,
+        });
+    }
+    if !owned {
+        return Ok(#{
+            "kind": "microsoft",
+            "status": "no Minecraft entitlement",
+            "offline_eligible": false,
+            "offline_state": "no_entitlement",
+            "offline_reason": "Minecraft ownership was not verified for this account",
+            "offline_ready": false,
+            "expires_at": 0,
+        });
+    }
+    let uuid = util::req_str(account.clone(), "uuid")?;
+    let profile_valid = match validate_cached_profile_text(name.clone(), uuid, false) {
+        Ok(_) => true,
+        Err(_) => false,
+    };
+    if !profile_valid {
+        return Ok(#{
+            "kind": "microsoft",
+            "status": "cached profile invalid",
+            "offline_eligible": false,
+            "offline_state": "invalid_profile",
+            "offline_reason": "cached Minecraft profile is missing or corrupted",
+            "offline_ready": false,
+            "expires_at": 0,
+        });
+    }
+    let expires = match util::opt_i64(account, "minecraft_expires_at") {
+        Some(value) => value,
+        None => 0,
+    };
+    let state = if expires <= now {
+        "expired_credentials"
+    } else if expires - now < 300 {
+        "token_expiring"
+    } else {
+        "ready"
+    };
+    let status = if state == "expired_credentials" {
+        "token expired; refresh on launch"
+    } else if state == "token_expiring" {
+        "token expires soon"
+    } else {
+        "ready"
+    };
+    Ok(#{
+        "kind": "microsoft",
+        "status": status,
+        "offline_eligible": true,
+        "offline_state": state,
+        "offline_reason": "cached Microsoft profile can be used for offline play without credentials",
+        "offline_ready": true,
+        "expires_at": expires,
+    })
+}
+
+pub fn account_status(account) {
+    account_status_at(account, platform::now_unix())
+}
+
+pub fn offline_launch_profile(account, now) {
+    let info = account_status_at(account.clone(), now)?;
+    if info["offline_eligible"] != true {
+        let name = util::req_str(account, "name")?;
+        return Err(`account '${name}' cannot launch offline: ${info["offline_reason"]}`);
+    }
+    let uuid = util::req_str(account.clone(), "uuid")?;
+    let name = util::req_str(account, "name")?;
+    Ok((uuid, name))
+}
+
+pub fn temporary_auth_error(error) {
+    let lower = error.to_lowercase();
+    if lower.contains("expired or revoked")
+        || lower.contains("needs to sign in again")
+        || lower.contains("entitlement")
+        || lower.contains("suspended")
+        || lower.contains("rejected")
+    {
+        return false;
+    }
+    lower.contains("request to ")
+        || lower.contains("request failed for")
+        || lower.contains("fetching ")
+        || lower.contains("timed out")
+        || lower.contains("timeout")
+        || lower.contains("network")
+        || lower.contains("connection")
+        || lower.contains("http 5")
 }
 
 fn parse_session_text(text) {
@@ -389,11 +850,11 @@ pub fn redacted_tuple(account) {
 }
 
 fn replace_account(store, updated) {
-    let uuid = util::req_str(updated, "uuid")?;
+    let uuid = normalize_uuid_text(util::req_str(updated.clone(), "uuid")?);
     let accounts = util::req_vec(store, "accounts")?;
     let index = 0;
     while index < accounts.len() {
-        if util::req_str(accounts[index], "uuid")? == uuid {
+        if normalize_uuid_text(util::req_str(accounts[index].clone(), "uuid")?) == uuid {
             accounts[index] = updated;
             break;
         }
@@ -438,8 +899,11 @@ pub fn save_authenticated(data_dir, store, client_id, chain) {
         }
         index += 1;
     }
+    let normalized_uuid = normalize_uuid_text(uuid.clone());
     let account = #{
-        "uuid": uuid,
+        "account_type": "microsoft",
+        "account_id": normalized_uuid,
+        "uuid": normalized_uuid,
         "name": name,
         "xuid": chain["xuid"],
         "user_type": "msa",
@@ -473,6 +937,9 @@ pub fn save_authenticated(data_dir, store, client_id, chain) {
 pub async fn resolve_session(data_dir, config, account) {
     let uuid = util::req_str(account, "uuid")?;
     let name = util::req_str(account, "name")?;
+    if account_type(account.clone())? != "microsoft" {
+        return Err(`offline account '${name}' has no Microsoft session; use --offline or enable offline_mode`);
+    }
     if let Some(needs) = util::opt_bool(account, "needs_reauth") {
         if needs {
             return Err(`account '${name}' needs to sign in again; run 'sigilnest login'`);
@@ -561,7 +1028,10 @@ pub async fn resolve_session(data_dir, config, account) {
             None => "",
         }
     };
+    let stable_id = account_id(existing.clone())?;
     let updated_account = #{
+        "account_type": "microsoft",
+        "account_id": stable_id,
         "uuid": uuid,
         "name": util::req_str(chain["profile"].clone(), "name")?,
         "xuid": chain["xuid"],

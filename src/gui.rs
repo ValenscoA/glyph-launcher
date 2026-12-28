@@ -66,9 +66,14 @@ struct JavaRecord {
 #[derive(Clone, Debug)]
 struct AccountRecord {
     uuid: String,
+    account_id: String,
+    account_type: String,
     name: String,
     active: bool,
     status: String,
+    offline_eligible: bool,
+    offline_state: String,
+    offline_reason: String,
     owned_minecraft: bool,
     avatar_path: String,
 }
@@ -558,6 +563,16 @@ fn handle_response(
                 ui.set_status_text(message.into());
             }
             Ok(value) => {
+                if value.get("offline_fallback").and_then(Value::as_bool) == Some(true) {
+                    if let Some(state_value) = value.get("state") {
+                        apply_state(ui, state, state_value);
+                    }
+                    let message = value_string(&value, "message");
+                    ui.set_offline_fallback_message(message.clone().into());
+                    ui.set_offline_fallback_open(true);
+                    ui.set_status_text(message.into());
+                    return;
+                }
                 let ok = value.get("ok").and_then(Value::as_bool) == Some(true);
                 if ok {
                     let message = value
@@ -720,6 +735,55 @@ fn handle_action_success(
                     .into(),
             );
         }
+        "offline_ready" => {
+            if let Some(result) = value.get("result") {
+                let report = format_offline_report(result);
+                let ready = result
+                    .get("ready")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let summary = result
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("Offline readiness checked")
+                    .to_string();
+                ui.set_offline_readiness_report(report.into());
+                ui.set_offline_ready(ready);
+                ui.set_offline_readiness_text(summary.clone().into());
+                ui.set_offline_readiness_open(true);
+                ui.set_status_text(summary.into());
+            } else if let Some(message) = message {
+                ui.set_status_text(message.into());
+            }
+        }
+        "prepare_offline" => {
+            if let Some(result) = value.get("result") {
+                let message_text = result
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("Offline preparation complete");
+                let java = result.get("java").and_then(Value::as_str).unwrap_or("");
+                let verified = result
+                    .get("verified")
+                    .and_then(|summary| summary.get("verified"))
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0);
+                let total = result
+                    .get("verified")
+                    .and_then(|summary| summary.get("total"))
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0);
+                let report = format!(
+                    "{message_text}\nJava: {java}\nVerified {verified}/{total} managed file(s)."
+                );
+                ui.set_offline_readiness_report(report.into());
+                ui.set_offline_ready(true);
+                ui.set_offline_readiness_text(message_text.into());
+            }
+            if let Some(message) = message {
+                ui.set_status_text(message.into());
+            }
+        }
         "ui_prefs" => {
             ui.set_status_text("Ready".into());
         }
@@ -780,6 +844,35 @@ fn handle_action_success(
             }
         }
     }
+}
+
+fn format_offline_report(result: &Value) -> String {
+    let mut lines = Vec::new();
+    if let Some(checks) = result.get("checks").and_then(Value::as_array) {
+        for check in checks {
+            let status = check.get("status").and_then(Value::as_str).unwrap_or("");
+            let id = check.get("id").and_then(Value::as_str).unwrap_or("");
+            let message = check.get("message").and_then(Value::as_str).unwrap_or("");
+            lines.push(format!("[{status}] {id}: {message}"));
+        }
+    }
+    for key in ["missing", "mismatched"] {
+        if let Some(items) = result.get(key).and_then(Value::as_array) {
+            if !items.is_empty() {
+                lines.push(format!("{key}:"));
+                for item in items.iter().filter_map(Value::as_str) {
+                    lines.push(format!("  {item}"));
+                }
+            }
+        }
+    }
+    if let Some(message) = result.get("message").and_then(Value::as_str) {
+        if !lines.is_empty() {
+            lines.push(String::new());
+        }
+        lines.push(message.to_string());
+    }
+    lines.join("\n")
 }
 
 fn value_string(value: &Value, key: &str) -> String {
@@ -1250,9 +1343,17 @@ fn apply_state(ui: &MainWindow, state: &Rc<RefCell<AppState>>, value: &Value) {
                 for item in items {
                     st.accounts.push(AccountRecord {
                         uuid: value_string(item, "uuid"),
+                        account_id: value_string(item, "account_id"),
+                        account_type: value_string(item, "account_type"),
                         name: value_string(item, "name"),
                         active: item.get("active").and_then(Value::as_bool).unwrap_or(false),
                         status: value_string(item, "status"),
+                        offline_eligible: item
+                            .get("offline_eligible")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false),
+                        offline_state: value_string(item, "offline_state"),
+                        offline_reason: value_string(item, "offline_reason"),
                         owned_minecraft: item
                             .get("owned_minecraft")
                             .and_then(Value::as_bool)
@@ -1311,6 +1412,7 @@ fn apply_state(ui: &MainWindow, state: &Rc<RefCell<AppState>>, value: &Value) {
         ui.set_signed_in(signed_in);
         ui.set_account_name(value_string(account, "name").into());
         ui.set_account_uuid(value_string(account, "uuid").into());
+        ui.set_account_type(value_string(account, "account_type").into());
         ui.set_account_status(value_string(account, "status").into());
         ui.set_account_owned(
             account
@@ -1318,6 +1420,13 @@ fn apply_state(ui: &MainWindow, state: &Rc<RefCell<AppState>>, value: &Value) {
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
         );
+        ui.set_account_offline_eligible(
+            account
+                .get("offline_eligible")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        );
+        ui.set_account_offline_reason(value_string(account, "offline_reason").into());
     }
     let account_items: Vec<AccountItem> = state
         .borrow()
@@ -1327,9 +1436,14 @@ fn apply_state(ui: &MainWindow, state: &Rc<RefCell<AppState>>, value: &Value) {
             let head = load_avatar_head(&account.avatar_path);
             AccountItem {
                 uuid: account.uuid.clone().into(),
+                account_id: account.account_id.clone().into(),
+                account_type: account.account_type.clone().into(),
                 name: account.name.clone().into(),
                 active: account.active,
                 status: account.status.clone().into(),
+                offline_eligible: account.offline_eligible,
+                offline_state: account.offline_state.clone().into(),
+                offline_reason: account.offline_reason.clone().into(),
                 owned_minecraft: account.owned_minecraft,
                 avatar: head.clone().unwrap_or_default(),
                 has_avatar: head.is_some(),
@@ -1409,6 +1523,12 @@ fn apply_state(ui: &MainWindow, state: &Rc<RefCell<AppState>>, value: &Value) {
                 .and_then(Value::as_bool)
                 .unwrap_or(true),
         );
+        let offline_mode = config
+            .get("offline_mode")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        ui.set_config_offline_mode(offline_mode);
+        ui.set_offline_mode(offline_mode);
         ui.set_java_auto_install(
             config
                 .get("java_auto_install")
@@ -2239,6 +2359,7 @@ fn wire_callbacks(ui: &MainWindow, state: &Rc<RefCell<AppState>>, shared: &Arc<S
                     "microsoft_client_id": ui.get_config_client_id().trim(),
                     "jvm_args": parse_lines(&ui.get_config_jvm_args()),
                     "verify_on_launch": ui.get_config_verify_on_launch(),
+                    "offline_mode": ui.get_config_offline_mode(),
                     "ui_instance_view": if ui.get_list_view() { "list" } else { "grid" },
                     "ui_group_instances": ui.get_group_instances(),
                     "ui_theme": ui.get_theme_mode().to_string(),
@@ -2615,6 +2736,139 @@ fn wire_callbacks(ui: &MainWindow, state: &Rc<RefCell<AppState>>, shared: &Arc<S
                     &shared,
                     json!({"action": "account_logout", "selector": selector}),
                     "account_logout",
+                );
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        ui.on_account_add_offline_submit(move |username| {
+            if let Some(ui) = weak.upgrade() {
+                let username = username.to_string();
+                send_action(
+                    &ui,
+                    &shared,
+                    json!({"action": "account_add_offline", "username": username}),
+                    "account_add_offline",
+                );
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        ui.on_account_rename_submit(move |selector, username| {
+            if let Some(ui) = weak.upgrade() {
+                let selector = selector.to_string();
+                let username = username.to_string();
+                send_action(
+                    &ui,
+                    &shared,
+                    json!({"action": "account_rename", "selector": selector, "username": username}),
+                    "account_rename",
+                );
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        let shared = shared.clone();
+        ui.on_launch_offline_instance(move || {
+            if let Some(ui) = weak.upgrade() {
+                let Some(name) = selected_name(&state) else {
+                    ui.set_status_text("Select an instance first.".into());
+                    return;
+                };
+                let server = ui.get_quick_server().trim().to_string();
+                let world = ui.get_quick_world().trim().to_string();
+                if !server.is_empty() && !world.is_empty() {
+                    ui.set_status_text(
+                        "Server and world quick play cannot be used together.".into(),
+                    );
+                    return;
+                }
+                clear_console(&ui, &state);
+                send_action(
+                    &ui,
+                    &shared,
+                    json!({
+                        "action": "launch",
+                        "name": name,
+                        "offline": true,
+                        "server": server,
+                        "world": world,
+                    }),
+                    "launch",
+                );
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        let shared = shared.clone();
+        ui.on_offline_ready_requested(move || {
+            if let Some(ui) = weak.upgrade() {
+                let Some(name) = selected_name(&state) else {
+                    ui.set_status_text("Select an instance first.".into());
+                    return;
+                };
+                ui.set_status_text("Checking offline readiness...".into());
+                send_action(
+                    &ui,
+                    &shared,
+                    json!({"action": "offline_ready", "name": name, "comprehensive": true}),
+                    "offline_ready",
+                );
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        let shared = shared.clone();
+        ui.on_offline_prepare_requested(move || {
+            if let Some(ui) = weak.upgrade() {
+                let Some(name) = selected_name(&state) else {
+                    ui.set_status_text("Select an instance first.".into());
+                    return;
+                };
+                ui.set_status_text("Preparing offline resources...".into());
+                send_action(
+                    &ui,
+                    &shared,
+                    json!({"action": "prepare_offline", "name": name}),
+                    "prepare_offline",
+                );
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        let shared = shared.clone();
+        ui.on_offline_fallback_confirm(move || {
+            if let Some(ui) = weak.upgrade() {
+                let Some(name) = selected_name(&state) else {
+                    ui.set_status_text("Select an instance first.".into());
+                    return;
+                };
+                let server = ui.get_quick_server().trim().to_string();
+                let world = ui.get_quick_world().trim().to_string();
+                clear_console(&ui, &state);
+                send_action(
+                    &ui,
+                    &shared,
+                    json!({
+                        "action": "launch",
+                        "name": name,
+                        "offline": true,
+                        "server": server,
+                        "world": world,
+                    }),
+                    "launch",
                 );
             }
         });
@@ -3474,6 +3728,101 @@ mod tests {
         assert_eq!(removed_meta["loader"], json!("Vanilla"));
         assert_eq!(fs::read(&keep_file).unwrap(), b"keep");
         assert!(!data_dir.join("instances/.locks/Demo.lock").exists());
+
+        // Offline mode setting, offline account management, and readiness UI.
+        app.ui.set_current_view(2);
+        app.ui.set_settings_section("general".into());
+        wait_for_idle(&app);
+        click_accessible(&app.ui, "Offline mode");
+        click_accessible(&app.ui, "Save Changes");
+        wait_for_idle(&app);
+        let config_text = fs::read_to_string(data_dir.join("config.toml")).unwrap();
+        assert!(
+            config_text.contains("offline_mode = true"),
+            "config: {config_text}"
+        );
+        assert!(app.ui.get_offline_mode());
+        click_accessible(&app.ui, "Offline mode");
+        click_accessible(&app.ui, "Save Changes");
+        wait_for_idle(&app);
+        let config_text = fs::read_to_string(data_dir.join("config.toml")).unwrap();
+        assert!(
+            config_text.contains("offline_mode = false"),
+            "config: {config_text}"
+        );
+        assert!(!app.ui.get_offline_mode());
+
+        app.ui.set_settings_section("accounts".into());
+        wait_for_idle(&app);
+        click_accessible(&app.ui, "Add Offline");
+        assert!(app.ui.get_offline_account_open());
+        app.ui.set_offline_account_username("LocalGui".into());
+        click_accessible(&app.ui, "Create Offline Account");
+        wait_for_idle(&app);
+        assert!(!app.ui.get_offline_account_open());
+        let accounts = app.ui.get_accounts();
+        let offline_item = (0..accounts.row_count())
+            .filter_map(|index| accounts.row_data(index))
+            .find(|item| item.name == "LocalGui")
+            .expect("offline account appears in GUI");
+        assert_eq!(offline_item.account_type, "offline");
+        assert_eq!(
+            offline_item.uuid.to_string(),
+            app.ui.get_account_uuid().to_string()
+        );
+        assert!(!offline_item.account_id.to_string().is_empty());
+        assert_eq!(app.ui.get_account_name(), "LocalGui");
+        assert!(app
+            .ui
+            .get_account_status()
+            .to_string()
+            .contains("local offline"));
+        let gui_store: Value =
+            serde_json::from_str(&fs::read_to_string(data_dir.join("accounts.json")).unwrap())
+                .unwrap();
+        let local_id = gui_store["accounts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["name"] == "LocalGui")
+            .unwrap()["account_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        click_accessible(&app.ui, "Rename");
+        assert!(app.ui.get_offline_account_open());
+        app.ui.set_offline_account_username("LocalRenamed".into());
+        click_accessible(&app.ui, "Rename Account");
+        wait_for_idle(&app);
+        let accounts = app.ui.get_accounts();
+        let renamed = (0..accounts.row_count())
+            .filter_map(|index| accounts.row_data(index))
+            .find(|item| item.name == "LocalRenamed")
+            .expect("renamed offline account appears in GUI");
+        assert_eq!(renamed.account_type, "offline");
+        assert_eq!(renamed.account_id.to_string(), local_id);
+        click_accessible(&app.ui, "Remove");
+        wait_for_idle(&app);
+        let accounts = app.ui.get_accounts();
+        assert!(!(0..accounts.row_count())
+            .filter_map(|index| accounts.row_data(index))
+            .any(|item| item.name == "LocalRenamed"));
+
+        app.ui.set_current_view(0);
+        wait_for_idle(&app);
+        click_accessible(&app.ui, "Launch Options");
+        assert!(app.ui.get_launch_options_open());
+        click_accessible(&app.ui, "Check Offline");
+        wait_for_idle(&app);
+        assert!(app.ui.get_offline_readiness_open());
+        assert!(app
+            .ui
+            .get_offline_readiness_report()
+            .to_string()
+            .contains("["));
+        click_accessible(&app.ui, "Close");
+        wait_for_idle(&app);
+        assert!(!app.ui.get_offline_readiness_open());
 
         app.ui.invoke_cancel_task();
         assert!(app.ui.get_status_text().contains("Cancelling"));

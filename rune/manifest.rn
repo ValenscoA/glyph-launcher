@@ -98,6 +98,9 @@ pub fn versions_summary(manifest) {
 pub async fn load_manifest(config, refresh) {
     let data_dir = util::req_str(config, "data_dir")?;
     let cache = cache_path(data_dir);
+    if sigilnest::net::offline_mode() && refresh {
+        return Err("offline mode is enabled; cannot refresh the version manifest; disable offline_mode first");
+    }
     if !refresh && fs::is_file(cache) {
         match fs::read_to_string(cache) {
             Ok(text) => match json::from_string(text) {
@@ -109,6 +112,9 @@ pub async fn load_manifest(config, refresh) {
             },
             Err(error) => log::warn(`cannot read cached manifest: ${error}`),
         }
+    }
+    if sigilnest::net::offline_mode() {
+        return Err("offline mode is enabled: cached version manifest is missing or invalid; prepare offline resources while online");
     }
 
     let url = util::req_str(config, "manifest_url")?;
@@ -150,6 +156,9 @@ pub fn find_version_entry(manifest, requested) {
 
 pub async fn load_version_json(config, entry, refresh) {
     let version_id = util::req_str(entry, "id")?;
+    if sigilnest::net::offline_mode() && refresh {
+        return Err(`offline mode is enabled; cannot refresh metadata for version '${version_id}'; disable offline_mode first`);
+    }
     validate_version_id(version_id)?;
     let url = entry_url(entry)?;
     let expected_sha1 = util::req_str(entry, "sha1")?;
@@ -182,6 +191,9 @@ pub async fn load_version_json(config, entry, refresh) {
         }
     }
 
+    if sigilnest::net::offline_mode() {
+        return Err(`offline mode is enabled: cached metadata for version '${version_id}' is missing or invalid; prepare offline resources while online`);
+    }
     let timeout = util::req_i64(config, "http_timeout_secs")?;
     let retries = util::req_i64(config, "download_retries")?;
     let text = remote::fetch_text(url, timeout, retries).await?;
@@ -253,4 +265,94 @@ pub async fn load_version_json_resolved(config, version_id, refresh) {
 
 pub async fn load_version_for_instance(config, version_id) {
     load_version_json_resolved(config, version_id, false).await
+}
+
+pub fn load_manifest_cached(config) {
+    match cached_manifest(config)? {
+        Some(manifest) => Ok(manifest),
+        None => Err("offline launch requires a cached version manifest; prepare offline resources while online"),
+    }
+}
+
+pub fn load_version_json_cached(config, entry) {
+    let version_id = util::req_str(entry, "id")?;
+    validate_version_id(version_id.clone())?;
+    let expected_sha1 = util::req_str(entry, "sha1")?;
+    let hash_valid = sigilnest::util::regex_is_match("^[0-9a-fA-F]{40}$", expected_sha1)?;
+    if !hash_valid {
+        return Err(`version manifest entry for '${version_id}' has an invalid SHA-1`);
+    }
+    let expected_sha1 = expected_sha1.to_lowercase();
+    let data_dir = util::req_str(config, "data_dir")?;
+    let cache = version_cache_path(data_dir, version_id.clone());
+    if !fs::is_file(cache.clone()) {
+        return Err(`offline launch requires cached metadata for version '${version_id}'`);
+    }
+    let text = match fs::read_to_string(cache) {
+        Ok(value) => value,
+        Err(error) => return Err(`cannot read cached metadata for version '${version_id}': ${error}`),
+    };
+    if crypto::sha1_string(text.clone()) != expected_sha1 {
+        return Err(`cached metadata for version '${version_id}' has an invalid SHA-1`);
+    }
+    let data = match json::from_string(text) {
+        Ok(value) => value,
+        Err(error) => return Err(`invalid cached metadata JSON for '${version_id}': ${error}`),
+    };
+    if !(data is Object) || util::opt_str(data.clone(), "id") != Some(version_id.clone()) {
+        return Err(`cached metadata for version '${version_id}' is invalid`);
+    }
+    Ok(data)
+}
+
+pub fn load_version_json_resolved_cached(config, version_id) {
+    validate_version_id(version_id)?;
+    let manifest = load_manifest_cached(config.clone())?;
+    let chain = [];
+    let seen = [];
+    let current = version_id.clone();
+    let depth = 0;
+    while depth < 12 {
+        validate_version_id(current.clone())?;
+        let duplicate = false;
+        for value in seen.clone() {
+            if value == current {
+                duplicate = true;
+            }
+        }
+        if duplicate {
+            return Err(`version inheritance cycle detected at '${current}'`);
+        }
+        seen.push(current.clone());
+        let entry = find_version_entry(manifest.clone(), current.clone())?;
+        let raw = load_version_json_cached(config.clone(), entry)?;
+        chain.push(raw);
+        let latest = chain[chain.len() - 1];
+        let parent = match util::opt_str(latest, "inheritsFrom") {
+            Some(value) => value,
+            None => "",
+        };
+        if parent == "" {
+            break;
+        }
+        current = parent;
+        depth += 1;
+    }
+    if depth >= 12 {
+        return Err("version inheritance depth exceeded 12");
+    }
+    if chain.len() == 1 {
+        return Ok(chain[0]);
+    }
+    let merged = chain[chain.len() - 1];
+    let index = chain.len() - 2;
+    while index >= 0 {
+        merged = metadata::merge_versions(merged.clone(), chain[index].clone(), version_id.clone())?;
+        index -= 1;
+    }
+    Ok(merged)
+}
+
+pub fn load_version_for_instance_cached(config, version_id) {
+    load_version_json_resolved_cached(config, version_id)
 }

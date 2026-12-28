@@ -1,3 +1,4 @@
+use crate::config;
 use crate::download;
 use crate::instance;
 use crate::java;
@@ -20,6 +21,9 @@ pub async fn install_instance(
     refresh,
     env,
 ) {
+    if config::offline_mode_enabled(cfg.clone()) {
+        return Err("offline mode is enabled; installing or downloading an instance requires network access; disable offline_mode first");
+    }
     util::check_cancelled()?;
     let version_json = manifest::load_version_json_resolved(cfg.clone(), requested.clone(), refresh).await?;
     util::check_cancelled()?;

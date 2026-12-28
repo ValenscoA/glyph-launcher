@@ -1,6 +1,6 @@
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -23,6 +23,24 @@ static CLIENT: LazyLock<Result<reqwest::Client, String>> = LazyLock::new(|| {
         .map_err(|error| error.to_string())
 });
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+static OFFLINE_MODE: AtomicBool = AtomicBool::new(false);
+
+fn set_offline_mode(enabled: bool) {
+    OFFLINE_MODE.store(enabled, Ordering::SeqCst);
+}
+
+fn offline_mode() -> bool {
+    OFFLINE_MODE.load(Ordering::SeqCst)
+}
+
+fn ensure_online() -> io::Result<()> {
+    if offline_mode() {
+        return Err(io::Error::other(
+            "offline mode is enabled; network access is disabled",
+        ));
+    }
+    Ok(())
+}
 
 pub fn module() -> Result<Module, ContextError> {
     let mut m = Module::with_crate_item("sigilnest", ["net"])?;
@@ -35,6 +53,8 @@ pub fn module() -> Result<Module, ContextError> {
     m.function("cache_asset", cache_asset).build()?;
     m.function("request", request).build()?;
     m.function("form_encode", form_encode).build()?;
+    m.function("set_offline_mode", set_offline_mode).build()?;
+    m.function("offline_mode", offline_mode).build()?;
     Ok(m)
 }
 
@@ -175,6 +195,7 @@ async fn download_with_hash(
     timeout_secs: i64,
     algorithm: HashAlgorithm,
 ) -> io::Result<i64> {
+    ensure_online()?;
     if expected_size < 0 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -233,6 +254,7 @@ async fn download_bounded_with_hash(
     timeout_secs: i64,
     algorithm: HashAlgorithm,
 ) -> io::Result<i64> {
+    ensure_online()?;
     if !(1..=2 * 1024 * 1024 * 1024).contains(&max_bytes) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -288,6 +310,7 @@ async fn cache_asset(
     max_bytes: i64,
     timeout_secs: i64,
 ) -> io::Result<i64> {
+    ensure_online()?;
     if !(url.starts_with("https://") || url.starts_with("http://"))
         || url.bytes().any(|byte| byte < 32 || byte == 127)
     {
@@ -637,6 +660,7 @@ async fn request_with_limit(
     timeout_secs: i64,
     max_bytes: usize,
 ) -> io::Result<(i64, String)> {
+    ensure_online()?;
     if max_bytes == 0 || max_bytes > MAX_RESPONSE_BYTES {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,

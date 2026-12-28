@@ -793,7 +793,32 @@ pub fn pick_runtime(discovered, required_major) {
     None
 }
 
+pub async fn resolve_offline_for(required_major, override_path, config, env) {
+    let path = override_path;
+    if path == "" {
+        path = config["java_path"];
+    }
+    if path != "" {
+        let info = probe(path).await?;
+        ensure_compatible(info, required_major)?;
+        return Ok(info);
+    }
+
+    let discovered = discover(env["data_dir"]).await?;
+    match pick_runtime(discovered.clone(), required_major) {
+        Some(info) => return Ok(info),
+        None => {}
+    }
+    if required_major <= 0 {
+        return Err("no Java runtime found in offline mode; install a JDK or pass --java <path>");
+    }
+    Err(`no compatible Java runtime found in offline mode: version metadata requires Java ${required_major} or newer; detected majors: ${summarize_majors(discovered)}; install Java while online, run 'sigilnest instance prepare-offline <instance>', or pass --java <path>`)
+}
+
 pub async fn resolve_for(required_major, override_path, config, env) {
+    if config::offline_mode_enabled(config.clone()) {
+        return resolve_offline_for(required_major, override_path, config, env).await;
+    }
     let path = override_path;
     if path == "" {
         path = config["java_path"];
@@ -877,6 +902,9 @@ fn acquire_java_lock(java_root) {
 }
 
 pub async fn install_runtime(env, config, major, refresh) {
+    if config::offline_mode_enabled(config.clone()) {
+        return Err("offline mode is enabled; Java installation and repair require network access; disable offline_mode first");
+    }
     validate_major(major)?;
     let data_dir = config::prepare_data_dir(env["data_dir"])?;
     let target = managed_runtime_path(data_dir.clone(), major)?;
@@ -1120,6 +1148,9 @@ pub async fn repair_runtime(env, config, major) {
             "info": current,
             "message": `Managed Java ${major} runtime is healthy`,
         });
+    }
+    if config::offline_mode_enabled(config.clone()) {
+        return Err("offline mode is enabled; repairing a managed Java runtime requires network access; disable offline_mode first");
     }
     let repaired = install_runtime(env, config, major, true).await?;
     Ok(#{

@@ -13,6 +13,7 @@ mod launch_flow;
 mod manifest;
 mod metadata;
 mod migration;
+mod offline;
 mod remote;
 mod rules;
 mod selftest;

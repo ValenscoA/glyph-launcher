@@ -708,17 +708,22 @@ export component LaunchOptionsDialog inherits Rectangle {
     in-out property <string> quick-world: "";
     in property <bool> busy: false;
     in property <bool> launching: false;
+    in property <bool> offline-mode: false;
+    in property <string> offline-readiness-text: "";
 
     callback close-requested();
     callback preview-requested();
     callback verify-requested();
     callback launch-requested();
+    callback launch-offline-requested();
+    callback check-offline-requested();
+    callback prepare-offline-requested();
 
     ModalFrame {
         title: "Launch Options";
         subtitle: "Preview the redacted launch command, verify files, or configure quick play for " + root.instance-name + ".";
-        dialog-width: 480px;
-        dialog-height: 400px;
+        dialog-width: 500px;
+        dialog-height: 500px;
         dismiss-enabled: !root.busy && !root.launching;
         close-requested => { root.close-requested(); }
 
@@ -759,6 +764,52 @@ export component LaunchOptionsDialog inherits Rectangle {
             wrap: word-wrap;
         }
 
+        Rectangle { height: 1px; background: Theme.divider; }
+        Text { text: "Offline Play"; color: Theme.text; font-size: 13px; font-weight: 600; }
+        Text {
+            text: root.offline-mode
+                ? "Offline mode is enabled: launch uses the active local account or cached Microsoft profile and makes no launcher network requests."
+                : "Play Offline uses the active local account or an eligible cached Microsoft profile without network requests.";
+            color: Theme.text-muted;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+        if root.offline-readiness-text != "" : Text {
+            text: root.offline-readiness-text;
+            color: Theme.text-faint;
+            font-size: 11px;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            height: 36px;
+            spacing: 8px;
+            TextButton {
+                label: "Check Offline";
+                icon: "shield";
+                min-button-width: 126px;
+                enabled: !root.busy && !root.launching;
+                tooltip: "Check cached metadata, files, Java, loader, and offline account";
+                clicked => { root.check-offline-requested(); }
+            }
+            TextButton {
+                label: "Prepare Offline";
+                icon: "download";
+                min-button-width: 132px;
+                enabled: !root.busy && !root.launching;
+                tooltip: "Download missing metadata, files, Java, and loader resources while online";
+                clicked => { root.prepare-offline-requested(); }
+            }
+            Rectangle { horizontal-stretch: 1; background: transparent; }
+            TextButton {
+                label: "Play Offline";
+                icon: "play";
+                min-button-width: 112px;
+                enabled: !root.busy && !root.launching;
+                tooltip: "Launch using offline mode";
+                clicked => { root.launch-offline-requested(); }
+            }
+        }
+
         Rectangle { vertical-stretch: 1; background: transparent; }
 
         HorizontalLayout {
@@ -792,6 +843,188 @@ export component LaunchOptionsDialog inherits Rectangle {
                 min-button-width: 104px;
                 enabled: !root.busy && !root.launching;
                 clicked => { root.launch-requested(); }
+            }
+        }
+    }
+}
+
+export component OfflineAccountDialog inherits Rectangle {
+    in property <string> title: "Add Offline Account";
+    in property <string> hint: "";
+    in-out property <string> username: "";
+    in property <string> submit-label: "Create Offline Account";
+    in property <bool> busy: false;
+
+    callback close-requested();
+    callback submit-requested();
+
+    ModalFrame {
+        title: root.title;
+        subtitle: "Offline accounts are local-only identities. They do not verify Microsoft ownership and cannot join online-mode servers.";
+        dialog-width: 460px;
+        dialog-height: 300px;
+        dismiss-enabled: !root.busy;
+        close-requested => { root.close-requested(); }
+
+        VerticalLayout {
+            spacing: 6px;
+            Text { text: "Player name"; color: Theme.text-muted; font-size: 12px; }
+            TextField {
+                label: "Offline player name";
+                placeholder: "3-16 letters, numbers, or underscores";
+                text <=> root.username;
+                accepted => { if (!root.busy) { root.submit-requested(); } }
+            }
+            Text {
+                text: root.hint != "" ? root.hint : "Use 3-16 English letters, numbers, or underscores. Renaming changes the derived player UUID; worlds are not modified.";
+                color: Theme.text-faint;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+        }
+
+        Rectangle { vertical-stretch: 1; background: transparent; }
+
+        HorizontalLayout {
+            height: 40px;
+            spacing: 8px;
+            Rectangle { horizontal-stretch: 1; background: transparent; }
+            TextButton {
+                label: "Cancel";
+                min-button-width: 88px;
+                enabled: !root.busy;
+                clicked => { root.close-requested(); }
+            }
+            TextButton {
+                label: root.submit-label;
+                icon: "plus";
+                primary: true;
+                min-button-width: 162px;
+                enabled: !root.busy && root.username != "";
+                clicked => { root.submit-requested(); }
+            }
+        }
+    }
+}
+
+export component OfflineFallbackDialog inherits Rectangle {
+    in property <string> message: "";
+    in property <bool> busy: false;
+
+    callback close-requested();
+    callback confirm-requested();
+
+    ModalFrame {
+        title: "Online Sign-In Unavailable";
+        subtitle: "Microsoft authentication services could not be reached. Your cached Microsoft profile is eligible for offline play.";
+        dialog-width: 480px;
+        dialog-height: 300px;
+        dismiss-enabled: !root.busy;
+        close-requested => { root.close-requested(); }
+
+        Text {
+            text: root.message;
+            color: Theme.text-muted;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+        Text {
+            text: "Offline play launches with the cached username and UUID, does not refresh credentials, and cannot join online-mode servers. No online-to-offline switch happens without this confirmation.";
+            color: Theme.text-faint;
+            font-size: 11px;
+            wrap: word-wrap;
+        }
+        Rectangle { vertical-stretch: 1; background: transparent; }
+
+        HorizontalLayout {
+            height: 40px;
+            spacing: 8px;
+            Rectangle { horizontal-stretch: 1; background: transparent; }
+            TextButton {
+                label: "Cancel";
+                min-button-width: 88px;
+                enabled: !root.busy;
+                clicked => { root.close-requested(); }
+            }
+            TextButton {
+                label: "Play Offline";
+                icon: "play";
+                primary: true;
+                min-button-width: 128px;
+                enabled: !root.busy;
+                clicked => { root.confirm-requested(); }
+            }
+        }
+    }
+}
+
+export component OfflineReadinessDialog inherits Rectangle {
+    in property <string> report: "";
+    in property <bool> ready: false;
+    in property <string> instance-name: "";
+    in property <bool> busy: false;
+
+    callback close-requested();
+    callback check-requested();
+    callback prepare-requested();
+
+    ModalFrame {
+        title: root.ready ? "Offline Ready" : "Offline Readiness";
+        subtitle: "Cached metadata, managed files, Java, loader, and account checks for " + root.instance-name + ".";
+        dialog-width: 580px;
+        dialog-height: 460px;
+        dismiss-enabled: !root.busy;
+        close-requested => { root.close-requested(); }
+
+        Rectangle {
+            vertical-stretch: 1;
+            border-radius: Theme.radius-md;
+            background: Theme.bg-editor;
+            border-width: 1px;
+            border-color: Theme.border;
+
+            ScrollArea {
+                width: 100%;
+                height: 100%;
+                vertical-scrollbar-policy: ScrollBarPolicy.as-needed;
+                horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+
+                Text {
+                    x: 14px;
+                    y: 12px;
+                    width: max(0px, parent.width - 34px);
+                    text: root.report;
+                    color: Theme.text;
+                    font-family: Theme.font-mono;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+            }
+        }
+
+        HorizontalLayout {
+            height: 40px;
+            spacing: 8px;
+            Rectangle { horizontal-stretch: 1; background: transparent; }
+            TextButton {
+                label: "Check Again";
+                icon: "shield";
+                min-button-width: 120px;
+                enabled: !root.busy;
+                clicked => { root.check-requested(); }
+            }
+            TextButton {
+                label: "Prepare Offline";
+                icon: "download";
+                min-button-width: 136px;
+                enabled: !root.busy;
+                clicked => { root.prepare-requested(); }
+            }
+            TextButton {
+                label: "Close";
+                min-button-width: 82px;
+                enabled: !root.busy;
+                clicked => { root.close-requested(); }
             }
         }
     }

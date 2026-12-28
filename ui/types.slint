@@ -44,9 +44,14 @@ export struct JavaItem {
 
 export struct AccountItem {
     uuid: string,
+    account-id: string,
+    account-type: string,
     name: string,
     active: bool,
     status: string,
+    offline-eligible: bool,
+    offline-state: string,
+    offline-reason: string,
     owned-minecraft: bool,
     avatar: image,
     has-avatar: bool,

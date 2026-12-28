@@ -40,6 +40,7 @@ export component LauncherView inherits Rectangle {
     in property <bool> busy: false;
     in property <bool> launching: false;
     in property <bool> signed-in: false;
+    in property <bool> offline-mode: false;
     in property <string> account-name: "";
     in property <string> account-status: "";
     in property <image> account-avatar;
@@ -364,7 +365,7 @@ export component LauncherView inherits Rectangle {
 
                         accessible-role: button;
                         accessible-label: root.signed-in ? "Account menu, active account " + root.account-name : "Account menu, not signed in";
-                        accessible-description: root.account-status;
+                        accessible-description: root.offline-mode ? "Offline mode. " + root.account-status : root.account-status;
                         accessible-action-default => { account-touch.clicked(); }
                         forward-focus: account-focus;
 
@@ -407,7 +408,7 @@ export component LauncherView inherits Rectangle {
                             width: 10px;
                             height: 10px;
                             border-radius: 5px;
-                            background: root.account-status == "ready" ? Theme.accent : Theme.warning;
+                            background: (root.account-status == "ready" || root.account-status == "local offline account") ? Theme.accent : Theme.warning;
                             border-width: 2px;
                             border-color: Theme.bg-elevated;
                         }
@@ -430,7 +431,9 @@ export component LauncherView inherits Rectangle {
                             y: 28px;
                             width: parent.width - 92px;
                             height: 17px;
-                            text: root.signed-in ? root.account-status : "Sign in with Microsoft";
+                            text: root.signed-in
+                                ? (root.offline-mode ? "Offline mode · " + root.account-status : root.account-status)
+                                : (root.offline-mode ? "Offline mode · select an account" : "Sign in with Microsoft or add offline");
                             color: Theme.text-muted;
                             font-size: 11px;
                             vertical-alignment: center;
@@ -552,8 +555,8 @@ export component LauncherView inherits Rectangle {
 
                     LaunchButton {
                         button-size: 76px;
-                        label: root.launching ? "Launching " + root.selected-name : "Launch " + root.selected-name;
-                        tooltip: root.launching ? "Minecraft is running" : "Launch " + root.selected-name;
+                        label: root.launching ? "Launching " + root.selected-name : (root.offline-mode ? "Offline " + root.selected-name : "Launch " + root.selected-name);
+                        tooltip: root.launching ? "Minecraft is running" : (root.offline-mode ? "Launch offline " + root.selected-name : "Launch " + root.selected-name);
                         enabled: !root.busy && !root.launching;
                         running: false;
                         clicked => { root.launch-instance(); }

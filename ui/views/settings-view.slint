@@ -26,6 +26,8 @@ export component SettingsView inherits Rectangle {
     in-out property <string> config-http-timeout;
     in-out property <string> config-download-timeout;
     in-out property <bool> config-verify-on-launch: true;
+    in-out property <bool> config-offline-mode: false;
+    in property <bool> offline-mode: false;
     in-out property <string> java-install-major: "21";
     in-out property <bool> java-auto-install: true;
     in-out property <bool> list-view: false;
@@ -59,8 +61,10 @@ export component SettingsView inherits Rectangle {
     callback refresh-state();
     callback refresh-versions();
     callback add-account();
+    callback add-offline-account();
     callback account-select(uuid: string);
     callback account-logout(uuid: string);
+    callback account-rename(selector: string, name: string);
     callback appearance-changed();
     callback refresh-avatars();
 
@@ -207,7 +211,7 @@ export component SettingsView inherits Rectangle {
                                     : root.section == "appearance" ? "Appearance and personalization"
                                     : root.section == "java" ? "Java runtimes"
                                     : root.section == "minecraft" ? "Minecraft and metadata"
-                                    : root.section == "accounts" ? "Microsoft accounts"
+                                    : root.section == "accounts" ? "Accounts and offline profiles"
                                     : root.section == "downloads" ? "Downloads and network"
                                     : "Advanced";
                                 color: Theme.text-muted;
@@ -331,6 +335,33 @@ export component SettingsView inherits Rectangle {
 
                                         Text { text: "Application version"; color: Theme.text-muted; font-size: 12px; horizontal-stretch: 1; vertical-alignment: center; }
                                         Text { text: root.app-version; color: Theme.text; font-size: 12px; vertical-alignment: center; }
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                border-radius: Theme.radius-lg;
+                                background: Theme.bg-panel;
+                                border-width: 1px;
+                                border-color: Theme.border;
+
+                                VerticalLayout {
+                                    padding-left: 16px;
+                                    padding-right: 16px;
+                                    padding-top: 14px;
+                                    padding-bottom: 14px;
+                                    spacing: 8px;
+                                    alignment: start;
+
+                                    ToggleCheck {
+                                        label: "Offline mode";
+                                        checked <=> root.config-offline-mode;
+                                    }
+                                    Text {
+                                        text: "Disables launcher-controlled network access for metadata, downloads, avatars, Microsoft sign-in, Java installation, and loader installation. Launch uses a local offline account or an eligible cached Microsoft profile. Save Changes persists this setting; --offline selects offline play for one launch without changing it.";
+                                        color: Theme.text-faint;
+                                        font-size: Theme.font-size-caption;
+                                        wrap: word-wrap;
                                     }
                                 }
                             }
@@ -943,7 +974,7 @@ export component SettingsView inherits Rectangle {
 
                                 Text { text: "Accounts"; color: Theme.text; font-size: Theme.font-size-section; font-weight: 600; }
                                 Text {
-                                    text: "Profile skin previews are downloaded from authenticated Minecraft profile data, stored in the local avatar cache, and never expose access tokens to the interface.";
+                                    text: "Microsoft accounts use the OS keyring for credentials and can cache a verified profile for offline play. Local offline accounts are stored only in accounts.json, never use the keyring, and do not represent Microsoft authentication or ownership. Profile skin previews never expose access tokens.";
                                     color: Theme.text-muted;
                                     font-size: Theme.font-size-caption;
                                     wrap: word-wrap;
@@ -972,13 +1003,23 @@ export component SettingsView inherits Rectangle {
                                             horizontal-alignment: center;
                                             wrap: word-wrap;
                                         }
-                                        TextButton {
-                                            label: "Add Account";
-                                            icon: "login";
-                                            primary: true;
-                                            min-button-width: 146px;
-                                            enabled: !root.busy;
-                                            clicked => { root.add-account(); }
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            TextButton {
+                                                label: "Add Account";
+                                                icon: "login";
+                                                primary: true;
+                                                min-button-width: 136px;
+                                                enabled: !root.busy;
+                                                clicked => { root.add-account(); }
+                                            }
+                                            TextButton {
+                                                label: "Add Offline Account";
+                                                icon: "plus";
+                                                min-button-width: 160px;
+                                                enabled: !root.busy;
+                                                clicked => { root.add-offline-account(); }
+                                            }
                                         }
                                     }
                                 }
@@ -1012,7 +1053,7 @@ export component SettingsView inherits Rectangle {
                                             Text {
                                                 x: 64px;
                                                 y: 12px;
-                                                width: parent.width - 250px;
+                                                width: parent.width - 350px;
                                                 height: 20px;
                                                 text: account.name;
                                                 color: account.active ? Theme.accent-text : Theme.text;
@@ -1025,13 +1066,26 @@ export component SettingsView inherits Rectangle {
                                             Text {
                                                 x: 64px;
                                                 y: 34px;
-                                                width: parent.width - 250px;
+                                                width: parent.width - 350px;
                                                 height: 18px;
-                                                text: account.status + (account.owned-minecraft ? " · Minecraft owned" : " · No entitlement recorded");
+                                                text: account.account-type == "offline"
+                                                    ? "Local offline account · no Microsoft identity or entitlement"
+                                                    : account.status + (account.owned-minecraft ? " · Minecraft owned" : " · No entitlement recorded");
                                                 color: Theme.text-muted;
                                                 font-size: Theme.font-size-caption;
                                                 vertical-alignment: center;
                                                 overflow: elide;
+                                            }
+
+                                            if account.account-type == "offline" : TextButton {
+                                                x: parent.width - 330px;
+                                                y: 18px;
+                                                label: "Rename";
+                                                button-height: 32px;
+                                                min-button-width: 96px;
+                                                enabled: !root.busy;
+                                                tooltip: "Rename this local offline account";
+                                                clicked => { root.account-rename(account.uuid, account.name); }
                                             }
 
                                             if account.active : Rectangle {
@@ -1071,11 +1125,12 @@ export component SettingsView inherits Rectangle {
                                             TextButton {
                                                 x: parent.width - 100px;
                                                 y: 18px;
-                                                label: "Sign Out";
+                                                label: account.account-type == "offline" ? "Remove" : "Sign Out";
                                                 danger: true;
                                                 button-height: 32px;
                                                 min-button-width: 84px;
                                                 enabled: !root.busy;
+                                                tooltip: account.account-type == "offline" ? "Remove this local offline account; worlds are not deleted" : "Remove stored Microsoft credentials and account";
                                                 clicked => { root.account-logout(account.uuid); }
                                             }
                                         }
@@ -1116,6 +1171,14 @@ export component SettingsView inherits Rectangle {
                                                 min-button-width: 136px;
                                                 enabled: !root.busy;
                                                 clicked => { root.add-account(); }
+                                            }
+                                            TextButton {
+                                                label: "Add Offline";
+                                                icon: "plus";
+                                                button-height: 36px;
+                                                min-button-width: 132px;
+                                                enabled: !root.busy;
+                                                clicked => { root.add-offline-account(); }
                                             }
                                         }
                                     }

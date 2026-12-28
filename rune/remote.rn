@@ -19,6 +19,9 @@ async fn fetch_once(url, timeout_secs) {
 }
 
 pub async fn fetch_text(url, timeout_secs, retries) {
+    if sigilnest::net::offline_mode() {
+        return Err("offline mode is enabled; network access is disabled");
+    }
     let tries = retries + 1;
     let attempt = 0;
     while attempt < tries {

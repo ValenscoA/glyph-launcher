@@ -60,6 +60,9 @@ pub fn verify_downloads(downloads) {
 
 pub async fn download_one(item, config) {
     util::check_cancelled()?;
+    if sigilnest::net::offline_mode() {
+        return Err("offline mode is enabled; cannot download missing or invalid files");
+    }
     let check = check_item(item)?;
     if check["status"] == "verified" {
         return Ok(#{ "status": "verified", "bytes": 0, "path": check["path"], "attempts": 0 });
@@ -123,6 +126,9 @@ pub async fn download_all(downloads, config) {
         index += 1;
     }
     ui::progress(total, total, "Planning downloads");
+    if pending.len() > 0 && sigilnest::net::offline_mode() {
+        return Err(`offline mode is enabled: ${pending.len()} managed file(s) are missing or invalid; disable offline_mode to download them`);
+    }
 
     log::info(`download plan: ${total} file(s), ${verified} already verified, ${pending.len()} to fetch`);
     let concurrency = util::req_i64(config, "download_concurrency")?;

@@ -21,6 +21,7 @@ pub fn defaults(data_dir) {
         "microsoft_client_id": "",
         "jvm_args": [],
         "verify_on_launch": true,
+        "offline_mode": false,
         "ui_instance_view": "grid",
         "ui_group_instances": true,
         "ui_theme": "dark",
@@ -52,6 +53,7 @@ pub fn load(data_dir) {
     let config = defaults(data_dir);
     let path = config_path(data_dir);
     if !fs::is_file(path) {
+        apply_network_policy(config.clone())?;
         return Ok(config);
     }
 
@@ -113,6 +115,13 @@ pub fn load(data_dir) {
         }
         config["verify_on_launch"] = value;
     }
+    if parsed.contains_key("offline_mode") {
+        let value = util::field(parsed, "offline_mode")?;
+        if !(value is bool) {
+            return Err("config field 'offline_mode' must be a boolean");
+        }
+        config["offline_mode"] = value;
+    }
     if parsed.contains_key("ui_instance_view") {
         config["ui_instance_view"] = util::req_str(parsed, "ui_instance_view")?;
     }
@@ -156,7 +165,34 @@ pub fn load(data_dir) {
     }
 
     validate(config)?;
+    apply_network_policy(config.clone())?;
     Ok(config)
+}
+
+pub fn offline_mode_enabled(config) {
+    match util::opt_bool(config, "offline_mode") {
+        Some(value) => value,
+        None => false,
+    }
+}
+
+pub fn apply_network_policy(config) {
+    sigilnest::net::set_offline_mode(offline_mode_enabled(config));
+    Ok(true)
+}
+
+/// Synchronize the process-wide network boundary before a CLI/GUI request.
+/// Invalid config is treated as offline-safe so no command can accidentally
+/// reach the network while its offline setting is unknown.
+pub fn sync_network_policy(data_dir) {
+    match load(data_dir) {
+        Ok(config) => apply_network_policy(config)?,
+        Err(_) => {
+            sigilnest::net::set_offline_mode(true);
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 pub fn validate(config) {
@@ -232,6 +268,10 @@ pub fn validate(config) {
     if !(verify is bool) {
         return Err("config field 'verify_on_launch' must be a boolean");
     }
+    let offline = util::field(config, "offline_mode")?;
+    if !(offline is bool) {
+        return Err("config field 'offline_mode' must be a boolean");
+    }
     let client_id = util::req_str(config, "microsoft_client_id")?;
     if client_id != "" {
         let valid = sigilnest::util::regex_is_match("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", client_id)?;
@@ -287,6 +327,7 @@ pub fn save(data_dir, config) {
         "microsoft_client_id": config["microsoft_client_id"],
         "jvm_args": config["jvm_args"],
         "verify_on_launch": config["verify_on_launch"],
+        "offline_mode": config["offline_mode"],
         "ui_instance_view": config["ui_instance_view"],
         "ui_group_instances": config["ui_group_instances"],
         "ui_theme": config["ui_theme"],
@@ -299,6 +340,7 @@ pub fn save(data_dir, config) {
         Err(error) => return Err(`cannot serialize config: ${error}`),
     };
     fs::write_string(config_path(data_dir), text)?;
+    apply_network_policy(config.clone())?;
     Ok(config_path(data_dir))
 }
 
@@ -321,6 +363,7 @@ fn update_key_allowed(key) {
         "microsoft_client_id" => true,
         "jvm_args" => true,
         "verify_on_launch" => true,
+        "offline_mode" => true,
         "ui_instance_view" => true,
         "ui_group_instances" => true,
         "ui_theme" => true,

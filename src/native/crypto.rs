@@ -1,6 +1,7 @@
 use std::fs::File;
 use std::io::{self, Read};
 
+use md5::Md5;
 use rune::{ContextError, Module};
 use sha1::{Digest, Sha1};
 use sha2::Sha256;
@@ -11,6 +12,7 @@ pub fn module() -> Result<Module, ContextError> {
     m.function("sha1_file", sha1_file).build()?;
     m.function("sha256_string", sha256_string).build()?;
     m.function("sha256_file", sha256_file).build()?;
+    m.function("md5_hex", md5_hex).build()?;
     Ok(m)
 }
 
@@ -36,6 +38,13 @@ fn sha1_file(path: &str) -> io::Result<String> {
 
 fn sha256_string(text: &str) -> String {
     hex_encode(&Sha256::digest(text.as_bytes()))
+}
+
+/// Generic MD5 digest used by Rune for Minecraft's Java-compatible
+/// `UUID.nameUUIDFromBytes` offline profile identifiers. Identity and
+/// version/variant formatting policy stay in Rune.
+fn md5_hex(text: &str) -> String {
+    hex_encode(&Md5::digest(text.as_bytes()))
 }
 
 fn sha256_file(path: &str) -> io::Result<String> {
@@ -73,6 +82,15 @@ mod tests {
         assert_eq!(
             sha1_string("hello world"),
             "2aae6c35c94fcfb415dbe95f408b9ce91ee846ed"
+        );
+    }
+
+    #[test]
+    fn hashes_md5_vectors() {
+        assert_eq!(md5_hex("abc"), "900150983cd24fb0d6963f7d28e17f72");
+        assert_eq!(
+            md5_hex("OfflinePlayer:Steve"),
+            "5627dd98e6bebc21f8a8e92344183641"
         );
     }
 

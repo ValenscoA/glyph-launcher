@@ -8,6 +8,7 @@ use crate::launch_flow;
 use crate::loader;
 use crate::manifest;
 use crate::migration;
+use crate::offline;
 use crate::selftest;
 use crate::util;
 use sigilnest::fs;
@@ -43,25 +44,35 @@ pub fn print_help(env) {
     println!("                                        Manage instances, settings, copy/import/export/delete");
     println!("  instance shortcut <name> [destination]");
     println!("                                        Create a platform shortcut for an instance");
+    println!("  instance shortcut <name> [destination]");
+    println!("                                        Create a platform shortcut for an instance");
+    println!("  instance offline-ready <name> [--quick] [--java P]");
+    println!("                                        Check cached metadata, files, Java, loader, and offline account");
+    println!("  instance prepare-offline <name> [--java P]");
+    println!("                                        Download/verify everything needed for offline play while online");
     println!("  verify <instance>                     Verify installed file sizes and SHA-1 hashes");
-    println!("  plan <instance> [--java P] [--width N --height N] [--server HOST:PORT | --world NAME]");
+    println!("  plan <instance> [--offline] [--java P] [--width N --height N] [--server HOST:PORT | --world NAME]");
     println!("                                        Print a redacted launch plan without launching");
-    println!("  launch <instance> [--dry-run] [--java P] [--width N --height N] [--server HOST:PORT | --world NAME]");
-    println!("                                        Launch an instance (session required unless dry-run)");
+    println!("  launch <instance> [--dry-run] [--offline] [--java P] [--width N --height N] [--server HOST:PORT | --world NAME]");
+    println!("                                        Launch an instance (Microsoft session or offline account)");
     println!("  gui                                   Start the Slint graphical interface (host command)");
-    println!("  config [init]                         Show effective config or write defaults");
+    println!("  config [init|set offline_mode true|false]");
+    println!("                                        Show effective config, write defaults, or persist offline mode");
     println!("  login [--client-id ID]                Sign in with Microsoft using device code");
-    println!("  logout [account] [--all]              Remove stored account credentials");
-    println!("  accounts [list|select <account>]      List accounts or select the active account");
+    println!("  logout [account] [--all]              Remove stored account credentials (Microsoft) or local accounts");
+    println!("  accounts [list|info <account>|select <account>|add-offline <username>|rename <account> <new-username>|remove <account>]");
+    println!("                                        Manage Microsoft and local offline accounts");
     println!("  self-test                             Run Rune-side self-tests");
     println!("");
     println!("Global options: --data-dir <path> (Rune), --rune-dir <path> (host)");
     println!("Data directory: {}", env["data_dir"]);
     println!("");
-    println!("Real launches use the active account stored in the OS keyring. A temporary");
+    println!("Online launches use the active Microsoft account stored in the OS keyring. A temporary");
     println!("existing-session environment override is still accepted for automation:");
     println!("  SIGILNEST_MINECRAFT_ACCESS_TOKEN, SIGILNEST_MINECRAFT_UUID, SIGILNEST_MINECRAFT_USERNAME");
     println!("  optional: SIGILNEST_MINECRAFT_XUID, SIGILNEST_MINECRAFT_USER_TYPE, SIGILNEST_MINECRAFT_CLIENT_ID");
+    println!("Offline launches (--offline or offline_mode=true) ignore those environment overrides and use");
+    println!("either the active local offline account or a cached, verified Microsoft profile.");
     Ok(0)
 }
 
@@ -119,6 +130,7 @@ pub async fn run(argv, env) {
         Ok(_) => {}
         Err(error) => log::warn(`pending data migration cleanup failed: ${error}`),
     }
+    let _ = config::sync_network_policy(env["data_dir"]);
     if argv.len() == 0 {
         return print_help(env);
     }
@@ -573,8 +585,102 @@ async fn cmd_instance(args, env) {
         "logs" => cmd_instance_logs(rest, env),
         "export" => cmd_instance_export(rest, env),
         "shortcut" => cmd_instance_shortcut(rest, env),
-        _ => Err(`unknown instance action '${action}'; use list, create, import, copy, delete, settings, logs, export, or shortcut`),
+        "offline-ready" => cmd_instance_offline_ready(rest, env).await,
+        "prepare-offline" => cmd_instance_prepare_offline(rest, env).await,
+        _ => Err(`unknown instance action '${action}'; use list, create, import, copy, delete, settings, logs, export, shortcut, offline-ready, or prepare-offline`),
     }
+}
+
+async fn cmd_instance_offline_ready(args, env) {
+    let name = "";
+    let java_flag = "";
+    let comprehensive = true;
+    let i = 0;
+    while i < args.len() {
+        let arg = args[i];
+        if arg == "--quick" {
+            comprehensive = false;
+        } else if arg == "--java" {
+            i += 1;
+            if i >= args.len() {
+                return Err("--java requires a path");
+            }
+            java_flag = args[i];
+        } else if arg.starts_with("--java=") {
+            java_flag = arg[7..];
+        } else if arg.starts_with("--") {
+            return Err(`unknown option '${arg}'`);
+        } else if name == "" {
+            name = arg;
+        } else {
+            return Err(`unexpected argument '${arg}'`);
+        }
+        i += 1;
+    }
+    if name == "" {
+        return Err("usage: sigilnest instance offline-ready <instance> [--quick] [--java <path>]");
+    }
+    let loaded = load_config_for(env["data_dir"])?;
+    let data_dir = loaded.0;
+    let cfg = loaded.1;
+    let options = #{
+        "comprehensive": comprehensive,
+        "java_path": java_flag,
+    };
+    let result = offline::check(data_dir, cfg, env, name, options).await?;
+    for item in result["checks"] {
+        println!("[{:7}] {:10} {}", item["status"], item["id"], item["message"]);
+    }
+    if result["missing"].len() > 0 {
+        print_preview("missing", result["missing"]);
+    }
+    if result["mismatched"].len() > 0 {
+        print_preview("mismatched", result["mismatched"]);
+    }
+    println!("{}", result["message"]);
+    if result["ready"] == true {
+        return Ok(0);
+    }
+    Ok(1)
+}
+
+async fn cmd_instance_prepare_offline(args, env) {
+    let name = "";
+    let java_flag = "";
+    let i = 0;
+    while i < args.len() {
+        let arg = args[i];
+        if arg == "--java" {
+            i += 1;
+            if i >= args.len() {
+                return Err("--java requires a path");
+            }
+            java_flag = args[i];
+        } else if arg.starts_with("--java=") {
+            java_flag = arg[7..];
+        } else if arg.starts_with("--") {
+            return Err(`unknown option '${arg}'`);
+        } else if name == "" {
+            name = arg;
+        } else {
+            return Err(`unexpected argument '${arg}'`);
+        }
+        i += 1;
+    }
+    if name == "" {
+        return Err("usage: sigilnest instance prepare-offline <instance> [--java <path>]");
+    }
+    let loaded = load_config_for(env["data_dir"])?;
+    let data_dir = loaded.0;
+    let cfg = loaded.1;
+    let result = offline::prepare(data_dir, cfg, env, name, #{ "java_path": java_flag }).await?;
+    println!("{}", result["message"]);
+    println!("Java: {}", result["java"]);
+    println!("Verified {}/{} managed file(s).", result["verified"]["verified"], result["verified"]["total"]);
+    if result["repaired_loader"] == true {
+        println!("Repaired loader: {}", result["loader"]);
+    }
+    Ok(0)
 }
 
 async fn cmd_instance_create(args, env) {
@@ -1067,6 +1173,7 @@ fn cmd_instance_logs(args, env) {
 async fn cmd_launch(args, env, plan_only) {
     let instance_name = "";
     let dry_run = plan_only;
+    let offline_flag = false;
     let java_flag = "";
     let width = 0;
     let height = 0;
@@ -1117,6 +1224,8 @@ async fn cmd_launch(args, env, plan_only) {
             world = args[i];
         } else if arg.starts_with("--world=") {
             world = arg[8..];
+        } else if arg == "--offline" {
+            offline_flag = true;
         } else if arg.starts_with("--") {
             return Err(`unknown option '${arg}'`);
         } else if instance_name == "" {
@@ -1128,7 +1237,7 @@ async fn cmd_launch(args, env, plan_only) {
     }
 
     if instance_name == "" {
-        return Err("usage: sigilnest launch <instance> [--dry-run] [--java <path>] [--width N --height N] [--server HOST:PORT | --world NAME]");
+        return Err("usage: sigilnest launch <instance> [--dry-run] [--offline] [--java <path>] [--width N --height N] [--server HOST:PORT | --world NAME]");
     }
     if (width == 0) != (height == 0) {
         return Err("--width and --height must be provided together");
@@ -1142,6 +1251,7 @@ async fn cmd_launch(args, env, plan_only) {
     let cfg = loaded.1;
     let options = #{
         "dry_run": dry_run,
+        "offline": offline_flag,
         "java_path": java_flag,
         "width": width,
         "height": height,
@@ -1163,6 +1273,7 @@ async fn cmd_launch(args, env, plan_only) {
         println!("Main:      {}", spec["main_class"]);
         println!("Directory: {}", spec["cwd"]);
         println!("Java:      {}", spec["java"]);
+        println!("Mode:      {}", prepared["launch_mode"]);
         println!("Command (access token redacted):");
         let command_args = spec["command_args"];
         let arg_index = 0;
@@ -1192,25 +1303,6 @@ async fn cmd_launch(args, env, plan_only) {
     Ok(code)
 }
 
-fn account_status(account, now) {
-    if let Some(needs) = util::opt_bool(account, "needs_reauth") {
-        if needs {
-            return Ok("re-authentication required");
-        }
-    }
-    let expires = match util::opt_i64(account, "minecraft_expires_at") {
-        Some(value) => value,
-        None => 0,
-    };
-    if expires <= now {
-        return Ok("token expired; refresh on launch");
-    }
-    if expires - now < 300 {
-        return Ok("token expires soon");
-    }
-    Ok("ready")
-}
-
 async fn cmd_login(args, env) {
     let client_flag = "";
     let i = 0;
@@ -1233,6 +1325,9 @@ async fn cmd_login(args, env) {
     let loaded = load_config_for(env["data_dir"])?;
     let data_dir = loaded.0;
     let cfg = loaded.1;
+    if config::offline_mode_enabled(cfg.clone()) {
+        return Err("offline mode is enabled; Microsoft sign-in requires network access; disable offline_mode first");
+    }
     let client_id = auth::resolve_client_id(client_flag, cfg)?;
     let store = accounts::load_store(data_dir.clone())?;
     match sigilnest::keyring::available() {
@@ -1318,11 +1413,19 @@ fn cmd_logout(args, env) {
     let index = 0;
     while index < targets.len() {
         let account = targets[index];
-        let uuid = util::req_str(account, "uuid")?;
-        let name = util::req_str(account, "name")?;
-        let _deleted = accounts::delete_session(uuid.clone())?;
-        updated_store = accounts::remove_account(updated_store, uuid)?;
-        println!("Logged out {}.", name);
+        let kind = accounts::account_type(account.clone())?;
+        let uuid = util::req_str(account.clone(), "uuid")?;
+        let name = util::req_str(account.clone(), "name")?;
+        let id = accounts::account_id(account.clone())?;
+        if kind == "microsoft" {
+            let _deleted = accounts::delete_session(uuid.clone())?;
+        }
+        updated_store = accounts::remove_account(updated_store, id)?;
+        if kind == "offline" {
+            println!("Removed offline account {}.", name);
+        } else {
+            println!("Logged out {}.", name);
+        }
         index += 1;
     }
     let _saved = accounts::save_store(data_dir, updated_store)?;
@@ -1331,55 +1434,119 @@ fn cmd_logout(args, env) {
 
 fn cmd_accounts(args, env) {
     let data_dir = prepare_data_dir(env["data_dir"])?;
-    let store = accounts::load_store(data_dir.clone())?;
     let action = if args.len() == 0 { "list" } else { args[0] };
+    let usage = "usage: sigilnest accounts [list|info <account>|select <account>|add-offline <username>|rename <account> <new-username>|remove <account>]";
     if action == "list" {
         if args.len() > 1 {
-            return Err("usage: sigilnest accounts [list|select <account>]");
+            return Err(usage);
         }
+        let store = accounts::load_store(data_dir)?;
         let accounts = util::req_vec(store.clone(), "accounts")?;
         if accounts.len() == 0 {
-            println!("No accounts. Run 'sigilnest login' to sign in with Microsoft.");
+            println!("No accounts. Run 'sigilnest login' to sign in with Microsoft or 'sigilnest accounts add-offline <username>' to add a local offline account.");
             return Ok(0);
         }
         let active = match util::opt_str(store, "active") {
             Some(value) => value,
             None => "",
         };
+        let active_norm = active.replace("-", "").to_lowercase();
         let now = platform::now_unix();
         let index = 0;
         while index < accounts.len() {
             let account = accounts[index];
-            let uuid = util::req_str(account, "uuid")?;
-            let name = util::req_str(account, "name")?;
-            let marker = if uuid == active { "*" } else { " " };
-            let status = account_status(account.clone(), now)?;
-            let ownership = match util::opt_bool(account, "owned_minecraft") {
-                Some(value) => {
-                    if value {
-                        "owned"
-                    } else {
-                        "no-entitlement"
+            let uuid = util::req_str(account.clone(), "uuid")?;
+            let id = accounts::account_id(account.clone())?;
+            let name = util::req_str(account.clone(), "name")?;
+            let kind = accounts::account_type(account.clone())?;
+            let marker = if uuid.to_lowercase() == active_norm || id == active_norm { "*" } else { " " };
+            let status = accounts::account_status_at(account.clone(), now)?;
+            let ownership = if kind == "offline" {
+                "local"
+            } else {
+                match util::opt_bool(account.clone(), "owned_minecraft") {
+                    Some(value) => {
+                        if value {
+                            "owned"
+                        } else {
+                            "no-entitlement"
+                        }
                     }
+                    None => "unknown",
                 }
-                None => "unknown",
             };
-            println!("{} {:16} {} {} ({})", marker, name, uuid, status, ownership);
+            let offline_tag = if status["offline_eligible"] == true {
+                if kind == "offline" { "local" } else { "offline-ready" }
+            } else {
+                "offline-unavailable"
+            };
+            println!("{} {:16} {} [{}] {} ({}) {}", marker, name, uuid, kind, status["status"], ownership, offline_tag);
             index += 1;
         }
         return Ok(0);
     }
     if action == "select" {
         if args.len() != 2 {
-            return Err("usage: sigilnest accounts select <uuid|player name>");
+            return Err("usage: sigilnest accounts select <account>");
         }
+        let store = accounts::load_store(data_dir.clone())?;
         let updated = accounts::set_active(store, args[1])?;
         let _saved = accounts::save_store(data_dir, updated.clone())?;
         let selected = accounts::find_account(updated, args[1])?;
         println!("Active account: {} ({})", selected["name"], selected["uuid"]);
         return Ok(0);
     }
-    Err("usage: sigilnest accounts [list|select <account>]")
+    if action == "add-offline" {
+        if args.len() != 2 {
+            return Err("usage: sigilnest accounts add-offline <username>");
+        }
+        let account = accounts::add_offline(data_dir, args[1])?;
+        println!("Added offline account {} ({}).", account["name"], account["uuid"]);
+        println!("Active account selected. Offline play does not use Microsoft authentication or online-server access.");
+        return Ok(0);
+    }
+    if action == "rename" {
+        if args.len() != 3 {
+            return Err("usage: sigilnest accounts rename <account> <new-username>");
+        }
+        let account = accounts::rename_offline(data_dir, args[1], args[2])?;
+        println!("Renamed offline account to {} ({}).", account["name"], account["uuid"]);
+        return Ok(0);
+    }
+    if action == "remove" {
+        if args.len() != 2 {
+            return Err("usage: sigilnest accounts remove <account>");
+        }
+        let outcome = accounts::delete_account(data_dir, args[1])?;
+        println!("Removed {} account {} ({}).", outcome["type"], outcome["name"], outcome["uuid"]);
+        return Ok(0);
+    }
+    if action == "info" {
+        if args.len() != 2 {
+            return Err("usage: sigilnest accounts info <account>");
+        }
+        let store = accounts::load_store(data_dir)?;
+        let account = accounts::find_account(store.clone(), args[1])?;
+        let status = accounts::account_status_at(account.clone(), platform::now_unix())?;
+        let active = match accounts::active_account(store)? {
+            Some(value) => accounts::account_id(value)? == accounts::account_id(account.clone())?,
+            None => false,
+        };
+        println!("Name:               {}", account["name"]);
+        println!("Type:               {}", status["kind"]);
+        println!("Player UUID:        {}", account["uuid"]);
+        println!("Account id:         {}", accounts::account_id(account.clone())?);
+        println!("Active:             {}", active);
+        println!("Status:             {}", status["status"]);
+        println!("Offline eligible:   {}", status["offline_eligible"]);
+        println!("Offline state:      {}", status["offline_state"]);
+        println!("Offline detail:     {}", status["offline_reason"]);
+        if status["kind"] == "microsoft" {
+            println!("Minecraft owned:    {}", account["owned_minecraft"]);
+        }
+        return Ok(0);
+    }
+    Err(usage)
 }
 
 pub fn cmd_config(args, env) {
@@ -1402,7 +1569,23 @@ pub fn cmd_config(args, env) {
         println!("{}", `Wrote default configuration to ${path}`);
         return Ok(0);
     }
-    Err("usage: sigilnest config [init]")
+    if args.len() == 3 && args[0] == "set" && args[1] == "offline_mode" {
+        let value = args[2];
+        if value != "true" && value != "false" {
+            return Err("offline_mode must be 'true' or 'false'");
+        }
+        let enabled = value == "true";
+        let canonical = config::prepare_data_dir(data_dir)?;
+        let updated = config::update(canonical, #{ "offline_mode": enabled })?;
+        println!("offline_mode = {}", updated["offline_mode"]);
+        if enabled {
+            println!("Offline mode enabled: launcher network access is disabled.");
+        } else {
+            println!("Offline mode disabled: online operations are available.");
+        }
+        return Ok(0);
+    }
+    Err("usage: sigilnest config [init|set offline_mode true|false]")
 }
 
 fn cmd_selftest(args, env) {
