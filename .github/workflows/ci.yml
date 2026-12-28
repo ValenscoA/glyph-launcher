@@ -1,0 +1,257 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  platform:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            artifact: sigilnest-linux-x86_64-ci
+            archive: tar.gz
+            smoke-script: scripts/test-native-linux.sh
+            testing-doc: docs/TESTING-LINUX.md
+            tier: primary
+          - name: windows-x86_64
+            os: windows-2025
+            target: x86_64-pc-windows-msvc
+            artifact: sigilnest-windows-x86_64-ci
+            archive: zip
+            smoke-script: ""
+            testing-doc: docs/TESTING-WINDOWS.md
+            tier: primary
+          - name: macos-aarch64
+            os: macos-26
+            target: aarch64-apple-darwin
+            artifact: sigilnest-macos-aarch64-ci
+            archive: tar.gz
+            smoke-script: scripts/test-native-macos.sh
+            testing-doc: docs/TESTING-MACOS.md
+            tier: primary
+          - name: macos-x86_64
+            os: macos-26-intel
+            target: x86_64-apple-darwin
+            artifact: sigilnest-macos-x86_64-ci
+            archive: tar.gz
+            smoke-script: scripts/test-native-macos.sh
+            testing-doc: docs/TESTING-MACOS.md
+            tier: primary
+          - name: linux-aarch64
+            os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            artifact: sigilnest-linux-aarch64-ci
+            archive: tar.gz
+            smoke-script: scripts/test-native-linux.sh
+            testing-doc: docs/TESTING-LINUX.md
+            tier: secondary
+          - name: windows-aarch64
+            os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            artifact: sigilnest-windows-aarch64-ci
+            archive: zip
+            smoke-script: ""
+            testing-doc: docs/TESTING-WINDOWS.md
+            tier: secondary
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Diagnostics (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "runner.os=${{ runner.os }} target=${{ matrix.target }} tier=${{ matrix.tier }}"
+          uname -a
+          if command -v sw_vers >/dev/null 2>&1; then sw_vers; fi
+          if command -v sysctl >/dev/null 2>&1; then sysctl -in hw.optional.arm64 2>/dev/null || true; sysctl -in sysctl.proc_translated 2>/dev/null || true; fi
+
+      - name: Diagnostics (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Write-Host "runner.os=${{ runner.os }} target=${{ matrix.target }} tier=${{ matrix.tier }}"
+          [System.Runtime.InteropServices.RuntimeInformation]::OSDescription
+          [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture
+          [System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture
+          $PSVersionTable.PSVersion.ToString()
+          $env:PROCESSOR_ARCHITECTURE
+          $env:PROCESSOR_ARCHITEW6432
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+
+      - name: Restore Cargo cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.name }}-${{ matrix.target }}
+          workspaces: ". -> target"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install Linux native dependencies
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
+            libxrandr-dev libxi-dev libgl1-mesa-dev
+
+      - name: Check formatting
+        shell: bash
+        run: cargo fmt --check
+
+      - name: Run Clippy
+        shell: bash
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Run Rust and CLI tests
+        shell: bash
+        run: cargo test --locked
+
+      - name: Run Rune self-tests
+        shell: bash
+        run: cargo run --locked -- --data-dir .ci-selftest self-test
+
+      - name: Build debug binary
+        shell: bash
+        run: cargo build --locked
+
+      - name: Build release binary
+        shell: bash
+        run: cargo build --locked --release
+
+      - name: Native smoke test (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        env:
+          SIGILNEST_NATIVE_REPORT: ${{ runner.temp }}/sigilnest-native-report.txt
+        run: bash "${{ matrix.smoke-script }}" target/release/sigilnest
+
+      - name: Native smoke test (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          SIGILNEST_NATIVE_REPORT: ${{ runner.temp }}\sigilnest-native-report.txt
+        run: .\scripts\test-native-windows.ps1 -Binary .\target\release\sigilnest.exe
+
+      - name: Package CI artifact (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        env:
+          SIGILNEST_TESTING_DOC: ${{ matrix.testing-doc }}
+        run: bash scripts/package-ci-artifact.sh target/release/sigilnest "${{ matrix.artifact }}" "${{ matrix.archive }}" "${{ matrix.target }}" "$SIGILNEST_TESTING_DOC"
+
+      - name: Package CI artifact (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: .\scripts\package-ci-artifact.ps1 -Binary .\target\release\sigilnest.exe -ArtifactName "${{ matrix.artifact }}" -Target "${{ matrix.target }}" -TestingDoc "${{ matrix.testing-doc }}"
+
+      - name: Upload CI artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/${{ matrix.artifact }}.${{ matrix.archive }}
+          archive: false
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Job summary (Unix)
+        if: always() && runner.os != 'Windows'
+        shell: bash
+        run: |
+          {
+            echo "### ${{ matrix.name }} (${{ matrix.tier }})"
+            echo "- target: \`${{ matrix.target }}\`"
+            echo "- commit: \`$GITHUB_SHA\`"
+            echo "- artifact archive: \`dist/${{ matrix.artifact }}.${{ matrix.archive }}\`"
+            echo "- native smoke report: \`${{ runner.temp }}/sigilnest-native-report.txt\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Job summary (Windows)
+        if: always() && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          @(
+            "### ${{ matrix.name }} (${{ matrix.tier }})"
+            "- target: ``${{ matrix.target }}``"
+            "- commit: ``$env:GITHUB_SHA``"
+            "- artifact archive: ``dist/${{ matrix.artifact }}.${{ matrix.archive }}``"
+            "- native smoke report: ``${{ runner.temp }}\sigilnest-native-report.txt``"
+          ) | Add-Content -Path $env:GITHUB_STEP_SUMMARY -Encoding utf8
+
+  msrv:
+    name: msrv-1.95
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Install MSRV toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: "1.95"
+
+      - name: Restore Cargo cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: msrv-1.95
+          workspaces: ". -> target"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install Linux native dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
+            libxrandr-dev libxi-dev libgl1-mesa-dev
+
+      - name: Check MSRV compilation
+        shell: bash
+        run: cargo check --locked --all-targets
+
+      - name: Job summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "### MSRV Rust 1.95"
+            echo "- commit: \`$GITHUB_SHA\`"
+            echo "- checked with \`cargo check --locked --all-targets\`"
+          } >> "$GITHUB_STEP_SUMMARY"
