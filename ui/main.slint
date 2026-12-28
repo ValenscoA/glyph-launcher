@@ -1,9 +1,9 @@
-// Glyph Launcher main window and Rune bridge contract. GPL-3.0-only.
+// SigilNest Launcher main window and Rune bridge contract. GPL-3.0-only.
 import { Theme } from "theme.slint";
 import {
     InstanceItem, LoaderVersionItem, VersionItem, JavaItem, AccountItem, LogLineItem
 } from "types.slint";
-import { GlyphIcon } from "components/icon.slint";
+import { SigilNestIcon } from "components/icon.slint";
 import { IconButton } from "components/icon-button.slint";
 import { TitlebarButton } from "components/titlebar-button.slint";
 import { MenuItem } from "components/menu-item.slint";
@@ -28,7 +28,7 @@ import {
 export { Theme }
 
 export component MainWindow inherits Window {
-    title: "Glyph";
+    title: "SigilNest";
     preferred-width: 1000px;
     preferred-height: 720px;
     min-width: 900px;
@@ -38,7 +38,7 @@ export component MainWindow inherits Window {
     background: Theme.window-backdrop;
     default-font-family: Theme.font-ui;
     default-font-size: Theme.font-size-body;
-    icon: @image-url("assets/glyph-logo.svg");
+    icon: @image-url("assets/sigilnest-app-icon.svg");
 
     // Navigation, task state, and status.
     in-out property <int> current-view: 0;
@@ -446,13 +446,13 @@ export component MainWindow inherits Window {
                         Image {
                             width: 28px;
                             height: 28px;
-                            source: @image-url("assets/glyph-logo.svg");
+                            source: @image-url("assets/sigilnest-logo.svg");
                             image-fit: contain;
                             accessible-role: none;
                         }
 
                         Text {
-                            text: "Glyph";
+                            text: "SigilNest";
                             color: Theme.text;
                             font-size: 16px;
                             font-weight: 700;
@@ -851,7 +851,7 @@ export component MainWindow inherits Window {
                     spacing: 8px;
                     cross-axis-alignment: center;
 
-                    if root.busy : GlyphIcon {
+                    if root.busy : SigilNestIcon {
                         size: 17px;
                         name: "refresh";
                         tint: Theme.accent;
@@ -900,7 +900,7 @@ export component MainWindow inherits Window {
                     clicked => { root.close-all-menus(); root.shortcuts-dialog-open = true; }
                 }
                 MenuItem {
-                    label: "About Glyph";
+                    label: "About SigilNest";
                     icon: "info";
                     clicked => { root.close-all-menus(); root.about-dialog-open = true; }
                 }
@@ -1031,7 +1031,7 @@ export component MainWindow inherits Window {
                         vertical-alignment: center;
                         overflow: elide;
                     }
-                    if account.active : GlyphIcon {
+                    if account.active : SigilNestIcon {
                         x: parent.width - 28px;
                         y: (parent.height - self.height) / 2;
                         size: 16px;

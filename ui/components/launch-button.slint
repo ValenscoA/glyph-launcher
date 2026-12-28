@@ -1,6 +1,6 @@
 // Prominent hexagonal launch control. GPL-3.0-only.
 import { Theme } from "../theme.slint";
-import { GlyphIcon } from "icon.slint";
+import { SigilNestIcon } from "icon.slint";
 
 export component LaunchButton inherits Rectangle {
     in property <string> label: "Launch";
@@ -80,7 +80,7 @@ export component LaunchButton inherits Rectangle {
         stroke-width: 1.4px;
     }
 
-    GlyphIcon {
+    SigilNestIcon {
         x: (parent.width - self.width) / 2 + 2px;
         y: (parent.height - self.height) / 2;
         size: root.button-size * 0.40;

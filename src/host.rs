@@ -23,7 +23,13 @@ pub fn run_cli() -> ExitCode {
     if let Some(gui) = gui_invocation(&args) {
         return match gui {
             Ok(data_dir_override) => {
-                let host = HostInfo::detect(data_dir_override);
+                let host = match HostInfo::detect(data_dir_override) {
+                    Ok(host) => host,
+                    Err(error) => {
+                        eprintln!("error: {error:#}");
+                        return ExitCode::FAILURE;
+                    }
+                };
                 match crate::gui::run_gui(rune_dir, host) {
                     Ok(()) => ExitCode::SUCCESS,
                     Err(error) => {
@@ -106,7 +112,7 @@ pub(crate) fn compile_launcher(rune_dir: &Path) -> Result<(Arc<RuntimeContext>, 
         .with_context(|| format!("reading Rune entrypoint {}", entrypoint.display()))?;
 
     let mut context = rune_modules::default_context().context("building Rune context")?;
-    native::install_all(&mut context).context("installing Glyph native modules")?;
+    native::install_all(&mut context).context("installing SigilNest native modules")?;
 
     let mut sources = Sources::new();
     sources.insert(source)?;
@@ -131,7 +137,16 @@ async fn run_rune_cli(rune_dir: PathBuf, args: Vec<String>) -> Result<i64> {
     let (runtime, unit) = compile_launcher(&rune_dir)?;
     let vm = Vm::new(runtime, unit);
 
-    let host = HostInfo::detect(None);
+    let explicit_data_dir = args
+        .iter()
+        .any(|arg| arg == "--data-dir" || arg.starts_with("--data-dir="));
+    let host = if explicit_data_dir {
+        // Rune owns --data-dir parsing; host only avoids auto-migration for an
+        // explicit CLI override.
+        HostInfo::from_data_dir(crate::migration::default_new_data_dir())
+    } else {
+        HostInfo::detect(None)?
+    };
     let execution = vm
         .send_execute(
             ["main"],
@@ -157,7 +172,8 @@ async fn run_rune_cli(rune_dir: PathBuf, args: Vec<String>) -> Result<i64> {
 }
 
 fn init_tracing() {
-    let filter = env::var("GLYPH_LOG")
+    let filter = env::var("SIGILNEST_LOG")
+        .or_else(|_| env::var("GLYPH_LOG"))
         .ok()
         .and_then(|value| EnvFilter::try_new(value).ok())
         .or_else(|| EnvFilter::try_from_default_env().ok())
@@ -181,12 +197,19 @@ pub(crate) struct HostInfo {
 }
 
 impl HostInfo {
-    pub(crate) fn detect(data_dir_override: Option<PathBuf>) -> Self {
-        let data_dir = data_dir_override.unwrap_or_else(default_data_dir);
+    pub(crate) fn detect(data_dir_override: Option<PathBuf>) -> Result<Self> {
+        let data_dir = match data_dir_override {
+            Some(path) => path,
+            None => crate::migration::resolve_default_data_dir()?,
+        };
+        Ok(Self::from_data_dir(data_dir))
+    }
+
+    pub(crate) fn from_data_dir(data_dir: PathBuf) -> Self {
         Self {
             data_dir: data_dir.to_string_lossy().into_owned(),
             launcher_version: env!("CARGO_PKG_VERSION").to_string(),
-            launcher_name: "Glyph".to_string(),
+            launcher_name: "SigilNest".to_string(),
             mc_os: platform::normalize_mc_os(env::consts::OS),
             mc_arch: platform::normalize_mc_arch(env::consts::ARCH),
             os_version: platform::detect_os_version(),
@@ -195,7 +218,9 @@ impl HostInfo {
 }
 
 fn parse_host_args() -> Result<(PathBuf, Vec<String>)> {
-    let mut rune_dir = env::var_os("GLYPH_RUNE_DIR").map(PathBuf::from);
+    let mut rune_dir = env::var_os("SIGILNEST_RUNE_DIR")
+        .or_else(|| env::var_os("GLYPH_RUNE_DIR"))
+        .map(PathBuf::from);
     let mut forwarded = Vec::new();
     let mut iter = env::args().skip(1);
 
@@ -225,6 +250,7 @@ fn locate_rune_dir() -> Result<PathBuf> {
     if let Ok(exe) = env::current_exe() {
         if let Some(dir) = exe.parent() {
             candidates.push(dir.join("rune"));
+            candidates.push(dir.join("../share/sigilnest/rune"));
             candidates.push(dir.join("../share/glyph/rune"));
             candidates.push(dir.join("../rune"));
             candidates.push(dir.join("../../rune"));
@@ -248,40 +274,6 @@ fn locate_rune_dir() -> Result<PathBuf> {
         .collect::<Vec<_>>()
         .join(", ");
     Err(anyhow!(
-        "could not locate rune/main.rn (set GLYPH_RUNE_DIR or pass --rune-dir; searched: {searched})"
+        "could not locate rune/main.rn (set SIGILNEST_RUNE_DIR or pass --rune-dir; searched: {searched})"
     ))
-}
-
-fn default_data_dir() -> PathBuf {
-    if let Some(value) = env::var_os("GLYPH_DATA_DIR") {
-        if !value.is_empty() {
-            return PathBuf::from(value);
-        }
-    }
-
-    if cfg!(target_os = "windows") {
-        if let Some(appdata) = env::var_os("APPDATA") {
-            return PathBuf::from(appdata).join("Glyph");
-        }
-        if let Some(home) = env::var_os("USERPROFILE") {
-            return PathBuf::from(home).join("AppData/Roaming/Glyph");
-        }
-    } else if cfg!(target_os = "macos") {
-        if let Some(home) = env::var_os("HOME") {
-            return PathBuf::from(home).join("Library/Application Support/Glyph");
-        }
-    } else {
-        if let Some(xdg) = env::var_os("XDG_DATA_HOME") {
-            if !xdg.is_empty() {
-                return PathBuf::from(xdg).join("glyph");
-            }
-        }
-        if let Some(home) = env::var_os("HOME") {
-            return PathBuf::from(home).join(".local/share/glyph");
-        }
-    }
-
-    env::current_dir()
-        .unwrap_or_else(|_| PathBuf::from("."))
-        .join("glyph-data")
 }

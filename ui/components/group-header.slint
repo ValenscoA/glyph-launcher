@@ -1,6 +1,6 @@
 // Collapsible library group header. GPL-3.0-only.
 import { Theme } from "../theme.slint";
-import { GlyphIcon } from "icon.slint";
+import { SigilNestIcon } from "icon.slint";
 
 export component GroupHeader inherits Rectangle {
     in property <string> label;
@@ -31,7 +31,7 @@ export component GroupHeader inherits Rectangle {
         }
     }
 
-    GlyphIcon {
+    SigilNestIcon {
         x: 2px;
         y: (parent.height - self.height) / 2;
         size: 15px;

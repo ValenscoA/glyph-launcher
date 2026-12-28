@@ -1,6 +1,6 @@
 use crate::util;
-use glyph::net;
-use glyph::platform;
+use sigilnest::net;
+use sigilnest::platform;
 
 pub fn oauth_scope() {
     "XboxLive.signin XboxLive.offline_access"
@@ -14,23 +14,38 @@ fn trim_trailing_slashes(value) {
     text
 }
 
+fn env_with_legacy(name, legacy_name) {
+    match platform::env_var(name) {
+        Some(value) => {
+            if value.trim() != "" {
+                return Some(value);
+            }
+        }
+        None => {}
+    }
+    match platform::env_var(legacy_name) {
+        Some(value) => {
+            if value.trim() != "" {
+                return Some(value);
+            }
+        }
+        None => {}
+    }
+    None
+}
+
 fn debug_auth_base() {
     if !platform::is_debug_build() {
         return None;
     }
-    match platform::env_var("GLYPH_AUTH_TEST_BASE_URL") {
-        Some(value) => {
-            if value.trim() != "" {
-                return Some(trim_trailing_slashes(value.trim()));
-            }
-            None
-        }
+    match env_with_legacy("SIGILNEST_AUTH_TEST_BASE_URL", "GLYPH_AUTH_TEST_BASE_URL") {
+        Some(value) => Some(trim_trailing_slashes(value.trim())),
         None => None,
     }
 }
 
 // Endpoints are fixed for production. Debug builds may override them with
-// GLYPH_AUTH_TEST_BASE_URL so the entire flow can be integration-tested locally.
+// SIGILNEST_AUTH_TEST_BASE_URL so the entire flow can be integration-tested locally.
 pub fn endpoints() {
     match debug_auth_base() {
         Some(base) => #{
@@ -61,11 +76,11 @@ pub fn endpoints() {
 }
 
 pub fn client_registration_help() {
-    "No Microsoft client ID is configured. Register a public-client Microsoft Entra application for personal Microsoft accounts (Allow public client flows = Yes, no client secret), request Minecraft Java Edition API approval at https://aka.ms/mce-reviewappid if the app was created after May 2023, then set microsoft_client_id in config.toml, GLYPH_MICROSOFT_CLIENT_ID, or pass --client-id."
+    "No Microsoft client ID is configured. Register a public-client Microsoft Entra application for personal Microsoft accounts (Allow public client flows = Yes, no client secret), request Minecraft Java Edition API approval at https://aka.ms/mce-reviewappid if the app was created after May 2023, then set microsoft_client_id in config.toml, SIGILNEST_MICROSOFT_CLIENT_ID, or pass --client-id."
 }
 
 pub fn validate_client_id(value) {
-    let valid = glyph::util::regex_is_match("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", value)?;
+    let valid = sigilnest::util::regex_is_match("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", value)?;
     if !valid {
         return Err("Microsoft client ID must be an Entra application (client) ID in GUID form");
     }
@@ -75,11 +90,9 @@ pub fn validate_client_id(value) {
 pub fn resolve_client_id(override_id, config) {
     let selected = override_id.trim();
     if selected == "" {
-        match platform::env_var("GLYPH_MICROSOFT_CLIENT_ID") {
+        match env_with_legacy("SIGILNEST_MICROSOFT_CLIENT_ID", "GLYPH_MICROSOFT_CLIENT_ID") {
             Some(value) => {
-                if value.trim() != "" {
-                    selected = value.trim();
-                }
+                selected = value.trim();
             }
             None => {}
         }
@@ -143,11 +156,11 @@ pub fn oauth_error_message(error) {
         "authorization_pending" => "Microsoft authorization is still pending",
         "slow_down" => "Microsoft requested slower polling",
         "authorization_declined" => "Microsoft account authorization was declined",
-        "expired_token" => "Microsoft device code expired; run 'glyph login' again",
-        "bad_verification_code" => "Microsoft device code was rejected; run 'glyph login' again",
-        "invalid_grant" => "Microsoft refresh token is expired or revoked; run 'glyph login' again",
-        "interaction_required" => "Microsoft sign-in requires interaction; run 'glyph login' again",
-        "consent_required" => "Microsoft sign-in requires consent; run 'glyph login' again",
+        "expired_token" => "Microsoft device code expired; run 'sigilnest login' again",
+        "bad_verification_code" => "Microsoft device code was rejected; run 'sigilnest login' again",
+        "invalid_grant" => "Microsoft refresh token is expired or revoked; run 'sigilnest login' again",
+        "interaction_required" => "Microsoft sign-in requires interaction; run 'sigilnest login' again",
+        "consent_required" => "Microsoft sign-in requires consent; run 'sigilnest login' again",
         "invalid_client" => "Microsoft application client ID or public-client configuration is invalid",
         "unauthorized_client" => "This Microsoft application is not authorized for the requested sign-in flow",
         "invalid_scope" => "The Microsoft application is not configured for the required Xbox Live scopes",
@@ -282,7 +295,7 @@ pub async fn poll_device_code(endpoints, client_id, device) {
         util::check_cancelled()?;
         let now = platform::now_unix();
         if now >= expires_at {
-            return Err("Microsoft device code expired; run 'glyph login' again");
+            return Err("Microsoft device code expired; run 'sigilnest login' again");
         }
         let remaining = expires_at - now;
         let sleep_secs = if interval < remaining { interval } else { remaining };
@@ -531,7 +544,7 @@ pub fn parse_minecraft_login(response) {
         });
     }
     if status == 401 {
-        return Err("Minecraft Services rejected the XSTS identity token; run 'glyph login' again");
+        return Err("Minecraft Services rejected the XSTS identity token; run 'sigilnest login' again");
     }
     if status == 403 {
         if account_suspended(text) {
@@ -592,7 +605,7 @@ pub fn parse_entitlements_response(response) {
         return Ok(#{ "owned": owned, "items": items });
     }
     if status == 401 {
-        return Err("Minecraft access token was rejected while checking ownership; run 'glyph login' again");
+        return Err("Minecraft access token was rejected while checking ownership; run 'sigilnest login' again");
     }
     if status == 403 {
         return Err("Minecraft ownership check was forbidden (HTTP 403)");
@@ -623,7 +636,7 @@ pub fn parse_profile(text) {
     let data = parse_json_object(text, "Minecraft profile")?;
     let raw_id = util::req_str(data, "id")?;
     let normalized = raw_id.replace("-", "").to_lowercase();
-    let valid_id = glyph::util::regex_is_match("^[0-9a-f]{32}$", normalized)?;
+    let valid_id = sigilnest::util::regex_is_match("^[0-9a-f]{32}$", normalized)?;
     if !valid_id {
         return Err("Minecraft profile response contains an invalid profile id");
     }
@@ -712,7 +725,7 @@ pub async fn fetch_profile(endpoints, mc_access_token) {
         return Err("This Microsoft account has no Minecraft profile; create a profile in Minecraft before logging in");
     }
     if status == 401 {
-        return Err("Minecraft access token was rejected while fetching the profile; run 'glyph login' again");
+        return Err("Minecraft access token was rejected while fetching the profile; run 'sigilnest login' again");
     }
     if status < 200 || status >= 300 {
         return Err(`Minecraft profile request failed (HTTP ${status})`);

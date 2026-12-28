@@ -1,7 +1,7 @@
 use crate::util;
-use glyph::fs;
-use glyph::log;
-use glyph::platform;
+use sigilnest::fs;
+use sigilnest::log;
+use sigilnest::platform;
 
 pub fn validate_name(name) {
     util::validate_id(name, "instance name")?;
@@ -119,7 +119,7 @@ fn validate_metadata_fields(data) {
         validate_icon(icon)?;
     }
     if let Some(loader) = util::opt_str(data.clone(), "loader") {
-        let valid = glyph::util::regex_is_match("^[A-Za-z0-9][A-Za-z0-9 ._-]{0,31}$", loader)?;
+        let valid = sigilnest::util::regex_is_match("^[A-Za-z0-9][A-Za-z0-9 ._-]{0,31}$", loader)?;
         if !valid {
             return Err("instance 'loader' contains an invalid value");
         }
@@ -129,7 +129,7 @@ fn validate_metadata_fields(data) {
     }
     if let Some(loader_version) = util::opt_str(data.clone(), "loader_version") {
         if loader_version != "" {
-            let valid = glyph::util::regex_is_match("^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$", loader_version)?;
+            let valid = sigilnest::util::regex_is_match("^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$", loader_version)?;
             if !valid {
                 return Err("instance 'loader_version' contains an invalid value");
             }
@@ -142,7 +142,7 @@ fn validate_metadata_fields(data) {
     }
     if let Some(profile_sha) = util::opt_str(data.clone(), "loader_profile_sha256") {
         if profile_sha != "" {
-            let valid = glyph::util::regex_is_match("^[0-9a-fA-F]{64}$", profile_sha)?;
+            let valid = sigilnest::util::regex_is_match("^[0-9a-fA-F]{64}$", profile_sha)?;
             if !valid {
                 return Err("instance 'loader_profile_sha256' must be a 64-hex SHA-256 digest");
             }
@@ -164,7 +164,7 @@ fn validate_metadata_fields(data) {
             let path = util::req_str(output.clone(), "path")?;
             util::safe_relative_path(path)?;
             let sha1 = util::req_str(output, "sha1")?;
-            if !glyph::util::regex_is_match("^[0-9a-fA-F]{40}$", sha1)? {
+            if !sigilnest::util::regex_is_match("^[0-9a-fA-F]{40}$", sha1)? {
                 return Err("instance loader output has an invalid SHA-1");
             }
         }
@@ -277,7 +277,7 @@ pub fn load(data_dir, name) {
     let layout = paths(data_dir, name)?;
     let path = layout["metadata_path"];
     if !fs::is_file(path) {
-        return Err(`instance '${name}' does not exist; run 'glyph install --instance ${name}' first`);
+        return Err(`instance '${name}' does not exist; run 'sigilnest install --instance ${name}' first`);
     }
     let text = match fs::read_to_string(path) {
         Ok(value) => value,
@@ -410,7 +410,7 @@ pub fn acquire_lock(data_dir, name) {
                 if stale {
                     let _ = fs::remove_dir_all(lock_path.clone());
                 } else {
-                    return Err(`instance '${name}' is locked by another Glyph operation (${detail}); retry shortly`);
+                    return Err(`instance '${name}' is locked by another SigilNest operation (${detail}); retry shortly`);
                 }
             }
         }
@@ -687,12 +687,12 @@ fn create_shortcut_locked(data_dir, name, destination, executable, os) {
     }
     let content = if os == "linux" {
         "[Desktop Entry]\nType=Application\nVersion=1.0\n" +
-        `Name=Glyph - ${name}\n` +
-        `Comment=Launch ${name} with Glyph\n` +
+        `Name=SigilNest - ${name}\n` +
+        `Comment=Launch ${name} with SigilNest\n` +
         "Exec=" + desktop_exec_arg(executable) +
         " --data-dir " + desktop_exec_arg(data_dir) +
         " launch " + desktop_exec_arg(name) + "\n" +
-        "Terminal=false\nCategories=Game;\n"
+        "Terminal=false\nStartupWMClass=com.sigilnest.launcher\nCategories=Game;\n"
     } else if os == "macos" {
         "#!/bin/sh\nexec " + quote_posix(executable) +
         " --data-dir " + quote_posix(data_dir) +

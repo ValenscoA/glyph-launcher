@@ -7,8 +7,8 @@ use crate::launch;
 use crate::metadata;
 use crate::rules;
 use crate::util;
-use glyph::crypto;
-use glyph::fs;
+use sigilnest::crypto;
+use sigilnest::fs;
 
 fn check(counter, condition, message) {
     if condition {
@@ -297,7 +297,7 @@ pub fn run(data_dir) {
         "os": "linux",
         "arch": "x86_64",
         "os_version": "10.0.19045",
-        "launcher_name": "Glyph",
+        "launcher_name": "SigilNest",
         "launcher_version": "0.1.0",
     };
     let layout = instance::paths(root, "selftest-instance")?;
@@ -497,9 +497,17 @@ pub fn run(data_dir) {
     let real_marker = marker_ok.clone();
     real_marker["release_sha256"] = release_hash;
     real_marker["executable_sha256"] = exe_hash;
-    fs::write_string(fs::join_path(jdk_home.clone(), ".glyph-java.json"), json::to_string(real_marker)?)?;
+    let new_marker = fs::join_path(jdk_home.clone(), ".sigilnest-java.json");
+    let legacy_marker = fs::join_path(jdk_home.clone(), ".glyph-java.json");
+    fs::write_string(new_marker.clone(), json::to_string(real_marker.clone())?)?;
     let inspected = java::inspect_managed_home(jdk_home.clone(), 21)?;
     check(counter, inspected["healthy"] == true, "managed Java runtime marker and hashes verified")?;
+    let _ = fs::remove_file(new_marker.clone());
+    fs::write_string(legacy_marker.clone(), json::to_string(real_marker.clone())?)?;
+    let legacy_inspected = java::inspect_managed_home(jdk_home.clone(), 21)?;
+    check(counter, legacy_inspected["healthy"] == true, "legacy managed Java runtime marker recognized")?;
+    fs::write_string(new_marker, json::to_string(real_marker)?)?;
+    let _ = fs::remove_file(legacy_marker);
     fs::write_string(fs::join_path(jdk_home.clone(), "release"), "tampered")?;
     let damaged = java::inspect_managed_home(jdk_home, 21)?;
     check(counter, damaged["healthy"] == false && damaged["status"] == "needs repair", "tampered managed Java runtime detected")?;
@@ -550,7 +558,7 @@ pub fn run(data_dir) {
             merged_dup = library["name"];
         }
     }
-    check(counter, merged_version["id"] == "loader-child" && merged_version["mainClass"] == "loader.Main" && merged_version["glyphBaseVersion"] == "mc-base" && !merged_version.contains_key("inheritsFrom"), "version inheritance merge overrides identity")?;
+    check(counter, merged_version["id"] == "loader-child" && merged_version["mainClass"] == "loader.Main" && merged_version["sigilnestBaseVersion"] == "mc-base" && !merged_version.contains_key("inheritsFrom"), "version inheritance merge overrides identity")?;
     check(counter, merged_version["libraries"].len() == 3 && merged_dup == "example:dup:2.0", "version libraries deterministically override by version")?;
     check(counter, merged_version["arguments"]["game"].len() == 2 && merged_version["arguments"]["game"][0] == "--base-game" && merged_version["arguments"]["game"][1] == "--loader-game", "version game arguments merge parent then child")?;
     check(counter, merged_version["arguments"]["jvm"].len() == 2 && merged_version["arguments"]["jvm"][1] == "-Dloader.jvm=true" && merged_version["logging"]["client"]["argument"] == "-Dlog=${path}", "version JVM arguments and logging inherit")?;
@@ -590,12 +598,12 @@ pub fn run(data_dir) {
     check(counter, exported == export_path && fs::is_dir(fs::join_path(exported.clone(), "minecraft")), "instance export copies directory")?;
     check(counter, is_err(instance::export(root.clone(), "beta", export_path.clone())), "export refuses existing destination")?;
     let shortcut_path = fs::join_path(root.clone(), "beta.desktop");
-    let shortcut = instance::create_shortcut(root.clone(), "beta", shortcut_path.clone(), "/usr/bin/glyph-test", "linux")?;
+    let shortcut = instance::create_shortcut(root.clone(), "beta", shortcut_path.clone(), "/usr/bin/sigilnest-test", "linux")?;
     let shortcut_text = fs::read_to_string(shortcut.clone())?;
-    check(counter, shortcut == shortcut_path && shortcut_text.contains("/usr/bin/glyph-test"), "Linux shortcut generated")?;
+    check(counter, shortcut == shortcut_path && shortcut_text.contains("/usr/bin/sigilnest-test"), "Linux shortcut generated")?;
     check(counter, shortcut_text.contains("[Desktop Entry]") && shortcut_text.contains(" --data-dir "), "Linux shortcut desktop entry content")?;
-    check(counter, is_err(instance::create_shortcut(root.clone(), "beta", shortcut_path.clone(), "/usr/bin/glyph-test", "linux")), "shortcut refuses existing destination")?;
-    check(counter, is_err(instance::create_shortcut(root.clone(), "beta", "", "/usr/bin/glyph-test", "plan9")), "unsupported shortcut platform rejected")?;
+    check(counter, is_err(instance::create_shortcut(root.clone(), "beta", shortcut_path.clone(), "/usr/bin/sigilnest-test", "linux")), "shortcut refuses existing destination")?;
+    check(counter, is_err(instance::create_shortcut(root.clone(), "beta", "", "/usr/bin/sigilnest-test", "plan9")), "unsupported shortcut platform rejected")?;
 
     // M2 authentication protocol parsing and error mapping
     check(counter, auth::form_body([("a", "b c")]) == "a=b%20c", "form body encoding")?;

@@ -1533,33 +1533,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "glyph"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "chrono",
- "flate2",
- "getrandom 0.4.4",
- "i-slint-backend-testing",
- "image",
- "keyring",
- "regex",
- "reqwest",
- "rune",
- "rune-modules",
- "serde_json",
- "sha1",
- "sha2",
- "slint",
- "slint-build",
- "tar",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "zip",
-]
-
-[[package]]
 name = "gpu-allocator"
 version = "0.28.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4435,6 +4408,33 @@ name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
+
+[[package]]
+name = "sigilnest"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "flate2",
+ "getrandom 0.4.4",
+ "i-slint-backend-testing",
+ "image",
+ "keyring",
+ "regex",
+ "reqwest",
+ "rune",
+ "rune-modules",
+ "serde_json",
+ "sha1",
+ "sha2",
+ "slint",
+ "slint-build",
+ "tar",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "zip",
+]
 
 [[package]]
 name = "signal-hook-registry"

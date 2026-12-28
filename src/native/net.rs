@@ -15,7 +15,7 @@ use crate::native::crypto::hex_encode;
 
 static CLIENT: LazyLock<Result<reqwest::Client, String>> = LazyLock::new(|| {
     reqwest::Client::builder()
-        .user_agent(concat!("Glyph/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("SigilNest/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(15))
         .pool_max_idle_per_host(32)
         .no_gzip()
@@ -25,7 +25,7 @@ static CLIENT: LazyLock<Result<reqwest::Client, String>> = LazyLock::new(|| {
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 pub fn module() -> Result<Module, ContextError> {
-    let mut m = Module::with_crate_item("glyph", ["net"])?;
+    let mut m = Module::with_crate_item("sigilnest", ["net"])?;
     m.function("download", download).build()?;
     m.function("download_sha1_bounded", download_sha1_bounded)
         .build()?;
@@ -537,7 +537,7 @@ async fn create_temp_file(path: &Path) -> io::Result<(PathBuf, tokio::fs::File)>
     let name = path
         .file_name()
         .and_then(|name| name.to_str())
-        .unwrap_or("glyph");
+        .unwrap_or("sigilnest");
     for _ in 0..100 {
         let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         let tmp = path.with_file_name(format!(".{name}.tmp-{}-{counter}", std::process::id()));
@@ -562,7 +562,7 @@ async fn unique_backup_path(path: &Path) -> io::Result<PathBuf> {
     let name = path
         .file_name()
         .and_then(|name| name.to_str())
-        .unwrap_or("glyph");
+        .unwrap_or("sigilnest");
     for _ in 0..100 {
         let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         let backup = path.with_file_name(format!(".{name}.bak-{}-{counter}", std::process::id()));
@@ -776,8 +776,10 @@ mod tests {
 
     fn temp_dir(tag: &str) -> PathBuf {
         let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let root =
-            std::env::temp_dir().join(format!("glyph-net-{tag}-{}-{counter}", std::process::id()));
+        let root = std::env::temp_dir().join(format!(
+            "sigilnest-net-{tag}-{}-{counter}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         root

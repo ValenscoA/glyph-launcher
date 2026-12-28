@@ -9,7 +9,7 @@ use sha1::{Digest, Sha1};
 use crate::native::crypto::hex_encode;
 
 pub fn module() -> Result<Module, ContextError> {
-    let mut m = Module::with_crate_item("glyph", ["keyring"])?;
+    let mut m = Module::with_crate_item("sigilnest", ["keyring"])?;
     m.function("set_secret", set_secret).build()?;
     m.function("get_secret", get_secret).build()?;
     m.function("delete_secret", delete_secret).build()?;
@@ -22,7 +22,7 @@ fn available() -> io::Result<()> {
         return Ok(());
     }
     let entry =
-        keyring::Entry::new("glyph-launcher", "availability-check").map_err(map_keyring_error)?;
+        keyring::Entry::new("sigilnest", "availability-check").map_err(map_keyring_error)?;
     drop(entry);
     Ok(())
 }
@@ -95,8 +95,9 @@ fn test_backend_dir() -> Option<PathBuf> {
     if !cfg!(debug_assertions) {
         return None;
     }
-    env::var_os("GLYPH_KEYRING_TEST_DIR")
+    env::var_os("SIGILNEST_KEYRING_TEST_DIR")
         .filter(|value| !value.is_empty())
+        .or_else(|| env::var_os("GLYPH_KEYRING_TEST_DIR").filter(|value| !value.is_empty()))
         .map(PathBuf::from)
 }
 
@@ -162,16 +163,19 @@ mod tests {
             .unwrap()
             .as_nanos();
         let account = format!("selftest-{}-{nonce}", std::process::id());
-        let entry = match keyring::Entry::new("glyph-launcher-selftest", &account) {
+        let entry = match keyring::Entry::new("sigilnest-launcher-selftest", &account) {
             Ok(entry) => entry,
             Err(_) => return,
         };
-        if entry.set_password("glyph-keyring-selftest-value").is_err() {
+        if entry
+            .set_password("sigilnest-keyring-selftest-value")
+            .is_err()
+        {
             return;
         }
         assert_eq!(
             entry.get_password().expect("read back keyring secret"),
-            "glyph-keyring-selftest-value"
+            "sigilnest-keyring-selftest-value"
         );
         entry.delete_credential().expect("delete keyring secret");
     }
@@ -185,14 +189,20 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir =
-            std::env::temp_dir().join(format!("glyph-keyring-test-{}-{nonce}", std::process::id()));
-        env::set_var("GLYPH_KEYRING_TEST_DIR", &dir);
+        let dir = std::env::temp_dir().join(format!(
+            "sigilnest-keyring-test-{}-{nonce}",
+            std::process::id()
+        ));
+        env::set_var("SIGILNEST_KEYRING_TEST_DIR", &dir);
         let result = (|| -> io::Result<()> {
-            assert_eq!(get_secret("glyph-test", "account:test")?, None);
-            set_secret("glyph-test", "account:test", "{\"token\":\"secret-value\"}")?;
+            assert_eq!(get_secret("sigilnest-test", "account:test")?, None);
+            set_secret(
+                "sigilnest-test",
+                "account:test",
+                "{\"token\":\"secret-value\"}",
+            )?;
             assert_eq!(
-                get_secret("glyph-test", "account:test")?,
+                get_secret("sigilnest-test", "account:test")?,
                 Some("{\"token\":\"secret-value\"}".to_string())
             );
             let names: Vec<String> = fs::read_dir(&dir)?
@@ -200,12 +210,12 @@ mod tests {
                 .collect();
             assert_eq!(names.len(), 1);
             assert!(!names[0].contains("secret-value"));
-            assert!(delete_secret("glyph-test", "account:test")?);
-            assert!(!delete_secret("glyph-test", "account:test")?);
-            assert_eq!(get_secret("glyph-test", "account:test")?, None);
+            assert!(delete_secret("sigilnest-test", "account:test")?);
+            assert!(!delete_secret("sigilnest-test", "account:test")?);
+            assert_eq!(get_secret("sigilnest-test", "account:test")?, None);
             Ok(())
         })();
-        env::remove_var("GLYPH_KEYRING_TEST_DIR");
+        env::remove_var("SIGILNEST_KEYRING_TEST_DIR");
         let _ = fs::remove_dir_all(&dir);
         result.unwrap();
     }

@@ -1,7 +1,7 @@
 use crate::rules;
 use crate::util;
-use glyph::crypto;
-use glyph::fs;
+use sigilnest::crypto;
+use sigilnest::fs;
 
 pub fn data_paths(data_dir) {
     let libraries = fs::join_path(data_dir, "libraries");
@@ -233,7 +233,7 @@ pub fn maven_coordinate(spec) {
         if extension == "" || extension.len() > 16 {
             return Err(`invalid Maven extension in '${spec}'`);
         }
-        let ext_ok = glyph::util::regex_is_match("^[A-Za-z0-9._+-]+$", extension)?;
+        let ext_ok = sigilnest::util::regex_is_match("^[A-Za-z0-9._+-]+$", extension)?;
         if !ext_ok {
             return Err(`invalid Maven extension in '${spec}'`);
         }
@@ -251,15 +251,15 @@ pub fn maven_coordinate(spec) {
     }
     let component_regex = "^[A-Za-z0-9._+-]+$";
     for value in [group, artifact, version] {
-        if value == "" || !glyph::util::regex_is_match(component_regex, value)? {
+        if value == "" || !sigilnest::util::regex_is_match(component_regex, value)? {
             return Err(`invalid Maven coordinate component in '${spec}'`);
         }
     }
-    if classifier != "" && !glyph::util::regex_is_match(component_regex, classifier)? {
+    if classifier != "" && !sigilnest::util::regex_is_match(component_regex, classifier)? {
         return Err(`invalid Maven classifier in '${spec}'`);
     }
     for segment in group.split(".") {
-        if segment == "" || !glyph::util::regex_is_match(component_regex, segment)? {
+        if segment == "" || !sigilnest::util::regex_is_match(component_regex, segment)? {
             return Err(`invalid Maven group in '${spec}'`);
         }
     }
@@ -467,7 +467,7 @@ pub fn merge_versions(parent, child, base_version) {
             merged["logging"] = parent["logging"];
         }
     }
-    merged["glyphBaseVersion"] = base_version;
+    merged["sigilnestBaseVersion"] = base_version;
     Ok(merged)
 }
 
@@ -497,7 +497,7 @@ pub fn build_base_plan(version_json, paths, context) {
 
     let version_downloads = util::req_obj(version_json, "downloads")?;
     let client = util::req_obj(version_downloads, "client")?;
-    let client_version_id = match util::opt_str(version_json.clone(), "glyphBaseVersion") {
+    let client_version_id = match util::opt_str(version_json.clone(), "sigilnestBaseVersion") {
         Some(value) => value,
         None => version_id,
     };
@@ -561,7 +561,7 @@ pub fn load_asset_index(asset_index_path) {
     let text = match fs::read_to_string(asset_index_path) {
         Ok(value) => value,
         Err(error) => {
-            return Err(`cannot read asset index '${asset_index_path}': ${error}; run 'glyph install' first`);
+            return Err(`cannot read asset index '${asset_index_path}': ${error}; run 'sigilnest install' first`);
         }
     };
     let index = match json::from_string(text) {
@@ -603,7 +603,7 @@ pub fn build_asset_plan(asset_index, paths, config) {
         }
         let raw_hash = util::req_str(info, "hash")?;
         let hash = raw_hash.to_lowercase();
-        let valid_hash = glyph::util::regex_is_match("^[0-9a-f]{40}$", hash)?;
+        let valid_hash = sigilnest::util::regex_is_match("^[0-9a-f]{40}$", hash)?;
         if !valid_hash {
             return Err(`invalid asset hash for '${name}': ${raw_hash}`);
         }
@@ -644,17 +644,17 @@ fn verify_asset_index_file(base) {
     for item in downloads {
         if item["kind"] == "asset_index" {
             if !fs::is_file(index_path) {
-                return Err(`asset index '${index_path}' is missing; run 'glyph install' first`);
+                return Err(`asset index '${index_path}' is missing; run 'sigilnest install' first`);
             }
             let expected_size = util::req_i64(item, "size")?;
             let expected_sha1 = util::req_str(item, "sha1")?;
             let actual_size = fs::file_size(index_path)?;
             if actual_size != expected_size {
-                return Err(`asset index '${index_path}' has the wrong size; run 'glyph install' to repair it`);
+                return Err(`asset index '${index_path}' has the wrong size; run 'sigilnest install' to repair it`);
             }
             let actual_sha1 = crypto::sha1_file(index_path)?;
             if actual_sha1 != expected_sha1.to_lowercase() {
-                return Err(`asset index '${index_path}' failed SHA-1 verification; run 'glyph install' to repair it`);
+                return Err(`asset index '${index_path}' failed SHA-1 verification; run 'sigilnest install' to repair it`);
             }
             return Ok(true);
         }

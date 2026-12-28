@@ -1,6 +1,6 @@
 // Icon-above-label action tile for the selected instance panel. GPL-3.0-only.
 import { Theme } from "../theme.slint";
-import { GlyphIcon } from "icon.slint";
+import { SigilNestIcon } from "icon.slint";
 
 export component ActionButton inherits Rectangle {
     in property <string> icon;
@@ -68,7 +68,7 @@ export component ActionButton inherits Rectangle {
         alignment: center;
         cross-axis-alignment: center;
 
-        GlyphIcon {
+        SigilNestIcon {
             size: 22px;
             name: root.icon;
             tint: !root.enabled ? Theme.text-faint

@@ -1,6 +1,6 @@
 // Sidebar navigation item with clear active and focus states. GPL-3.0-only.
 import { Theme } from "../theme.slint";
-import { GlyphIcon } from "icon.slint";
+import { SigilNestIcon } from "icon.slint";
 
 export component NavItem inherits Rectangle {
     in property <string> label;
@@ -57,7 +57,7 @@ export component NavItem inherits Rectangle {
         background: Theme.accent;
     }
 
-    GlyphIcon {
+    SigilNestIcon {
         x: 13px;
         y: (parent.height - self.height) / 2;
         size: 18px;

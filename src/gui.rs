@@ -275,11 +275,13 @@ impl GuiApp {
             os_version: host.os_version.clone(),
         };
         thread::Builder::new()
-            .name("glyph-rune-worker".to_string())
+            .name("sigilnest-rune-worker".to_string())
             .spawn(move || worker_main(config, command_rx, ui_tx, result_tx))
             .context("spawning Rune GUI worker thread")?;
 
         let ui = MainWindow::new().map_err(|error| anyhow!("creating Slint window: {error}"))?;
+        slint::set_xdg_app_id("com.sigilnest.launcher")
+            .map_err(|error| anyhow!("setting SigilNest application ID: {error}"))?;
         let state = Rc::new(RefCell::new(AppState::new()));
         let shared = Arc::new(Shared {
             worker_tx: command_tx,
@@ -1093,6 +1095,8 @@ fn apply_selected_instance(
             ui.set_selected_type(display_version_type(&record.version_type).into());
             ui.set_selected_loader(record.loader.clone().into());
             ui.set_selected_loader_version(record.loader_version.clone().into());
+            ui.set_editor_loader_choice(record.loader.clone().into());
+            ui.set_editor_loader_version_choice(record.loader_version.clone().into());
             ui.set_selected_main_class(record.main_class.clone().into());
             ui.set_selected_assets_index_id(record.assets_index_id.clone().into());
             ui.set_selected_java_required(record.java_required);
@@ -1118,6 +1122,9 @@ fn apply_selected_instance(
             ui.set_selected_version("".into());
             ui.set_selected_type("".into());
             ui.set_selected_loader("Vanilla".into());
+            ui.set_selected_loader_version("".into());
+            ui.set_editor_loader_choice("Vanilla".into());
+            ui.set_editor_loader_version_choice("".into());
             ui.set_selected_main_class("".into());
             ui.set_selected_assets_index_id("".into());
             ui.set_selected_java_required(0);
@@ -2695,8 +2702,10 @@ mod tests {
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
                 .as_nanos();
-            let path = std::env::temp_dir()
-                .join(format!("glyph-gui-{tag}-{}-{nonce}", std::process::id()));
+            let path = std::env::temp_dir().join(format!(
+                "sigilnest-gui-{tag}-{}-{nonce}",
+                std::process::id()
+            ));
             fs::create_dir_all(&path).unwrap();
             Self(path)
         }
@@ -2887,7 +2896,7 @@ mod tests {
         fs::write(&fake_java, b"").unwrap();
         fs::write(
             fake_jdk.join("release"),
-            "IMPLEMENTOR=\"Glyph Tests\"\nJAVA_VERSION=\"17.0.2\"\nOS_ARCH=\"x86_64\"\n",
+            "IMPLEMENTOR=\"SigilNest Tests\"\nJAVA_VERSION=\"17.0.2\"\nOS_ARCH=\"x86_64\"\n",
         )
         .unwrap();
         let fake_java_canonical = fs::canonicalize(&fake_java).unwrap();
@@ -2898,7 +2907,7 @@ mod tests {
         fs::write(managed_home.join("release"), managed_release).unwrap();
         fs::write(managed_home.join("bin/java"), b"fake-managed-java").unwrap();
         fs::write(
-            managed_home.join(".glyph-java.json"),
+            managed_home.join(".sigilnest-java.json"),
             serde_json::to_vec(&json!({
                 "schema": 1,
                 "major": 21,
@@ -2947,7 +2956,7 @@ mod tests {
         .unwrap();
 
         let rune_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("rune");
-        let host = HostInfo::detect(Some(data_dir.clone()));
+        let host = HostInfo::detect(Some(data_dir.clone())).expect("detect host info");
         let app = GuiApp::new(rune_dir, host).expect("create GUI app");
         app.ui
             .window()

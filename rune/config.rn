@@ -1,5 +1,5 @@
 use crate::util;
-use glyph::fs;
+use sigilnest::fs;
 
 pub fn defaults(data_dir) {
     #{
@@ -234,7 +234,7 @@ pub fn validate(config) {
     }
     let client_id = util::req_str(config, "microsoft_client_id")?;
     if client_id != "" {
-        let valid = glyph::util::regex_is_match("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", client_id)?;
+        let valid = sigilnest::util::regex_is_match("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", client_id)?;
         if !valid {
             return Err("config field 'microsoft_client_id' must be empty or an Entra application (client) ID in GUID form");
         }
@@ -252,7 +252,7 @@ pub fn validate(config) {
         return Err("config field 'ui_theme' must be 'dark', 'light', or 'system'");
     }
     let ui_accent = util::req_str(config, "ui_accent")?;
-    let accent_valid = glyph::util::regex_is_match("^#[0-9a-fA-F]{6}$", ui_accent)?;
+    let accent_valid = sigilnest::util::regex_is_match("^#[0-9a-fA-F]{6}$", ui_accent)?;
     if !accent_valid {
         return Err("config field 'ui_accent' must be a #RRGGBB color");
     }

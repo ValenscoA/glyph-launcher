@@ -30,7 +30,7 @@ static CANCEL: AtomicBool = AtomicBool::new(false);
 pub(crate) static UI_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 pub fn module() -> Result<Module, ContextError> {
-    let mut m = Module::with_crate_item("glyph", ["ui"])?;
+    let mut m = Module::with_crate_item("sigilnest", ["ui"])?;
     m.function("log", emit_log).build()?;
     m.function("progress", emit_progress).build()?;
     m.function("status", emit_status).build()?;

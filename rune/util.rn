@@ -103,7 +103,7 @@ pub fn validate_id(value, label) {
     if value == "" || value == "." || value == ".." {
         return Err(`invalid ${label} '${value}'`);
     }
-    let valid = glyph::util::regex_is_match("^[A-Za-z0-9._-]+$", value)?;
+    let valid = sigilnest::util::regex_is_match("^[A-Za-z0-9._-]+$", value)?;
     if !valid {
         return Err(`invalid ${label} '${value}'`);
     }
@@ -164,7 +164,7 @@ pub fn platform_context(env) {
 }
 
 pub fn check_cancelled() {
-    if glyph::ui::cancel_requested() {
+    if sigilnest::ui::cancel_requested() {
         return Err("operation cancelled");
     }
     Ok(true)

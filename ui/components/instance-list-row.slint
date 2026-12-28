@@ -2,7 +2,7 @@
 import { Theme } from "../theme.slint";
 import { InstanceItem } from "../types.slint";
 import { InstanceIcon } from "instance-icon.slint";
-import { GlyphIcon } from "icon.slint";
+import { SigilNestIcon } from "icon.slint";
 
 export component InstanceListRow inherits Rectangle {
     in property <InstanceItem> item;
@@ -109,7 +109,7 @@ export component InstanceListRow inherits Rectangle {
         overflow: elide;
     }
 
-    GlyphIcon {
+    SigilNestIcon {
         x: parent.width - 32px;
         y: (parent.height - self.height) / 2;
         size: 16px;

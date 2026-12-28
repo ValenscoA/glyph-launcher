@@ -1,11 +1,11 @@
 use crate::util;
 use std::future;
-use glyph::archive;
-use glyph::crypto;
-use glyph::fs;
-use glyph::log;
-use glyph::net;
-use glyph::ui;
+use sigilnest::archive;
+use sigilnest::crypto;
+use sigilnest::fs;
+use sigilnest::log;
+use sigilnest::net;
+use sigilnest::ui;
 
 pub fn check_item(item) {
     let path = util::req_str(item, "path")?;

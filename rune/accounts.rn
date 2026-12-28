@@ -1,12 +1,16 @@
 use crate::auth;
 use crate::util;
-use glyph::fs;
-use glyph::keyring;
-use glyph::log;
-use glyph::net;
-use glyph::platform;
+use sigilnest::fs;
+use sigilnest::keyring;
+use sigilnest::log;
+use sigilnest::net;
+use sigilnest::platform;
 
 fn keyring_service() {
+    "sigilnest"
+}
+
+fn legacy_keyring_service() {
     "glyph-launcher"
 }
 
@@ -19,7 +23,7 @@ pub fn accounts_path(data_dir) {
 }
 
 pub fn avatar_cache_path(data_dir, uuid) {
-    let valid = glyph::util::regex_is_match("^[0-9a-f]{32}$", uuid)?;
+    let valid = sigilnest::util::regex_is_match("^[0-9a-f]{32}$", uuid)?;
     if !valid {
         return Ok("");
     }
@@ -264,47 +268,96 @@ fn upsert_account(store, account) {
     Ok(store)
 }
 
+fn parse_session_text(text) {
+    let data = match json::from_string(text) {
+        Ok(value) => value,
+        Err(_) => return Err("stored credentials are corrupt; run 'sigilnest login' again"),
+    };
+    if !(data is Object) {
+        return Err("stored credentials are corrupt; run 'sigilnest login' again");
+    }
+    let refresh_token = match util::opt_str(data, "refresh_token") {
+        Some(value) => value,
+        None => return Err("stored credentials are incomplete; run 'sigilnest login' again"),
+    };
+    let access_token = match util::opt_str(data.clone(), "minecraft_access_token") {
+        Some(value) => value,
+        None => return Err("stored credentials are incomplete; run 'sigilnest login' again"),
+    };
+    Ok(#{
+        "refresh_token": refresh_token,
+        "minecraft_access_token": access_token,
+    })
+}
+
 fn save_session(uuid, payload) {
     let text = match json::to_string(payload) {
         Ok(value) => value,
         Err(error) => return Err(`cannot serialize session: ${error}`),
     };
-    keyring::set_secret(keyring_service(), keyring_account(uuid), text)?;
+    let account = keyring_account(uuid);
+    keyring::set_secret(keyring_service(), account.clone(), text.clone())?;
+    let readback = match keyring::get_secret(keyring_service(), account.clone()) {
+        Ok(Some(value)) => value,
+        Ok(None) => return Err("keyring storage verification failed: new entry is missing"),
+        Err(error) => return Err(`cannot verify stored credentials: ${error}`),
+    };
+    if readback != text {
+        return Err("keyring storage verification failed: stored credentials do not match");
+    }
+    match keyring::delete_secret(legacy_keyring_service(), account) {
+        Ok(_) => {}
+        Err(_) => {}
+    }
     Ok(true)
 }
 
 fn load_session(uuid) {
-    let stored = match keyring::get_secret(keyring_service(), keyring_account(uuid)) {
+    let account = keyring_account(uuid);
+    let stored = match keyring::get_secret(keyring_service(), account.clone()) {
         Ok(value) => value,
         Err(error) => return Err(`cannot read credentials from OS keyring: ${error}`),
     };
-    let text = match stored {
+    match stored {
+        Some(value) => {
+            let session = parse_session_text(value)?;
+            return Ok(Some(session));
+        }
+        None => {}
+    }
+    let legacy = match keyring::get_secret(legacy_keyring_service(), account.clone()) {
+        Ok(value) => value,
+        Err(error) => return Err(`cannot read legacy credentials from OS keyring: ${error}`),
+    };
+    let legacy_text = match legacy {
         Some(value) => value,
         None => return Ok(None),
     };
-    let data = match json::from_string(text) {
-        Ok(value) => value,
-        Err(_) => return Err("stored credentials are corrupt; run 'glyph login' again"),
+    let session = parse_session_text(legacy_text.clone())?;
+    keyring::set_secret(keyring_service(), account.clone(), legacy_text.clone())?;
+    let readback = match keyring::get_secret(keyring_service(), account.clone()) {
+        Ok(Some(value)) => value,
+        Ok(None) => return Err("credential migration verification failed: new entry is missing"),
+        Err(error) => return Err(`cannot verify migrated credentials: ${error}`),
     };
-    if !(data is Object) {
-        return Err("stored credentials are corrupt; run 'glyph login' again");
+    if readback != legacy_text {
+        return Err("credential migration verification failed: stored value does not match");
     }
-    let refresh_token = match util::opt_str(data, "refresh_token") {
-        Some(value) => value,
-        None => return Err("stored credentials are incomplete; run 'glyph login' again"),
-    };
-    let access_token = match util::opt_str(data, "minecraft_access_token") {
-        Some(value) => value,
-        None => return Err("stored credentials are incomplete; run 'glyph login' again"),
-    };
-    Ok(Some(#{
-        "refresh_token": refresh_token,
-        "minecraft_access_token": access_token,
-    }))
+    match keyring::delete_secret(legacy_keyring_service(), account) {
+        Ok(_) => {}
+        Err(_) => {}
+    }
+    Ok(Some(session))
 }
 
 pub fn delete_session(uuid) {
-    keyring::delete_secret(keyring_service(), keyring_account(uuid))
+    let account = keyring_account(uuid);
+    let primary = keyring::delete_secret(keyring_service(), account.clone());
+    let legacy = keyring::delete_secret(legacy_keyring_service(), account);
+    match primary {
+        Err(error) => Err(error),
+        Ok(_) => legacy,
+    }
 }
 
 fn to_launch_tuple(account, access_token) {
@@ -422,12 +475,12 @@ pub async fn resolve_session(data_dir, config, account) {
     let name = util::req_str(account, "name")?;
     if let Some(needs) = util::opt_bool(account, "needs_reauth") {
         if needs {
-            return Err(`account '${name}' needs to sign in again; run 'glyph login'`);
+            return Err(`account '${name}' needs to sign in again; run 'sigilnest login'`);
         }
     }
     let session = match load_session(uuid)? {
         Some(value) => value,
-        None => return Err(`stored credentials for '${name}' are missing; run 'glyph login'`),
+        None => return Err(`stored credentials for '${name}' are missing; run 'sigilnest login'`),
     };
     let access_token = util::req_str(session, "minecraft_access_token")?;
     let refresh_token = util::req_str(session, "refresh_token")?;
@@ -440,7 +493,7 @@ pub async fn resolve_session(data_dir, config, account) {
         return to_launch_tuple(account, access_token);
     }
     if refresh_token == "" {
-        return Err(`session for '${name}' expired and has no refresh token; run 'glyph login'`);
+        return Err(`session for '${name}' expired and has no refresh token; run 'sigilnest login'`);
     }
     let stored_client_id = match util::opt_str(account, "client_id") {
         Some(value) => value,
@@ -470,7 +523,7 @@ pub async fn resolve_session(data_dir, config, account) {
     let profile = chain["profile"];
     let profile_id = util::req_str(profile, "id")?;
     if profile_id != uuid {
-        return Err("Minecraft profile changed during token refresh; run 'glyph login'");
+        return Err("Minecraft profile changed during token refresh; run 'sigilnest login'");
     }
     let payload = #{
         "schema": 1,

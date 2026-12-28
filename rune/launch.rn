@@ -1,8 +1,8 @@
 use crate::download;
 use crate::rules;
 use crate::util;
-use glyph::fs;
-use glyph::platform;
+use sigilnest::fs;
+use sigilnest::platform;
 
 pub fn substitute(text, tokens) {
     let out = text;
@@ -126,9 +126,9 @@ pub fn session_fields(session) {
     if access_token == "" || uuid == "" || username == "" {
         return Err("incomplete Minecraft session");
     }
-    let uuid_valid = glyph::util::regex_is_match("^[0-9a-fA-F]{32}$|^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", uuid)?;
+    let uuid_valid = sigilnest::util::regex_is_match("^[0-9a-fA-F]{32}$|^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", uuid)?;
     if !uuid_valid {
-        return Err("GLYPH_MINECRAFT_UUID must be a 32-hex or dashed UUID");
+        return Err("SIGILNEST_MINECRAFT_UUID must be a 32-hex or dashed UUID");
     }
     if user_type == "" {
         user_type = "msa";

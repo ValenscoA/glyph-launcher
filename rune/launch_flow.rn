@@ -6,10 +6,10 @@ use crate::launch;
 use crate::loader;
 use crate::metadata;
 use crate::util;
-use glyph::fs;
-use glyph::log;
-use glyph::platform;
-use glyph::ui;
+use sigilnest::fs;
+use sigilnest::log;
+use sigilnest::platform;
+use sigilnest::ui;
 
 fn option_string(options, key) {
     match options.get(key) {
@@ -40,7 +40,7 @@ fn option_i64(options, key) {
 }
 
 async fn resolve_auth(data_dir, cfg, dry_run) {
-    let maybe_session = glyph::auth::session_from_env();
+    let maybe_session = sigilnest::auth::session_from_env();
     let account_store = accounts::load_store(data_dir.clone())?;
     let active_account = accounts::active_account(account_store.clone())?;
     if dry_run {
@@ -60,7 +60,7 @@ async fn resolve_auth(data_dir, cfg, dry_run) {
                 let session = accounts::resolve_session(data_dir.clone(), cfg.clone(), account).await?;
                 Ok(launch::session_fields(session)?)
             }
-            None => Err("no Minecraft session available; run 'glyph login' to sign in with Microsoft, or set GLYPH_MINECRAFT_ACCESS_TOKEN, GLYPH_MINECRAFT_UUID, and GLYPH_MINECRAFT_USERNAME for an existing session"),
+            None => Err("no Minecraft session available; run 'sigilnest login' to sign in with Microsoft, or set SIGILNEST_MINECRAFT_ACCESS_TOKEN, SIGILNEST_MINECRAFT_UUID, and SIGILNEST_MINECRAFT_USERNAME for an existing session"),
         },
     }
 }
@@ -97,7 +97,7 @@ pub async fn prepare(data_dir, cfg, env, instance_name, options) {
         verify_summary = combined;
         did_verify = true;
         if verify_summary["verified"] != verify_summary["total"] {
-            return Err(`instance '${instance_name}' has missing or mismatched files (${verify_summary["verified"]}/${verify_summary["total"]} verified); run 'glyph verify ${instance_name}' or repair the loader`);
+            return Err(`instance '${instance_name}' has missing or mismatched files (${verify_summary["verified"]}/${verify_summary["total"]} verified); run 'sigilnest verify ${instance_name}' or repair the loader`);
         }
     }
     util::check_cancelled()?;
@@ -223,7 +223,7 @@ pub async fn run_streaming(prepared, log_path) {
     }
     ui::status(`Launching Minecraft ${prepared["version_id"]} (${prepared["instance_name"]})`);
     let started = platform::now_unix();
-    let code = glyph::process::run_streaming(
+    let code = sigilnest::process::run_streaming(
         spec["java"],
         spec["command_args"],
         Some(spec["cwd"]),

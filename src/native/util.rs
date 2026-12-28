@@ -4,7 +4,7 @@ use regex::Regex;
 use rune::{ContextError, Module};
 
 pub fn module() -> Result<Module, ContextError> {
-    let mut m = Module::with_crate_item("glyph", ["util"])?;
+    let mut m = Module::with_crate_item("sigilnest", ["util"])?;
     m.function("regex_is_match", regex_is_match).build()?;
     Ok(m)
 }

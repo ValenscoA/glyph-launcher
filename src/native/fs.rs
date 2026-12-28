@@ -12,7 +12,7 @@ const MAX_COPY_BYTES: u64 = 32 * 1024 * 1024 * 1024;
 const MAX_TAIL_BYTES: i64 = 16 * 1024 * 1024;
 
 pub fn module() -> Result<Module, ContextError> {
-    let mut m = Module::with_crate_item("glyph", ["fs"])?;
+    let mut m = Module::with_crate_item("sigilnest", ["fs"])?;
     m.function("join_path", join_path).build()?;
     m.function("parent_dir", parent_dir).build()?;
     m.function("file_name", file_name).build()?;
@@ -95,7 +95,7 @@ fn create_temp_sibling(path: &Path) -> io::Result<(PathBuf, File)> {
     let name = path
         .file_name()
         .and_then(|name| name.to_str())
-        .unwrap_or("glyph");
+        .unwrap_or("sigilnest");
     for _ in 0..100 {
         let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         let tmp = path.with_file_name(format!(".{name}.tmp-{}-{counter}", std::process::id()));
@@ -115,7 +115,7 @@ fn unique_backup_sibling(path: &Path) -> io::Result<PathBuf> {
     let name = path
         .file_name()
         .and_then(|name| name.to_str())
-        .unwrap_or("glyph");
+        .unwrap_or("sigilnest");
     for _ in 0..100 {
         let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         let backup = path.with_file_name(format!(".{name}.bak-{}-{counter}", std::process::id()));
@@ -394,8 +394,10 @@ mod tests {
 
     fn temp_root(tag: &str) -> PathBuf {
         let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let root =
-            std::env::temp_dir().join(format!("glyph-fs-{tag}-{}-{counter}", std::process::id()));
+        let root = std::env::temp_dir().join(format!(
+            "sigilnest-fs-{tag}-{}-{counter}",
+            std::process::id()
+        ));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         root
@@ -476,7 +478,7 @@ mod tests {
     #[test]
     fn sets_executable_permissions_on_unix() {
         let path = std::env::temp_dir().join(format!(
-            "glyph-fs-exec-{}-{}.sh",
+            "sigilnest-fs-exec-{}-{}.sh",
             std::process::id(),
             TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
         ));

@@ -9,7 +9,7 @@ import { LaunchButton } from "../components/launch-button.slint";
 import { IconButton } from "../components/icon-button.slint";
 import { ActionButton } from "../components/action-button.slint";
 import { TextButton } from "../components/text-button.slint";
-import { GlyphIcon } from "../components/icon.slint";
+import { SigilNestIcon } from "../components/icon.slint";
 import { Avatar } from "../components/avatar.slint";
 import { ScrollArea } from "../components/scroll-area.slint";
 
@@ -80,13 +80,13 @@ export component LauncherView inherits Rectangle {
             background: Theme.bg-library;
             clip: true;
 
-            // Low-opacity original Glyph watermark, non-interactive and optional.
+            // Low-opacity original SigilNest watermark, non-interactive and optional.
             if root.show-watermark : Image {
                 x: parent.width - self.width + 60px;
                 y: parent.height - self.height + 24px;
                 width: 380px;
                 height: 380px;
-                source: @image-url("../assets/glyph-watermark.svg");
+                source: @image-url("../assets/sigilnest-watermark.svg");
                 colorize: Theme.text;
                 opacity: Theme.dark ? 0.032 : 0.045;
                 image-fit: contain;
@@ -286,7 +286,7 @@ export component LauncherView inherits Rectangle {
                             border-width: 1px;
                             border-color: Theme.border;
 
-                            GlyphIcon {
+                            SigilNestIcon {
                                 x: (parent.width - self.width) / 2;
                                 y: (parent.height - self.height) / 2;
                                 size: 34px;
@@ -304,7 +304,7 @@ export component LauncherView inherits Rectangle {
                         }
 
                         Text {
-                            text: "Create a vanilla instance or import an existing Glyph directory.";
+                            text: "Create a vanilla instance or import an existing SigilNest directory.";
                             color: Theme.text-muted;
                             font-size: Theme.font-size-body;
                             horizontal-alignment: center;
@@ -437,7 +437,7 @@ export component LauncherView inherits Rectangle {
                             overflow: elide;
                         }
 
-                        GlyphIcon {
+                        SigilNestIcon {
                             x: parent.width - 30px;
                             y: (parent.height - self.height) / 2;
                             size: 15px;
@@ -681,7 +681,7 @@ export component LauncherView inherits Rectangle {
                     border-width: 1px;
                     border-color: Theme.border;
 
-                    GlyphIcon {
+                    SigilNestIcon {
                         x: (parent.width - self.width) / 2;
                         y: (parent.height - self.height) / 2;
                         size: 30px;

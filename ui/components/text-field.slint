@@ -1,6 +1,6 @@
 // Themeable text input with clear focus treatment. GPL-3.0-only.
 import { Theme } from "../theme.slint";
-import { GlyphIcon } from "icon.slint";
+import { SigilNestIcon } from "icon.slint";
 
 export component TextField inherits Rectangle {
     in-out property <string> text;
@@ -33,7 +33,7 @@ export component TextField inherits Rectangle {
     animate border-color { duration: 130ms; easing: ease-out; }
     animate background { duration: 130ms; easing: ease-out; }
 
-    if root.icon != "" : GlyphIcon {
+    if root.icon != "" : SigilNestIcon {
         x: 12px;
         y: (parent.height - self.height) / 2;
         size: 17px;

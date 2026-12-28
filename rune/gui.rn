@@ -7,11 +7,12 @@ use crate::java;
 use crate::launch_flow;
 use crate::loader;
 use crate::manifest;
+use crate::migration;
 use crate::util;
-use glyph::fs;
-use glyph::log;
-use glyph::platform;
-use glyph::ui;
+use sigilnest::fs;
+use sigilnest::log;
+use sigilnest::platform;
+use sigilnest::ui;
 
 fn empty_manifest_summary() {
     #{
@@ -48,7 +49,7 @@ fn account_state(data_dir) {
         "signed_in": false,
         "name": "",
         "uuid": "",
-        "status": "not signed in; run 'glyph login' in a terminal",
+        "status": "not signed in; run 'sigilnest login' in a terminal",
         "owned_minecraft": false,
         "accounts": [],
     };
@@ -688,7 +689,7 @@ async fn action_account_login(env) {
     let data_dir = config::prepare_data_dir(env["data_dir"])?;
     let cfg = config::load(data_dir.clone())?;
     let client_id = auth::resolve_client_id("", cfg)?;
-    match glyph::keyring::available() {
+    match sigilnest::keyring::available() {
         Ok(_) => {}
         Err(error) => return Err(`secure OS keyring is not available: ${error}`),
     }
@@ -850,6 +851,10 @@ async fn action_launch(env, request) {
 }
 
 pub async fn dispatch(data_dir_arg, launcher_version, launcher_name, mc_os, mc_arch, os_version, request_json) {
+    match migration::apply_pending(data_dir_arg.clone()) {
+        Ok(_) => {}
+        Err(error) => log::warn(`pending data migration cleanup failed: ${error}`),
+    }
     let request = match json::from_string(request_json) {
         Ok(value) => value,
         Err(_) => return error_envelope("invalid GUI request JSON"),

@@ -13,7 +13,7 @@ const MAX_CAPTURE_BYTES: usize = 64 * 1024;
 const MAX_STREAM_LINE_BYTES: usize = 64 * 1024;
 
 pub fn module() -> Result<Module, ContextError> {
-    let mut m = Module::with_crate_item("glyph", ["process"])?;
+    let mut m = Module::with_crate_item("sigilnest", ["process"])?;
     m.function("run_captured", run_captured).build()?;
     m.function("run_inherited", run_inherited).build()?;
     m.function("run_streaming", run_streaming).build()?;
@@ -33,6 +33,13 @@ fn build_command(
             command.current_dir(cwd);
         }
     }
+    let mut sensitive_keys = Vec::new();
+    for (key, _) in std::env::vars_os() {
+        let key_text = key.to_string_lossy();
+        if is_sensitive_env(&key_text) {
+            sensitive_keys.push(key);
+        }
+    }
     for entry in env {
         let Some((key, value)) = entry.split_once('=') else {
             return Err(io::Error::new(
@@ -46,12 +53,31 @@ fn build_command(
                 "environment variable name must not be empty",
             ));
         }
+        if is_sensitive_env(key) {
+            continue;
+        }
         command.env(key, value);
+    }
+    for key in sensitive_keys {
+        command.env_remove(key);
     }
     for name in AUTH_ENV_VARS {
         command.env_remove(name);
     }
     Ok(command)
+}
+
+fn is_sensitive_env(key: &str) -> bool {
+    AUTH_ENV_VARS.contains(&key)
+        || matches!(
+            key,
+            "SIGILNEST_KEYRING_TEST_DIR"
+                | "GLYPH_KEYRING_TEST_DIR"
+                | "SIGILNEST_AUTH_TEST_BASE_URL"
+                | "GLYPH_AUTH_TEST_BASE_URL"
+                | "SIGILNEST_MICROSOFT_CLIENT_ID"
+                | "GLYPH_MICROSOFT_CLIENT_ID"
+        )
 }
 
 async fn run_captured(
@@ -373,7 +399,7 @@ mod tests {
     async fn captures_output_and_exit_code() {
         let (code, success, stdout, _stderr) = run_captured(
             "sh".to_string(),
-            vec!["-c".to_string(), "printf glyph".to_string()],
+            vec!["-c".to_string(), "printf sigilnest".to_string()],
             None,
             Vec::new(),
             10,
@@ -382,7 +408,7 @@ mod tests {
         .expect("spawn sh");
         assert_eq!(code, 0);
         assert!(success);
-        assert_eq!(stdout, "glyph");
+        assert_eq!(stdout, "sigilnest");
     }
 
     #[tokio::test]
@@ -434,7 +460,7 @@ mod tests {
     #[tokio::test]
     async fn streams_redacted_output_to_log_file() {
         let root =
-            std::env::temp_dir().join(format!("glyph-process-stream-{}", std::process::id()));
+            std::env::temp_dir().join(format!("sigilnest-process-stream-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let log_path = root.join("latest.log");

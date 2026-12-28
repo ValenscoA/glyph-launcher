@@ -1,7 +1,7 @@
-// Modal dialog primitives for the Glyph launcher. GPL-3.0-only.
+// Modal dialog primitives for the SigilNest launcher. GPL-3.0-only.
 import { Theme } from "../theme.slint";
 import { LoaderVersionItem, VersionItem } from "../types.slint";
-import { GlyphIcon } from "../components/icon.slint";
+import { SigilNestIcon } from "../components/icon.slint";
 import { LoaderChip } from "../components/loader-chip.slint";
 import { IconButton } from "../components/icon-button.slint";
 import { TextButton } from "../components/text-button.slint";
@@ -128,7 +128,7 @@ export component CreateInstanceDialog inherits Rectangle {
 
     ModalFrame {
         title: "Create Instance";
-        subtitle: "Download and install Minecraft and an optional mod loader into a new Glyph instance.";
+        subtitle: "Download and install Minecraft and an optional mod loader into a new SigilNest instance.";
         dialog-width: 720px;
         dialog-height: 600px;
         dismiss-enabled: !root.busy;
@@ -457,7 +457,7 @@ export component ImportInstanceDialog inherits Rectangle {
 
     ModalFrame {
         title: "Import Instance";
-        subtitle: "Import an existing Glyph instance directory. Files are copied safely into the Glyph data directory.";
+        subtitle: "Import an existing SigilNest instance directory. Files are copied safely into the SigilNest data directory.";
         dialog-width: 470px;
         dialog-height: 340px;
         dismiss-enabled: !root.busy;
@@ -484,7 +484,7 @@ export component ImportInstanceDialog inherits Rectangle {
                 accepted => { if (!root.busy) { root.import-requested(); } }
             }
             Text {
-                text: "The source must contain a valid Glyph instance.json. Symlinks and existing destinations are rejected.";
+                text: "The source must contain a valid SigilNest instance.json. Symlinks and existing destinations are rejected.";
                 color: Theme.text-faint;
                 font-size: 12px;
                 wrap: word-wrap;
@@ -613,7 +613,7 @@ export component ShortcutInstanceDialog inherits Rectangle {
 
     ModalFrame {
         title: "Create Shortcut";
-        subtitle: "Create a platform launcher shortcut that starts this instance with Glyph.";
+        subtitle: "Create a platform launcher shortcut that starts this instance with SigilNest.";
         dialog-width: 490px;
         dialog-height: 300px;
         dismiss-enabled: !root.busy;
@@ -679,7 +679,7 @@ export component DeleteInstanceDialog inherits Rectangle {
                 padding-bottom: 11px;
                 spacing: 10px;
 
-                GlyphIcon { size: 19px; name: "trash"; tint: Theme.danger; }
+                SigilNestIcon { size: 19px; name: "trash"; tint: Theme.danger; }
                 Text {
                     text: "Permanently delete '" + root.instance-name + "' and all of its Minecraft files, logs, worlds, and saved settings?";
                     color: Theme.text;
@@ -820,7 +820,7 @@ export component LoginDialog inherits Rectangle {
             alignment: center;
             spacing: 10px;
 
-            GlyphIcon { size: 30px; name: "login"; tint: Theme.accent; }
+            SigilNestIcon { size: 30px; name: "login"; tint: Theme.accent; }
             Text {
                 text: "Requesting a Microsoft device code…";
                 color: Theme.text;
@@ -919,7 +919,7 @@ export component ShortcutsDialog inherits Rectangle {
 
     ModalFrame {
         title: "Keyboard Shortcuts";
-        subtitle: "Glyph supports keyboard navigation for the library and common actions.";
+        subtitle: "SigilNest supports keyboard navigation for the library and common actions.";
         dialog-width: 500px;
         dialog-height: 460px;
         close-requested => { root.close-requested(); }
@@ -961,10 +961,10 @@ export component AboutDialog inherits Rectangle {
     callback close-requested();
 
     ModalFrame {
-        title: "About Glyph";
-        subtitle: "A Rune-first Minecraft launcher";
-        dialog-width: 430px;
-        dialog-height: 385px;
+        title: "About SigilNest";
+        subtitle: "An open-source, cross-platform Minecraft launcher built with Rune and Rust.";
+        dialog-width: 480px;
+        dialog-height: 420px;
         close-requested => { root.close-requested(); }
 
         HorizontalLayout {
@@ -983,7 +983,7 @@ export component AboutDialog inherits Rectangle {
                     y: (parent.height - self.height) / 2;
                     width: 46px;
                     height: 46px;
-                    source: @image-url("../assets/glyph-logo.svg");
+                    source: @image-url("../assets/sigilnest-logo.svg");
                     image-fit: contain;
                     accessible-role: none;
                 }
@@ -994,7 +994,7 @@ export component AboutDialog inherits Rectangle {
                 alignment: center;
                 horizontal-stretch: 1;
 
-                Text { text: "Glyph"; color: Theme.text; font-size: 20px; font-weight: 700; }
+                Text { text: "SigilNest"; color: Theme.text; font-size: 20px; font-weight: 700; }
                 Text { text: "Version " + root.app-version; color: Theme.text-muted; font-size: 12px; }
                 Text { text: "GPL-3.0-only"; color: Theme.text-faint; font-size: 12px; }
             }
@@ -1008,7 +1008,14 @@ export component AboutDialog inherits Rectangle {
         }
 
         Text {
-            text: "Glyph is an independent launcher implementation. Original Glyph icons and assets are licensed under GPL-3.0-only.";
+            text: "SigilNest was previously known as Glyph. It is an independent launcher implementation; original SigilNest icons and assets are licensed under GPL-3.0-only.";
+            color: Theme.text-faint;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+
+        Text {
+            text: "Official website: https://sigilnest.com";
             color: Theme.text-faint;
             font-size: 12px;
             wrap: word-wrap;

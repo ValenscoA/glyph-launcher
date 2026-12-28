@@ -1,6 +1,6 @@
 // Accent color swatch with accessible selection state. GPL-3.0-only.
 import { Theme } from "../theme.slint";
-import { GlyphIcon } from "icon.slint";
+import { SigilNestIcon } from "icon.slint";
 
 export component AccentSwatch inherits Rectangle {
     in property <color> swatch-color: Theme.accent;
@@ -52,7 +52,7 @@ export component AccentSwatch inherits Rectangle {
         border-width: 1px;
         border-color: Theme.shadow;
 
-        if root.selected : GlyphIcon {
+        if root.selected : SigilNestIcon {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             size: 17px;

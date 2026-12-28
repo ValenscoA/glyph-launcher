@@ -1,0 +1,160 @@
+use crate::config;
+use crate::instance;
+use crate::util;
+use sigilnest::fs;
+
+fn rewrite_migrated_path(value, legacy_dir, current_dir) {
+    if value == "" || legacy_dir == "" || current_dir == "" {
+        return value;
+    }
+    if value == legacy_dir {
+        return current_dir;
+    }
+    for separator in ["/", "\\"] {
+        let prefix = legacy_dir + separator;
+        if value.starts_with(prefix.clone()) {
+            return current_dir + value[legacy_dir.len()..];
+        }
+    }
+    value
+}
+
+fn rewrite_shortcut(text, legacy_dir, current_dir) {
+    let updated = text.replace(legacy_dir, current_dir);
+    let named = updated.replace("Name=Glyph - ", "Name=SigilNest - ");
+    let commented = named.replace(" with Glyph\r\n", " with SigilNest\r\n");
+    commented.replace(" with Glyph\n", " with SigilNest\n")
+}
+
+/// Applies one-time post-migration path updates recorded by the host data
+/// directory migration. Only references into the migrated data directory are
+/// rewritten, and only when the mapped target exists. The marker is removed
+/// after all updates succeed so repeated startup is idempotent.
+pub fn apply_pending(data_dir) {
+    let marker_path = fs::join_path(data_dir.clone(), ".sigilnest-migration.json");
+    if !fs::is_file(marker_path.clone()) {
+        return Ok(());
+    }
+    let text = match fs::read_to_string(marker_path.clone()) {
+        Ok(value) => value,
+        Err(_) => return Ok(()),
+    };
+    let marker = match json::from_string(text) {
+        Ok(value) => value,
+        Err(_) => {
+            let _ = fs::remove_file(marker_path);
+            return Ok(());
+        }
+    };
+    if !(marker is Object) {
+        let _ = fs::remove_file(marker_path);
+        return Ok(());
+    }
+    let legacy_dir = match util::opt_str(marker.clone(), "legacy_dir") {
+        Some(value) => value,
+        None => "",
+    };
+    let current_dir = match util::opt_str(marker, "data_dir") {
+        Some(value) => value,
+        None => "",
+    };
+    if legacy_dir == "" || current_dir == "" {
+        let _ = fs::remove_file(marker_path);
+        return Ok(());
+    }
+
+    let failed = false;
+
+    match config::load(data_dir.clone()) {
+        Ok(cfg) => {
+            let java_path = match util::opt_str(cfg.clone(), "java_path") {
+                Some(value) => value,
+                None => "",
+            };
+            let mapped = rewrite_migrated_path(java_path.clone(), legacy_dir.clone(), current_dir.clone());
+            if mapped != java_path && fs::is_file(mapped.clone()) {
+                cfg["java_path"] = mapped;
+                match config::save(data_dir.clone(), cfg) {
+                    Ok(_) => {}
+                    Err(_) => failed = true,
+                }
+            }
+        }
+        Err(_) => {}
+    }
+
+    let instances_root = fs::join_path(data_dir.clone(), "instances");
+    if fs::is_dir(instances_root.clone()) {
+        match fs::list_dir(instances_root) {
+            Ok(entries) => {
+                for entry in entries {
+                    if !fs::is_dir(entry.clone()) {
+                        continue;
+                    }
+                    let name = match fs::file_name(entry) {
+                        Some(value) => value,
+                        None => continue,
+                    };
+                    if name.starts_with(".") {
+                        continue;
+                    }
+                    match instance::load(data_dir.clone(), name.clone()) {
+                        Ok(info) => {
+                            let java_path = match util::opt_str(info.clone(), "java_path") {
+                                Some(value) => value,
+                                None => "",
+                            };
+                            let mapped = rewrite_migrated_path(
+                                java_path.clone(),
+                                legacy_dir.clone(),
+                                current_dir.clone(),
+                            );
+                            if mapped != java_path && fs::is_file(mapped.clone()) {
+                                info["java_path"] = mapped;
+                                match instance::save(data_dir.clone(), name, info) {
+                                    Ok(_) => {}
+                                    Err(_) => failed = true,
+                                }
+                            }
+                        }
+                        Err(_) => {}
+                    }
+                }
+            }
+            Err(_) => failed = true,
+        }
+    }
+
+    let shortcuts_root = fs::join_path(data_dir.clone(), "shortcuts");
+    if fs::is_dir(shortcuts_root.clone()) {
+        match fs::list_dir(shortcuts_root) {
+            Ok(entries) => {
+                for path in entries {
+                    if !fs::is_file(path.clone()) {
+                        continue;
+                    }
+                    let original = match fs::read_to_string(path.clone()) {
+                        Ok(value) => value,
+                        Err(_) => {
+                            failed = true;
+                            continue;
+                        }
+                    };
+                    let updated = rewrite_shortcut(original.clone(), legacy_dir.clone(), current_dir.clone());
+                    if updated != original {
+                        match fs::write_string(path, updated) {
+                            Ok(_) => {}
+                            Err(_) => failed = true,
+                        }
+                    }
+                }
+            }
+            Err(_) => failed = true,
+        }
+    }
+
+    if !failed {
+        let _ = fs::remove_file(marker_path);
+    }
+    Ok(())
+}

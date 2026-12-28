@@ -1,5 +1,5 @@
-use glyph::log;
-use glyph::net;
+use sigilnest::log;
+use sigilnest::net;
 
 async fn fetch_once(url, timeout_secs) {
     let timeout = if timeout_secs > 0 { timeout_secs } else { 1 };

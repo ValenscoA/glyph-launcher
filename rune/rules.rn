@@ -55,7 +55,7 @@ fn rule_matches(rule, context) {
                 return Err("rule.os.version must be a string");
             }
             let actual_version = context["os_version"];
-            if !glyph::util::regex_is_match(pattern, actual_version)? {
+            if !sigilnest::util::regex_is_match(pattern, actual_version)? {
                 return Ok(false);
             }
         }

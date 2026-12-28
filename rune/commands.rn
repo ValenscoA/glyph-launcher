@@ -7,20 +7,21 @@ use crate::java;
 use crate::launch_flow;
 use crate::loader;
 use crate::manifest;
+use crate::migration;
 use crate::selftest;
 use crate::util;
-use glyph::fs;
-use glyph::log;
-use glyph::platform;
+use sigilnest::fs;
+use sigilnest::log;
+use sigilnest::platform;
 
 pub fn print_help(env) {
-    println!("Glyph {} - Rune-first Minecraft launcher", env["launcher_version"]);
+    println!("SigilNest {} - An open-source, cross-platform Minecraft launcher built with Rune and Rust.", env["launcher_version"]);
     println!("");
-    println!("Usage: glyph <command> [options]");
+    println!("Usage: sigilnest <command> [options]");
     println!("");
     println!("Commands:");
     println!("  help                                  Show this help");
-    println!("  version                               Show the Glyph version");
+    println!("  version                               Show the SigilNest version");
     println!("  java [--java <path>]                  Detect and list Java runtimes");
     println!("  java set <path> | java auto           Set or clear the global Java override");
     println!("  java install <major> [--refresh]      Download and install a verified Temurin JDK");
@@ -59,8 +60,8 @@ pub fn print_help(env) {
     println!("");
     println!("Real launches use the active account stored in the OS keyring. A temporary");
     println!("existing-session environment override is still accepted for automation:");
-    println!("  GLYPH_MINECRAFT_ACCESS_TOKEN, GLYPH_MINECRAFT_UUID, GLYPH_MINECRAFT_USERNAME");
-    println!("  optional: GLYPH_MINECRAFT_XUID, GLYPH_MINECRAFT_USER_TYPE, GLYPH_MINECRAFT_CLIENT_ID");
+    println!("  SIGILNEST_MINECRAFT_ACCESS_TOKEN, SIGILNEST_MINECRAFT_UUID, SIGILNEST_MINECRAFT_USERNAME");
+    println!("  optional: SIGILNEST_MINECRAFT_XUID, SIGILNEST_MINECRAFT_USER_TYPE, SIGILNEST_MINECRAFT_CLIENT_ID");
     Ok(0)
 }
 
@@ -114,6 +115,10 @@ fn parse_log_bytes(text) {
 }
 
 pub async fn run(argv, env) {
+    match migration::apply_pending(env["data_dir"]) {
+        Ok(_) => {}
+        Err(error) => log::warn(`pending data migration cleanup failed: ${error}`),
+    }
     if argv.len() == 0 {
         return print_help(env);
     }
@@ -133,15 +138,15 @@ pub async fn run(argv, env) {
             if rest.len() > 0 {
                 return Err("version takes no arguments");
             }
-            println!("Glyph {}", env["launcher_version"]);
+            println!("SigilNest {}", env["launcher_version"]);
             Ok(0)
         }
         "--version" => {
-            println!("Glyph {}", env["launcher_version"]);
+            println!("SigilNest {}", env["launcher_version"]);
             Ok(0)
         }
         "-V" => {
-            println!("Glyph {}", env["launcher_version"]);
+            println!("SigilNest {}", env["launcher_version"]);
             Ok(0)
         }
         "java" => cmd_java(rest, env, false).await,
@@ -164,7 +169,7 @@ pub async fn run(argv, env) {
         "self-test" => cmd_selftest(rest, env),
         "gui-dispatch" => {
             if rest.len() != 1 {
-                return Err("usage: glyph gui-dispatch <request-json>");
+                return Err("usage: sigilnest gui-dispatch <request-json>");
             }
             let response = crate::gui::dispatch(
                 env["data_dir"],
@@ -178,7 +183,7 @@ pub async fn run(argv, env) {
             println!("{}", response);
             Ok(0)
         }
-        _ => Err(`unknown command '${command}'; run 'glyph help'`),
+        _ => Err(`unknown command '${command}'; run 'sigilnest help'`),
     }
 }
 
@@ -215,7 +220,7 @@ async fn cmd_java(args, env, process_test) {
         let info = java::resolve_for(0, java_flag, cfg, env.clone()).await?;
         println!("Running process test with {}", java::describe(info));
         let java_exe = info["path"];
-        let code = glyph::process::run_inherited(java_exe.clone(), ["-version"], None, []).await?;
+        let code = sigilnest::process::run_inherited(java_exe.clone(), ["-version"], None, []).await?;
         println!("{}", `Java process exited with code ${code}`);
         if code == 0 {
             return Ok(0);
@@ -233,7 +238,7 @@ async fn cmd_java(args, env, process_test) {
         let action = positionals[0];
         if action == "set" {
             if positionals.len() != 2 {
-                return Err("usage: glyph java set <path>");
+                return Err("usage: sigilnest java set <path>");
             }
             let info = java::probe(positionals[1]).await?;
             let loaded = load_config_for(env["data_dir"])?;
@@ -246,19 +251,19 @@ async fn cmd_java(args, env, process_test) {
         }
         if action == "auto" {
             if positionals.len() != 1 {
-                return Err("usage: glyph java auto");
+                return Err("usage: sigilnest java auto");
             }
             let loaded = load_config_for(env["data_dir"])?;
             let data_dir = loaded.0;
             let cfg = loaded.1;
             cfg["java_path"] = "";
             config::save(data_dir, cfg.clone())?;
-            println!("Global Java override cleared; Glyph will discover Java automatically.");
+            println!("Global Java override cleared; SigilNest will discover Java automatically.");
             return Ok(0);
         }
         if action == "install" {
             if positionals.len() != 2 {
-                return Err("usage: glyph java install <major> [--refresh]");
+                return Err("usage: sigilnest java install <major> [--refresh]");
             }
             if java_flag != "" {
                 return Err("--java cannot be combined with java install");
@@ -273,7 +278,7 @@ async fn cmd_java(args, env, process_test) {
         }
         if action == "remove" {
             if positionals.len() != 2 {
-                return Err("usage: glyph java remove <major>");
+                return Err("usage: sigilnest java remove <major>");
             }
             if refresh {
                 return Err("--refresh is only valid with java install");
@@ -291,7 +296,7 @@ async fn cmd_java(args, env, process_test) {
         }
         if action == "repair" {
             if positionals.len() != 2 {
-                return Err("usage: glyph java repair <major>");
+                return Err("usage: sigilnest java repair <major>");
             }
             if refresh {
                 return Err("--refresh is only valid with java install");
@@ -312,7 +317,7 @@ async fn cmd_java(args, env, process_test) {
 
     let found = java::discover(env["data_dir"]).await?;
     if found.len() == 0 {
-        return Err("no Java runtime found; install a JDK, run 'glyph java install <major>', or pass --java <path>");
+        return Err("no Java runtime found; install a JDK, run 'sigilnest java install <major>', or pass --java <path>");
     }
     for info in found {
         println!("{}", java::describe_listing(info));
@@ -462,8 +467,8 @@ fn print_install_result(result) {
         println!("         Install a compatible JDK or pass --java <path> at launch.");
     }
     println!("{}", `Installed '${result["instance_name"]}' (Minecraft ${result["version_id"]}).`);
-    println!("{}", `Next: glyph plan ${result["instance_name"]}`);
-    println!("{}", `      glyph launch ${result["instance_name"]} --dry-run`);
+    println!("{}", `Next: sigilnest plan ${result["instance_name"]}`);
+    println!("{}", `      sigilnest launch ${result["instance_name"]} --dry-run`);
 }
 
 async fn cmd_install(args, env) {
@@ -530,7 +535,7 @@ async fn cmd_install(args, env) {
 
 async fn cmd_verify(args, env) {
     if args.len() != 1 {
-        return Err("usage: glyph verify <instance>");
+        return Err("usage: sigilnest verify <instance>");
     }
     let instance_name = args[0];
     let loaded = load_config_for(env["data_dir"])?;
@@ -626,14 +631,14 @@ async fn cmd_instance_create(args, env) {
         i += 1;
     }
     if name == "" || version == "" {
-        return Err("usage: glyph instance create <name> --version <version> [--loader L] [--loader-version V] [--java <path>] [--refresh]");
+        return Err("usage: sigilnest instance create <name> --version <version> [--loader L] [--loader-version V] [--java <path>] [--refresh]");
     }
     let loaded = load_config_for(env["data_dir"])?;
     let data_dir = loaded.0;
     let cfg = loaded.1;
     instance::validate_name(name)?;
     if instance::instance_exists(data_dir.clone(), name)? {
-        return Err(`instance '${name}' already exists; use 'glyph install <version> --instance ${name}' to reinstall`);
+        return Err(`instance '${name}' already exists; use 'sigilnest install <version> --instance ${name}' to reinstall`);
     }
     let result = installer::install_instance(data_dir, cfg, version, name, java_flag, loader_flag, loader_version_flag, refresh, env).await?;
     print_install_result(result);
@@ -642,7 +647,7 @@ async fn cmd_instance_create(args, env) {
 
 async fn cmd_loader(args, env) {
     if args.len() == 0 {
-        return Err("usage: glyph loader list|install|remove|repair ...");
+        return Err("usage: sigilnest loader list|install|remove|repair ...");
     }
     let action = args[0];
     let rest = [];
@@ -675,7 +680,7 @@ async fn cmd_loader(args, env) {
             i += 1;
         }
         if loader_name == "" || mc_version == "" {
-            return Err("usage: glyph loader list <fabric|quilt|forge|neoforge> <minecraft-version> [--stable]");
+            return Err("usage: sigilnest loader list <fabric|quilt|forge|neoforge> <minecraft-version> [--stable]");
         }
         let entries = loader::list_versions(env, cfg, loader_name.clone(), mc_version.clone(), stable_only).await?;
         if entries.len() == 0 {
@@ -727,7 +732,7 @@ async fn cmd_loader(args, env) {
             i += 1;
         }
         if instance_name == "" || loader_name == "" {
-            return Err("usage: glyph loader install <instance> <fabric|quilt|forge|neoforge> [--version V] [--java P] [--refresh]");
+            return Err("usage: sigilnest loader install <instance> <fabric|quilt|forge|neoforge> [--version V] [--java P] [--refresh]");
         }
         let result = loader::install_loader(env, cfg, instance_name, loader_name, loader_version, java_flag, refresh).await?;
         println!("{}", result["message"]);
@@ -735,7 +740,7 @@ async fn cmd_loader(args, env) {
     }
     if action == "remove" {
         if rest.len() != 1 {
-            return Err("usage: glyph loader remove <instance>");
+            return Err("usage: sigilnest loader remove <instance>");
         }
         let result = loader::remove_loader(env, cfg, rest[0]).await?;
         println!("{}", result["message"]);
@@ -768,7 +773,7 @@ async fn cmd_loader(args, env) {
             i += 1;
         }
         if instance_name == "" {
-            return Err("usage: glyph loader repair <instance> [--java P] [--refresh]");
+            return Err("usage: sigilnest loader repair <instance> [--java P] [--refresh]");
         }
         let result = loader::repair_loader(env, cfg, instance_name, java_flag, refresh).await?;
         println!("{}", result["message"]);
@@ -801,7 +806,7 @@ fn cmd_instance_import(args, env) {
         i += 1;
     }
     if name == "" || source == "" {
-        return Err("usage: glyph instance import <name> --from <instance-directory>");
+        return Err("usage: sigilnest instance import <name> --from <instance-directory>");
     }
     let loaded = load_config_for(env["data_dir"])?;
     let data_dir = loaded.0;
@@ -812,7 +817,7 @@ fn cmd_instance_import(args, env) {
 
 fn cmd_instance_copy(args, env) {
     if args.len() != 2 {
-        return Err("usage: glyph instance copy <source> <target>");
+        return Err("usage: sigilnest instance copy <source> <target>");
     }
     let source = args[0];
     let target = args[1];
@@ -825,7 +830,7 @@ fn cmd_instance_copy(args, env) {
 
 fn cmd_instance_export(args, env) {
     if args.len() != 2 {
-        return Err("usage: glyph instance export <name> <destination>");
+        return Err("usage: sigilnest instance export <name> <destination>");
     }
     let loaded = load_config_for(env["data_dir"])?;
     let data_dir = loaded.0;
@@ -836,7 +841,7 @@ fn cmd_instance_export(args, env) {
 
 fn cmd_instance_shortcut(args, env) {
     if args.len() < 1 || args.len() > 2 {
-        return Err("usage: glyph instance shortcut <name> [destination]");
+        return Err("usage: sigilnest instance shortcut <name> [destination]");
     }
     let destination = if args.len() == 2 { args[1] } else { "" };
     let loaded = load_config_for(env["data_dir"])?;
@@ -865,7 +870,7 @@ fn cmd_instance_delete(args, env) {
         i += 1;
     }
     if name == "" {
-        return Err("usage: glyph instance delete <name> --yes");
+        return Err("usage: sigilnest instance delete <name> --yes");
     }
     if !yes {
         return Err(`refusing to delete instance '${name}' without --yes`);
@@ -952,7 +957,7 @@ async fn cmd_instance_settings(args, env) {
         i += 1;
     }
     if name == "" {
-        return Err("usage: glyph instance settings <name> [--java <path> | --auto-java] [--jvm-arg VALUE ... | --clear-jvm-args] [--width N --height N | --clear-size] [--icon NAME]");
+        return Err("usage: sigilnest instance settings <name> [--java <path> | --auto-java] [--jvm-arg VALUE ... | --clear-jvm-args] [--width N --height N | --clear-size] [--icon NAME]");
     }
     if java_flag != "" && auto_java {
         return Err("--java and --auto-java cannot be combined");
@@ -1046,7 +1051,7 @@ fn cmd_instance_logs(args, env) {
         i += 1;
     }
     if name == "" {
-        return Err("usage: glyph instance logs <name> [--bytes N]");
+        return Err("usage: sigilnest instance logs <name> [--bytes N]");
     }
     let loaded = load_config_for(env["data_dir"])?;
     let data_dir = loaded.0;
@@ -1123,7 +1128,7 @@ async fn cmd_launch(args, env, plan_only) {
     }
 
     if instance_name == "" {
-        return Err("usage: glyph launch <instance> [--dry-run] [--java <path>] [--width N --height N] [--server HOST:PORT | --world NAME]");
+        return Err("usage: sigilnest launch <instance> [--dry-run] [--java <path>] [--width N --height N] [--server HOST:PORT | --world NAME]");
     }
     if (width == 0) != (height == 0) {
         return Err("--width and --height must be provided together");
@@ -1174,7 +1179,7 @@ async fn cmd_launch(args, env, plan_only) {
     let command_args = spec["command_args"];
     let cwd = spec["cwd"];
     let started = platform::now_unix();
-    let code = glyph::process::run_inherited(java_exe.clone(), command_args.clone(), Some(cwd.clone()), []).await?;
+    let code = sigilnest::process::run_inherited(java_exe.clone(), command_args.clone(), Some(cwd.clone()), []).await?;
     let ended = platform::now_unix();
     match instance::record_playtime(launch_data_dir, instance_name.clone(), started, ended) {
         Ok(_) => {}
@@ -1230,7 +1235,7 @@ async fn cmd_login(args, env) {
     let cfg = loaded.1;
     let client_id = auth::resolve_client_id(client_flag, cfg)?;
     let store = accounts::load_store(data_dir.clone())?;
-    match glyph::keyring::available() {
+    match sigilnest::keyring::available() {
         Ok(_) => {}
         Err(error) => return Err(`secure OS keyring is not available: ${error}`),
     }
@@ -1300,7 +1305,7 @@ fn cmd_logout(args, env) {
     } else {
         match accounts::active_account(store.clone())? {
             Some(account) => targets.push(account),
-            None => return Err("no active account to log out; use 'glyph logout --all' or specify an account"),
+            None => return Err("no active account to log out; use 'sigilnest logout --all' or specify an account"),
         }
     }
 
@@ -1330,11 +1335,11 @@ fn cmd_accounts(args, env) {
     let action = if args.len() == 0 { "list" } else { args[0] };
     if action == "list" {
         if args.len() > 1 {
-            return Err("usage: glyph accounts [list|select <account>]");
+            return Err("usage: sigilnest accounts [list|select <account>]");
         }
         let accounts = util::req_vec(store.clone(), "accounts")?;
         if accounts.len() == 0 {
-            println!("No accounts. Run 'glyph login' to sign in with Microsoft.");
+            println!("No accounts. Run 'sigilnest login' to sign in with Microsoft.");
             return Ok(0);
         }
         let active = match util::opt_str(store, "active") {
@@ -1366,7 +1371,7 @@ fn cmd_accounts(args, env) {
     }
     if action == "select" {
         if args.len() != 2 {
-            return Err("usage: glyph accounts select <uuid|player name>");
+            return Err("usage: sigilnest accounts select <uuid|player name>");
         }
         let updated = accounts::set_active(store, args[1])?;
         let _saved = accounts::save_store(data_dir, updated.clone())?;
@@ -1374,7 +1379,7 @@ fn cmd_accounts(args, env) {
         println!("Active account: {} ({})", selected["name"], selected["uuid"]);
         return Ok(0);
     }
-    Err("usage: glyph accounts [list|select <account>]")
+    Err("usage: sigilnest accounts [list|select <account>]")
 }
 
 pub fn cmd_config(args, env) {
@@ -1397,7 +1402,7 @@ pub fn cmd_config(args, env) {
         println!("{}", `Wrote default configuration to ${path}`);
         return Ok(0);
     }
-    Err("usage: glyph config [init]")
+    Err("usage: sigilnest config [init]")
 }
 
 fn cmd_selftest(args, env) {

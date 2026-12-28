@@ -1,6 +1,6 @@
 // Reusable icon button with tooltip, focus ring, and accessible label. GPL-3.0-only.
 import { Theme } from "../theme.slint";
-import { GlyphIcon } from "icon.slint";
+import { SigilNestIcon } from "icon.slint";
 
 export component IconButton inherits Rectangle {
     in property <string> icon;
@@ -72,7 +72,7 @@ export component IconButton inherits Rectangle {
         background: transparent;
     }
 
-    GlyphIcon {
+    SigilNestIcon {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
         size: root.icon-size;

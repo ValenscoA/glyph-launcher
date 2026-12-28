@@ -10,7 +10,7 @@ const MAX_SCAN_DEPTH: usize = 4;
 const MAX_CANDIDATES: usize = 256;
 
 pub fn module() -> Result<Module, ContextError> {
-    let mut m = Module::with_crate_item("glyph", ["platform"])?;
+    let mut m = Module::with_crate_item("sigilnest", ["platform"])?;
     m.function("java_candidates", java_candidates).build()?;
     m.function("path_separator", path_separator).build()?;
     m.function("now_unix", now_unix).build()?;
@@ -96,7 +96,7 @@ fn java_candidates() -> Vec<String> {
     };
     let mut candidates = Vec::new();
 
-    for env_name in ["GLYPH_JAVA_HOME", "JAVA_HOME"] {
+    for env_name in ["SIGILNEST_JAVA_HOME", "GLYPH_JAVA_HOME", "JAVA_HOME"] {
         if let Some(home) = env::var_os(env_name) {
             push_if_file(&mut candidates, PathBuf::from(home).join("bin").join(exe));
         }
@@ -134,6 +134,7 @@ fn platform_java_roots() -> Vec<PathBuf> {
                 home.join(".sdkman/candidates/java"),
                 home.join(".asdf/installs/java"),
                 home.join(".local/share/JDKs"),
+                home.join(".local/share/sigilnest/java"),
                 home.join(".local/share/glyph/java"),
             ]);
         }
@@ -362,7 +363,7 @@ mod tests {
 
     #[test]
     fn walks_java_candidates_in_nested_roots() {
-        let root = std::env::temp_dir().join(format!("glyph-platform-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("sigilnest-platform-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let exe = if cfg!(target_os = "windows") {
             "java.exe"

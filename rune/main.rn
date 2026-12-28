@@ -12,12 +12,13 @@ mod loader;
 mod launch_flow;
 mod manifest;
 mod metadata;
+mod migration;
 mod remote;
 mod rules;
 mod selftest;
 mod util;
 
-use glyph::log;
+use sigilnest::log;
 
 fn extract_data_dir(args, default_dir) {
     let forwarded = [];

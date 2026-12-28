@@ -2,14 +2,14 @@ use crate::config;
 use crate::instance;
 use crate::remote;
 use crate::util;
-use glyph::archive;
-use glyph::crypto;
-use glyph::fs;
-use glyph::log;
-use glyph::net;
-use glyph::platform;
-use glyph::process;
-use glyph::ui;
+use sigilnest::archive;
+use sigilnest::crypto;
+use sigilnest::fs;
+use sigilnest::log;
+use sigilnest::net;
+use sigilnest::platform;
+use sigilnest::process;
+use sigilnest::ui;
 
 fn max_archive_bytes() {
     2 * 1024 * 1024 * 1024
@@ -279,7 +279,7 @@ fn parse_adoptium_entry(entry, expected_major, expected_os, expected_arch) {
     let link = util::req_str(package.clone(), "link")?;
     validate_url(link.clone(), "Adoptium package link")?;
     let name = util::req_str(package.clone(), "name")?;
-    let name_valid = glyph::util::regex_is_match("^[A-Za-z0-9._+-]+$", name.clone())?;
+    let name_valid = sigilnest::util::regex_is_match("^[A-Za-z0-9._+-]+$", name.clone())?;
     if !name_valid || name.len() > 255 || name.contains("..") {
         return Err(`unsafe Adoptium package name '${name}'`);
     }
@@ -501,7 +501,11 @@ pub fn inspect_managed_home(root, expected_major) {
         info["reason"] = "runtime directory is missing or is a symbolic link";
         return Ok(info);
     }
-    let marker_path = fs::join_path(root.clone(), ".glyph-java.json");
+    let marker_path = if fs::is_file(fs::join_path(root.clone(), ".sigilnest-java.json")) {
+        fs::join_path(root.clone(), ".sigilnest-java.json")
+    } else {
+        fs::join_path(root.clone(), ".glyph-java.json")
+    };
     if !fs::is_file(marker_path.clone()) {
         info["reason"] = "runtime marker is missing";
         return Ok(info);
@@ -824,9 +828,9 @@ pub async fn resolve_for(required_major, override_path, config, env) {
         }
     }
     if required_major <= 0 {
-        return Err("no Java runtime found; install a JDK or run 'glyph java install <major>'");
+        return Err("no Java runtime found; install a JDK or run 'sigilnest java install <major>'");
     }
-    Err(`no compatible Java runtime found: version metadata requires Java ${required_major} or newer; detected majors: ${summarize_majors(discovered)}; run 'glyph java install ${required_major}' or pass --java <path>`)
+    Err(`no compatible Java runtime found: version metadata requires Java ${required_major} or newer; detected majors: ${summarize_majors(discovered)}; run 'sigilnest java install ${required_major}' or pass --java <path>`)
 }
 
 pub fn describe(info) {
@@ -1063,7 +1067,7 @@ async fn install_runtime_work(env, config, major, data_dir, target, work_dir) {
         Ok(value) => value,
         Err(error) => return Err(`cannot serialize Java runtime marker: ${error}`),
     };
-    fs::write_string(fs::join_path(jdk_root.clone(), ".glyph-java.json"), marker_text)?;
+    fs::write_string(fs::join_path(jdk_root.clone(), ".sigilnest-java.json"), marker_text)?;
 
     let java_root = managed_root(data_dir.clone());
     let id = platform::random_uuid_v4()?;
@@ -1106,7 +1110,7 @@ pub async fn repair_runtime(env, config, major) {
     let data_dir = config::prepare_data_dir(env["data_dir"])?;
     let target = managed_runtime_path(data_dir.clone(), major)?;
     if !fs::is_dir(target.clone()) {
-        return Err(`managed Java ${major} runtime is not installed; run 'glyph java install ${major}'`);
+        return Err(`managed Java ${major} runtime is not installed; run 'sigilnest java install ${major}'`);
     }
     let current = managed_runtime_info(target, major).await?;
     if current["healthy"] == true {
@@ -1132,7 +1136,7 @@ pub fn managed_major_from_path(data_dir, path) {
     }
     let root = managed_root(data_dir);
     if !fs::is_dir(root.clone()) {
-        return Err("selected Java runtime is not managed by Glyph");
+        return Err("selected Java runtime is not managed by SigilNest");
     }
     for entry in fs::list_dir(root)? {
         if fs::is_symlink(entry.clone()) || !fs::is_dir(entry.clone()) {
@@ -1146,7 +1150,7 @@ pub fn managed_major_from_path(data_dir, path) {
             return parse_major_arg(name);
         }
     }
-    Err("selected Java runtime is not managed by Glyph")
+    Err("selected Java runtime is not managed by SigilNest")
 }
 
 pub async fn remove_runtime(env, major) {

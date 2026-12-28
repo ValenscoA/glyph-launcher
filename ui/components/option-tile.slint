@@ -1,6 +1,6 @@
 // Selectable option tile for appearance and theme choices. GPL-3.0-only.
 import { Theme } from "../theme.slint";
-import { GlyphIcon } from "icon.slint";
+import { SigilNestIcon } from "icon.slint";
 
 export component OptionTile inherits Rectangle {
     in property <string> label;
@@ -73,7 +73,7 @@ export component OptionTile inherits Rectangle {
         alignment: start;
         cross-axis-alignment: start;
 
-        GlyphIcon {
+        SigilNestIcon {
             size: 21px;
             name: root.icon;
             tint: root.selected ? Theme.accent : Theme.text-muted;
@@ -105,7 +105,7 @@ export component OptionTile inherits Rectangle {
         border-radius: 9px;
         background: Theme.accent;
 
-        GlyphIcon {
+        SigilNestIcon {
             x: 1.5px;
             y: 1.5px;
             size: 14px;

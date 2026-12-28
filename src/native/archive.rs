@@ -12,7 +12,7 @@ const MAX_ENTRIES: usize = 20_000;
 const MAX_TOTAL_UNCOMPRESSED: u64 = 1024 * 1024 * 1024;
 
 pub fn module() -> Result<Module, ContextError> {
-    let mut m = Module::with_crate_item("glyph", ["archive"])?;
+    let mut m = Module::with_crate_item("sigilnest", ["archive"])?;
     m.function("extract_zip", extract_zip).build()?;
     m.function("extract_tar_gz", extract_tar_gz).build()?;
     m.function("read_zip_text", read_zip_text).build()?;
@@ -536,7 +536,7 @@ mod tests {
 
     #[test]
     fn extracts_files_and_honors_excludes() {
-        let root = std::env::temp_dir().join(format!("glyph-archive-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("sigilnest-archive-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         let archive_path = root.join("natives.jar");
@@ -570,7 +570,7 @@ mod tests {
     #[test]
     fn rejects_symlink_entries() {
         let root =
-            std::env::temp_dir().join(format!("glyph-archive-symlink-{}", std::process::id()));
+            std::env::temp_dir().join(format!("sigilnest-archive-symlink-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         let archive_path = root.join("symlink.zip");
@@ -596,7 +596,7 @@ mod tests {
     #[test]
     fn rejects_existing_destination_files_without_overwriting() {
         let root =
-            std::env::temp_dir().join(format!("glyph-archive-existing-{}", std::process::id()));
+            std::env::temp_dir().join(format!("sigilnest-archive-existing-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         let archive_path = root.join("existing.zip");
@@ -617,7 +617,8 @@ mod tests {
 
     #[test]
     fn rejects_parent_traversal_entries() {
-        let root = std::env::temp_dir().join(format!("glyph-archive-evil-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("sigilnest-archive-evil-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         let archive_path = root.join("evil.zip");
@@ -667,7 +668,7 @@ mod tests {
     }
 
     fn tar_temp(tag: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("glyph-tar-{tag}-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("sigilnest-tar-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         root
@@ -856,7 +857,8 @@ mod tests {
 
     #[test]
     fn reads_bounded_zip_text_entries() {
-        let root = std::env::temp_dir().join(format!("glyph-archive-text-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("sigilnest-archive-text-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         let archive_path = root.join("text.zip");

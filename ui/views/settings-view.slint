@@ -1,7 +1,7 @@
 // Categorized global settings and account management view. GPL-3.0-only.
 import { Theme } from "../theme.slint";
 import { JavaItem, AccountItem } from "../types.slint";
-import { GlyphIcon } from "../components/icon.slint";
+import { SigilNestIcon } from "../components/icon.slint";
 import { IconButton } from "../components/icon-button.slint";
 import { NavItem } from "../components/nav-item.slint";
 import { TextButton } from "../components/text-button.slint";
@@ -146,13 +146,13 @@ export component SettingsView inherits Rectangle {
                         alignment: center;
 
                         Text {
-                            text: "Glyph " + root.app-version;
+                            text: "SigilNest " + root.app-version;
                             color: Theme.text;
                             font-size: Theme.font-size-body;
                             font-weight: 600;
                         }
                         Text {
-                            text: "Rune-first launcher";
+                            text: "Rune + Rust Minecraft launcher";
                             color: Theme.text-muted;
                             font-size: 12px;
                         }
@@ -474,7 +474,7 @@ export component SettingsView inherits Rectangle {
                                             toggled(v) => { root.appearance-changed(); }
                                         }
                                         Text {
-                                            text: "Draw a subtle original Glyph mark behind the instance library. It never intercepts input.";
+                                            text: "Draw a subtle original SigilNest mark behind the instance library. It never intercepts input.";
                                             color: Theme.text-faint;
                                             font-size: Theme.font-size-caption;
                                             wrap: word-wrap;
@@ -634,7 +634,7 @@ export component SettingsView inherits Rectangle {
                                     spacing: 8px;
                                     cross-axis-alignment: center;
 
-                                    GlyphIcon { size: 14px; name: "check"; tint: Theme.accent; }
+                                    SigilNestIcon { size: 14px; name: "check"; tint: Theme.accent; }
                                     Text {
                                         text: root.probed-java;
                                         color: Theme.text;
@@ -668,7 +668,7 @@ export component SettingsView inherits Rectangle {
 
                             Text { text: "Managed Java Runtimes"; color: Theme.text; font-size: 15px; font-weight: 600; }
                             Text {
-                                text: "Install a verified Eclipse Temurin JDK into Glyph, repair a damaged runtime, or remove one and clear references to it.";
+                                text: "Install a verified Eclipse Temurin JDK into SigilNest, repair a damaged runtime, or remove one and clear references to it.";
                                 color: Theme.text-muted;
                                 font-size: 12px;
                                 wrap: word-wrap;
@@ -928,7 +928,7 @@ export component SettingsView inherits Rectangle {
                                             text <=> root.config-client-id;
                                         }
                                         Text {
-                                            text: "Use your own Entra public client application with Minecraft services approval. Glyph does not bundle or share a client ID. Client ID changes are saved with Save Changes.";
+                                            text: "Use your own Entra public client application with Minecraft services approval. SigilNest does not bundle or share a client ID. Client ID changes are saved with Save Changes.";
                                             color: Theme.text-faint;
                                             font-size: Theme.font-size-caption;
                                             wrap: word-wrap;
@@ -966,7 +966,7 @@ export component SettingsView inherits Rectangle {
                                         Avatar { avatar-size: 54px; muted: true; }
                                         Text { text: "Not signed in"; color: Theme.text; font-size: 16px; font-weight: 600; horizontal-alignment: center; }
                                         Text {
-                                            text: "Sign in with Microsoft when your Entra application and Minecraft API access are approved. You can also run 'glyph login' in a terminal.";
+                                            text: "Sign in with Microsoft when your Entra application and Minecraft API access are approved. You can also run 'sigilnest login' in a terminal.";
                                             color: Theme.text-muted;
                                             font-size: Theme.font-size-body;
                                             horizontal-alignment: center;
@@ -1281,7 +1281,7 @@ export component SettingsView inherits Rectangle {
                                         wrap: word-wrap;
                                     }
                                     Text {
-                                        text: "Global settings are stored as TOML in the Glyph data directory. Secrets are never stored here.";
+                                        text: "Global settings are stored as TOML in the SigilNest data directory. Secrets are never stored here.";
                                         color: Theme.text-faint;
                                         font-size: 12px;
                                         wrap: word-wrap;

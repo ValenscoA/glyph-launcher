@@ -1,6 +1,6 @@
-// Checkbox toggle matching Glyph's refined launcher UI. GPL-3.0-only.
+// Checkbox toggle matching SigilNest's refined launcher UI. GPL-3.0-only.
 import { Theme } from "../theme.slint";
-import { GlyphIcon } from "icon.slint";
+import { SigilNestIcon } from "icon.slint";
 
 export component ToggleCheck inherits Rectangle {
     in property <string> label;
@@ -61,7 +61,7 @@ export component ToggleCheck inherits Rectangle {
         animate background { duration: 120ms; easing: ease-out; }
         animate border-color { duration: 120ms; easing: ease-out; }
 
-        if root.checked : GlyphIcon {
+        if root.checked : SigilNestIcon {
             x: 1.5px;
             y: 1.5px;
             size: root.box-size - 3px;

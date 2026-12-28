@@ -24,7 +24,7 @@ impl TempDir {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let path = env::temp_dir().join(format!("glyph-{tag}-{}-{nonce}", std::process::id()));
+        let path = env::temp_dir().join(format!("sigilnest-{tag}-{}-{nonce}", std::process::id()));
         fs::create_dir_all(&path).unwrap();
         Self { path }
     }
@@ -132,6 +132,13 @@ fn handle_connection(mut stream: TcpStream, routes: &Arc<Mutex<HashMap<String, V
 fn sha1_hex(bytes: &[u8]) -> String {
     let digest = Sha1::digest(bytes);
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn test_keyring_secret_path(dir: &Path, service: &str, account: &str) -> PathBuf {
+    let mut bytes = service.as_bytes().to_vec();
+    bytes.push(0);
+    bytes.extend_from_slice(account.as_bytes());
+    dir.join(format!("{}.secret", sha1_hex(&bytes)))
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -301,7 +308,7 @@ fn fake_jdk(root: &Path) -> PathBuf {
     fs::write(bin.join(exe), b"").unwrap();
     fs::write(
         jdk.join("release"),
-        "IMPLEMENTOR=\"Glyph Tests\"\nJAVA_VERSION=\"17.0.2\"\nOS_ARCH=\"x86_64\"\n",
+        "IMPLEMENTOR=\"SigilNest Tests\"\nJAVA_VERSION=\"17.0.2\"\nOS_ARCH=\"x86_64\"\n",
     )
     .unwrap();
     jdk
@@ -315,10 +322,13 @@ fn fake_jdk_with_script(root: &Path) -> PathBuf {
     let script = r#"#!/bin/sh
 {
   printf 'CWD=%s\n' "$PWD"
-  printf 'TOKEN_ENV=%s\n' "${GLYPH_MINECRAFT_ACCESS_TOKEN:-}"
+  printf 'TOKEN_ENV=%s\n' "${SIGILNEST_MINECRAFT_ACCESS_TOKEN:-}"
+  printf 'LEGACY_TOKEN_ENV=%s\n' "${GLYPH_MINECRAFT_ACCESS_TOKEN:-}"
+  printf 'AUTH_BASE_ENV=%s\n' "${GLYPH_AUTH_TEST_BASE_URL:-}"
+  printf 'KEYRING_ENV=%s\n' "${GLYPH_KEYRING_TEST_DIR:-}"
   printf 'ARG=%s\n' "$@"
-} > "$GLYPH_TEST_CAPTURE"
-exit "${GLYPH_TEST_EXIT:-0}"
+} > "$SIGILNEST_TEST_CAPTURE"
+exit "${SIGILNEST_TEST_EXIT:-0}"
 "#;
     let path = jdk.join("bin/java");
     fs::write(&path, script).unwrap();
@@ -849,47 +859,118 @@ fn write_fixture_config(data_dir: &Path, base_url: &str) {
     .unwrap();
 }
 
-fn run_glyph(
+fn clear_project_env(command: &mut Command, java_home: &Path) {
+    let keys: Vec<std::ffi::OsString> = env::vars_os()
+        .map(|(key, _)| key)
+        .filter(|key| {
+            let text = key.to_string_lossy();
+            text.starts_with("SIGILNEST_") || text.starts_with("GLYPH_")
+        })
+        .collect();
+    for key in keys {
+        command.env_remove(key);
+    }
+    command.env("JAVA_HOME", java_home);
+    command.env("SIGILNEST_LOG", "warn");
+}
+
+fn run_sigilnest(
     data_dir: &Path,
     java_home: &Path,
     args: &[&str],
     extra_env: &[(&str, &str)],
 ) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_glyph"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_sigilnest"));
     command
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .arg("--data-dir")
         .arg(data_dir);
     command.args(args);
-    for name in [
-        "GLYPH_MINECRAFT_ACCESS_TOKEN",
-        "GLYPH_MINECRAFT_UUID",
-        "GLYPH_MINECRAFT_USERNAME",
-        "GLYPH_MINECRAFT_XUID",
-        "GLYPH_MINECRAFT_USER_TYPE",
-        "GLYPH_MINECRAFT_CLIENT_ID",
-    ] {
-        command.env_remove(name);
-    }
-    command.env("JAVA_HOME", java_home);
-    command.env("GLYPH_LOG", "warn");
+    clear_project_env(&mut command, java_home);
     for (key, value) in extra_env {
         command.env(key, value);
     }
-    command.output().expect("run glyph binary")
+    command.output().expect("run sigilnest binary")
 }
 
-fn run_glyph_from_dir(cwd: &Path, data_dir: &Path, java_home: &Path, args: &[&str]) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_glyph"));
+fn run_sigilnest_from_dir(cwd: &Path, data_dir: &Path, java_home: &Path, args: &[&str]) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_sigilnest"));
     command
         .current_dir(cwd)
         .arg("--data-dir")
         .arg(data_dir)
-        .args(args)
-        .env_remove("GLYPH_RUNE_DIR")
-        .env("JAVA_HOME", java_home)
-        .env("GLYPH_LOG", "warn");
-    command.output().expect("run glyph binary from custom cwd")
+        .args(args);
+    clear_project_env(&mut command, java_home);
+    command
+        .output()
+        .expect("run sigilnest binary from custom cwd")
+}
+
+fn run_sigilnest_default(
+    home: &Path,
+    xdg_data: &Path,
+    java_home: &Path,
+    args: &[&str],
+    extra_env: &[(&str, &str)],
+) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_sigilnest"));
+    command.current_dir(env!("CARGO_MANIFEST_DIR")).args(args);
+    clear_project_env(&mut command, java_home);
+    command
+        .env("HOME", home)
+        .env("XDG_DATA_HOME", xdg_data)
+        .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env("XDG_CACHE_HOME", home.join(".cache"));
+    for (key, value) in extra_env {
+        command.env(key, value);
+    }
+    command
+        .output()
+        .expect("run sigilnest binary with default data dir")
+}
+
+#[cfg(target_os = "linux")]
+fn seed_legacy_data_dir(legacy: &Path) {
+    fs::create_dir_all(legacy.join("instances/migrated/minecraft/saves/world")).unwrap();
+    fs::create_dir_all(legacy.join("instances/migrated/minecraft/mods")).unwrap();
+    fs::create_dir_all(legacy.join("cache/avatars")).unwrap();
+    fs::create_dir_all(legacy.join("java/21/legal")).unwrap();
+    fs::create_dir_all(legacy.join("logs")).unwrap();
+    fs::write(legacy.join("config.toml"), "ui_theme = \"dark\"\n").unwrap();
+    fs::write(
+        legacy.join("accounts.json"),
+        "{\"active\":\"\",\"accounts\":[]}\n",
+    )
+    .unwrap();
+    fs::write(
+        legacy.join("instances/migrated/instance.json"),
+        "{\"name\":\"migrated\",\"version_id\":\"1.21.1\"}\n",
+    )
+    .unwrap();
+    fs::write(
+        legacy.join("instances/migrated/minecraft/saves/world/level.dat"),
+        b"world-data",
+    )
+    .unwrap();
+    fs::write(
+        legacy.join("instances/migrated/minecraft/mods/example.jar"),
+        b"mod-data",
+    )
+    .unwrap();
+    fs::write(legacy.join("cache/avatars/avatar.png"), b"avatar").unwrap();
+    fs::write(legacy.join("java/21/.glyph-java.json"), "{\"schema\":1}\n").unwrap();
+    fs::write(legacy.join("java/21/legal/LICENSE"), "license").unwrap();
+    fs::write(legacy.join("logs/latest.log"), "old log\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(
+            legacy.join("accounts.json"),
+            fs::Permissions::from_mode(0o600),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink("../legal/LICENSE", legacy.join("java/21/legal/link")).unwrap();
+    }
 }
 
 fn assert_success(output: &Output, context: &str) {
@@ -1475,30 +1556,382 @@ fn help_version_and_self_test_work() {
     let temp = TempDir::new("basic");
     let jdk = fake_jdk(&temp.path);
 
-    let help = run_glyph(&temp.path.join("data"), &jdk, &["--help"], &[]);
+    let help = run_sigilnest(&temp.path.join("data"), &jdk, &["--help"], &[]);
     assert_success(&help, "help");
     let help_stdout = String::from_utf8_lossy(&help.stdout);
-    assert!(help_stdout.contains("Usage: glyph <command>"));
+    assert!(help_stdout.contains("Usage: sigilnest <command>"));
     assert!(help_stdout.contains("install"));
 
-    let version = run_glyph(&temp.path.join("data"), &jdk, &["version"], &[]);
+    let version = run_sigilnest(&temp.path.join("data"), &jdk, &["version"], &[]);
     assert_success(&version, "version");
-    assert!(String::from_utf8_lossy(&version.stdout).contains("Glyph 0.1.0"));
+    assert!(String::from_utf8_lossy(&version.stdout).contains("SigilNest 0.1.0"));
 
-    let self_test = run_glyph(&temp.path.join("data"), &jdk, &["self-test"], &[]);
+    let self_test = run_sigilnest(&temp.path.join("data"), &jdk, &["self-test"], &[]);
     assert_success(&self_test, "self-test");
     let stdout = String::from_utf8_lossy(&self_test.stdout);
     assert!(stdout.contains("checks passed"), "stdout was: {stdout}");
 
     let config_dir = temp.path.join("config-data");
-    let config_init = run_glyph(&config_dir, &jdk, &["config", "init"], &[]);
+    let config_init = run_sigilnest(&config_dir, &jdk, &["config", "init"], &[]);
     assert_success(&config_init, "config init");
     let config_text = fs::read_to_string(config_dir.join("config.toml")).unwrap();
     assert!(config_text.contains("manifest_url"));
     assert!(config_text.contains("download_concurrency = 16"));
-    let config_show = run_glyph(&config_dir, &jdk, &["config"], &[]);
+    let config_show = run_sigilnest(&config_dir, &jdk, &["config"], &[]);
     assert_success(&config_show, "config show");
     assert!(String::from_utf8_lossy(&config_show.stdout).contains("download_concurrency"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn fresh_default_install_uses_sigilnest_directory() {
+    let temp = TempDir::new("fresh-default");
+    let jdk = fake_jdk(&temp.path);
+    let home = temp.path.join("home");
+    let xdg = temp.path.join("xdg-data");
+    fs::create_dir_all(&home).unwrap();
+
+    let help = run_sigilnest_default(&home, &xdg, &jdk, &["--help"], &[]);
+    assert_success(&help, "fresh default help");
+    let expected = xdg.join("sigilnest");
+    let help_text = String::from_utf8_lossy(&help.stdout);
+    assert!(
+        help_text.contains(&format!("Data directory: {}", expected.display())),
+        "help: {help_text}"
+    );
+    assert!(!xdg.join("glyph").exists());
+
+    let init = run_sigilnest_default(&home, &xdg, &jdk, &["config", "init"], &[]);
+    assert_success(&init, "fresh default config init");
+    assert!(expected.join("config.toml").is_file());
+    assert!(!xdg.join("glyph").exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn legacy_default_install_migrates_preserving_data_and_permissions() {
+    let temp = TempDir::new("legacy-migrate");
+    let jdk = fake_jdk(&temp.path);
+    let home = temp.path.join("home");
+    let xdg = temp.path.join("xdg-data");
+    fs::create_dir_all(&home).unwrap();
+    let legacy = xdg.join("glyph");
+    let current = xdg.join("sigilnest");
+    seed_legacy_data_dir(&legacy);
+    let unrelated = xdg.join("glyph-unrelated");
+    fs::create_dir_all(&unrelated).unwrap();
+    fs::write(unrelated.join("keep.txt"), "unrelated").unwrap();
+
+    let help = run_sigilnest_default(&home, &xdg, &jdk, &["--help"], &[]);
+    assert_success(&help, "legacy migration help");
+    let help_text = String::from_utf8_lossy(&help.stdout);
+    assert!(
+        help_text.contains(&format!("Data directory: {}", current.display())),
+        "help: {help_text}"
+    );
+    assert!(!legacy.exists(), "legacy directory should be renamed");
+    assert_eq!(
+        fs::read_to_string(current.join("config.toml")).unwrap(),
+        "ui_theme = \"dark\"\n"
+    );
+    assert_eq!(
+        fs::read(current.join("instances/migrated/minecraft/saves/world/level.dat")).unwrap(),
+        b"world-data"
+    );
+    assert_eq!(
+        fs::read(current.join("instances/migrated/minecraft/mods/example.jar")).unwrap(),
+        b"mod-data"
+    );
+    assert_eq!(
+        fs::read(current.join("cache/avatars/avatar.png")).unwrap(),
+        b"avatar"
+    );
+    assert_eq!(
+        fs::read_to_string(current.join("logs/latest.log")).unwrap(),
+        "old log\n"
+    );
+    assert!(
+        current.join("java/21/.glyph-java.json").is_file(),
+        "legacy managed Java marker must move with the data directory"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(current.join("accounts.json"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
+        assert_eq!(
+            fs::read_link(current.join("java/21/legal/link")).unwrap(),
+            PathBuf::from("../legal/LICENSE")
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(unrelated.join("keep.txt")).unwrap(),
+        "unrelated"
+    );
+    assert!(!xdg.join("sigilnest/unrelated").exists());
+
+    // Repeated startup after migration is stable.
+    let repeat = run_sigilnest_default(&home, &xdg, &jdk, &["--help"], &[]);
+    assert_success(&repeat, "repeated startup after migration");
+    assert_eq!(
+        fs::read_to_string(current.join("config.toml")).unwrap(),
+        "ui_theme = \"dark\"\n"
+    );
+    assert!(!legacy.exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn migration_rewrites_stored_java_paths_and_shortcuts() {
+    let temp = TempDir::new("migrate-paths");
+    let jdk = fake_jdk(&temp.path);
+    let home = temp.path.join("home");
+    let xdg = temp.path.join("xdg-data");
+    fs::create_dir_all(&home).unwrap();
+    let legacy = xdg.join("glyph");
+    let current = xdg.join("sigilnest");
+    seed_legacy_data_dir(&legacy);
+    let old_java = legacy.join("java/21/bin/java");
+    fs::create_dir_all(old_java.parent().unwrap()).unwrap();
+    fs::write(&old_java, b"fake-java").unwrap();
+    fs::write(
+        legacy.join("config.toml"),
+        format!(
+            "ui_theme = \"dark\"\njava_path = \"{}\"\n",
+            old_java.display()
+        ),
+    )
+    .unwrap();
+    fs::write(
+        legacy.join("instances/migrated/instance.json"),
+        serde_json::to_vec(&json!({
+            "schema": 1,
+            "name": "migrated",
+            "version_id": "1.21.1",
+            "java_path": old_java.to_string_lossy(),
+            "java_major": 21
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    fs::create_dir_all(legacy.join("shortcuts")).unwrap();
+    let shortcut_path = legacy.join("shortcuts/migrated.desktop");
+    fs::write(
+        &shortcut_path,
+        format!(
+            "[Desktop Entry]\nType=Application\nVersion=1.0\nName=Glyph - migrated\nComment=Launch migrated with Glyph\nExec=\"/opt/sigilnest\" --data-dir \"{}\" launch \"migrated\"\nTerminal=false\nCategories=Game;\n",
+            legacy.display()
+        ),
+    )
+    .unwrap();
+    let stale_java = legacy.join("java/99/bin/java");
+
+    let help = run_sigilnest_default(&home, &xdg, &jdk, &["--help"], &[]);
+    assert_success(&help, "migration path rewrite help");
+    assert!(!legacy.exists());
+    let new_java = current.join("java/21/bin/java");
+    assert_eq!(fs::read(&new_java).unwrap(), b"fake-java");
+    let config_text = fs::read_to_string(current.join("config.toml")).unwrap();
+    assert!(
+        config_text.contains(&new_java.display().to_string()),
+        "config java_path should be rewritten: {config_text}"
+    );
+    assert!(!config_text.contains(&legacy.display().to_string()));
+    let instance: Value = serde_json::from_slice(
+        &fs::read(current.join("instances/migrated/instance.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(instance["java_path"], new_java.to_string_lossy().as_ref());
+    assert_eq!(instance["version_id"], "1.21.1");
+    let shortcut = fs::read_to_string(current.join("shortcuts/migrated.desktop")).unwrap();
+    assert!(shortcut.contains("Name=SigilNest - migrated"), "{shortcut}");
+    assert!(
+        shortcut.contains("Comment=Launch migrated with SigilNest"),
+        "{shortcut}"
+    );
+    assert!(
+        shortcut.contains(&current.display().to_string()),
+        "shortcut data dir should be rewritten: {shortcut}"
+    );
+    assert!(!shortcut.contains(&legacy.display().to_string()));
+    assert!(
+        !current.join(".sigilnest-migration.json").exists(),
+        "migration marker must be removed after path rewrite"
+    );
+    assert!(!stale_java.exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn both_default_directories_present_are_not_overwritten() {
+    let temp = TempDir::new("both-defaults");
+    let jdk = fake_jdk(&temp.path);
+    let home = temp.path.join("home");
+    let xdg = temp.path.join("xdg-data");
+    fs::create_dir_all(&home).unwrap();
+    let legacy = xdg.join("glyph");
+    let current = xdg.join("sigilnest");
+    seed_legacy_data_dir(&legacy);
+    fs::create_dir_all(&current).unwrap();
+    fs::write(current.join("current-marker.txt"), "new-install").unwrap();
+
+    let help = run_sigilnest_default(&home, &xdg, &jdk, &["--help"], &[]);
+    assert_success(&help, "both present help");
+    assert!(String::from_utf8_lossy(&help.stdout)
+        .contains(&format!("Data directory: {}", current.display())));
+    assert_eq!(
+        fs::read_to_string(current.join("current-marker.txt")).unwrap(),
+        "new-install"
+    );
+    assert!(legacy.join("config.toml").is_file());
+    assert!(!current.join("config.toml").exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn interrupted_migration_is_recovered_and_idempotent() {
+    let temp = TempDir::new("interrupted-migration");
+    let jdk = fake_jdk(&temp.path);
+    let home = temp.path.join("home");
+    let xdg = temp.path.join("xdg-data");
+    fs::create_dir_all(&home).unwrap();
+    let legacy = xdg.join("glyph");
+    let current = xdg.join("sigilnest");
+    seed_legacy_data_dir(&legacy);
+    let stale_staging = xdg.join(".sigilnest-migrating-interrupted");
+    fs::create_dir_all(stale_staging.join("partial")).unwrap();
+    fs::write(stale_staging.join("partial/file"), "partial").unwrap();
+    fs::write(xdg.join(".sigilnest-migration.lock"), "pid=999999\n").unwrap();
+
+    let help = run_sigilnest_default(&home, &xdg, &jdk, &["--help"], &[]);
+    assert_success(&help, "recover interrupted migration");
+    assert!(!stale_staging.exists(), "stale staging must be cleaned");
+    assert!(!legacy.exists());
+    assert_eq!(
+        fs::read_to_string(current.join("config.toml")).unwrap(),
+        "ui_theme = \"dark\"\n"
+    );
+    assert!(
+        fs::metadata(xdg.join(".sigilnest-migration.lock")).is_ok(),
+        "lock file is left in place after crash-safe locking"
+    );
+
+    let repeat = run_sigilnest_default(&home, &xdg, &jdk, &["--help"], &[]);
+    assert_success(&repeat, "idempotent repeated startup");
+    assert!(!legacy.exists());
+    assert!(current.join("config.toml").is_file());
+}
+
+#[cfg(all(target_os = "linux", unix))]
+#[test]
+fn failed_migration_preserves_legacy_data_and_can_retry() {
+    let temp = TempDir::new("failed-migration");
+    let jdk = fake_jdk(&temp.path);
+    let home = temp.path.join("home");
+    let xdg = temp.path.join("xdg-data");
+    fs::create_dir_all(&home).unwrap();
+    let legacy = xdg.join("glyph");
+    let current = xdg.join("sigilnest");
+    seed_legacy_data_dir(&legacy);
+    std::os::unix::fs::symlink("/etc/passwd", legacy.join("escape")).unwrap();
+
+    let failed = run_sigilnest_default(&home, &xdg, &jdk, &["--help"], &[]);
+    assert_eq!(failed.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&failed.stderr);
+    assert!(
+        stderr.contains("symlink"),
+        "expected unsafe symlink error, got: {stderr}"
+    );
+    assert!(legacy.join("config.toml").is_file());
+    assert!(legacy.join("escape").symlink_metadata().is_ok());
+    assert!(!current.exists());
+    assert!(fs::read_dir(&xdg).unwrap().all(|entry| !entry
+        .unwrap()
+        .file_name()
+        .to_string_lossy()
+        .starts_with(".sigilnest-migrating-")));
+
+    fs::remove_file(legacy.join("escape")).unwrap();
+    let recovered = run_sigilnest_default(&home, &xdg, &jdk, &["--help"], &[]);
+    assert_success(&recovered, "retry after failed migration");
+    assert!(!legacy.exists());
+    assert_eq!(
+        fs::read_to_string(current.join("config.toml")).unwrap(),
+        "ui_theme = \"dark\"\n"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn explicit_data_dir_and_environment_overrides_skip_migration_and_new_wins() {
+    let temp = TempDir::new("override-migration");
+    let jdk = fake_jdk(&temp.path);
+    let home = temp.path.join("home");
+    let xdg = temp.path.join("xdg-data");
+    fs::create_dir_all(&home).unwrap();
+    let legacy = xdg.join("glyph");
+    let current = xdg.join("sigilnest");
+    seed_legacy_data_dir(&legacy);
+    let custom = temp.path.join("custom-data");
+
+    let explicit = run_sigilnest_default(
+        &home,
+        &xdg,
+        &jdk,
+        &["--data-dir", custom.to_str().unwrap(), "--help"],
+        &[],
+    );
+    assert_success(&explicit, "explicit --data-dir");
+    assert!(String::from_utf8_lossy(&explicit.stdout)
+        .contains(&format!("Data directory: {}", custom.display())));
+    assert!(legacy.join("config.toml").is_file());
+    assert!(!current.exists());
+    let init = run_sigilnest_default(
+        &home,
+        &xdg,
+        &jdk,
+        &["--data-dir", custom.to_str().unwrap(), "config", "init"],
+        &[],
+    );
+    assert_success(&init, "explicit --data-dir config init");
+    assert!(custom.join("config.toml").is_file());
+    assert!(!current.exists());
+
+    let new_override = temp.path.join("new-env-data");
+    let legacy_override = temp.path.join("legacy-env-data");
+    let precedence = run_sigilnest_default(
+        &home,
+        &xdg,
+        &jdk,
+        &["--help"],
+        &[
+            ("SIGILNEST_DATA_DIR", new_override.to_str().unwrap()),
+            ("GLYPH_DATA_DIR", legacy_override.to_str().unwrap()),
+        ],
+    );
+    assert_success(&precedence, "new env precedence");
+    assert!(String::from_utf8_lossy(&precedence.stdout)
+        .contains(&format!("Data directory: {}", new_override.display())));
+    assert!(!legacy_override.exists());
+    assert!(!current.exists());
+    assert!(legacy.join("config.toml").is_file());
+
+    let legacy_env = run_sigilnest_default(
+        &home,
+        &xdg,
+        &jdk,
+        &["--help"],
+        &[("GLYPH_DATA_DIR", legacy_override.to_str().unwrap())],
+    );
+    assert_success(&legacy_env, "legacy env fallback");
+    assert!(String::from_utf8_lossy(&legacy_env.stdout)
+        .contains(&format!("Data directory: {}", legacy_override.display())));
+    assert!(!current.exists());
+    assert!(legacy.join("config.toml").is_file());
 }
 
 #[test]
@@ -1520,7 +1953,7 @@ fn fixture_install_verify_plan_and_tamper_recovery() {
 
     write_fixture_config(&data_dir, &server.base_url);
 
-    let install = run_glyph(
+    let install = run_sigilnest(
         &data_dir,
         &jdk,
         &["install", "test-release", "--instance", "fixture"],
@@ -1571,16 +2004,22 @@ fn fixture_install_verify_plan_and_tamper_recovery() {
     );
     assert!(!instance_dir.join("natives/META-INF/MANIFEST.MF").exists());
 
-    let verify = run_glyph(&data_dir, &jdk, &["verify", "fixture"], &[]);
+    let verify = run_sigilnest(&data_dir, &jdk, &["verify", "fixture"], &[]);
     assert_success(&verify, "verify");
     assert!(String::from_utf8_lossy(&verify.stdout).contains("Verified 7 / 7 managed file(s)."));
 
     let session_env = [
-        ("GLYPH_MINECRAFT_ACCESS_TOKEN", "super-secret-token-value"),
-        ("GLYPH_MINECRAFT_UUID", "0123456789abcdef0123456789abcdef"),
-        ("GLYPH_MINECRAFT_USERNAME", "FixturePlayer"),
+        (
+            "SIGILNEST_MINECRAFT_ACCESS_TOKEN",
+            "super-secret-token-value",
+        ),
+        (
+            "SIGILNEST_MINECRAFT_UUID",
+            "0123456789abcdef0123456789abcdef",
+        ),
+        ("SIGILNEST_MINECRAFT_USERNAME", "FixturePlayer"),
     ];
-    let plan = run_glyph(
+    let plan = run_sigilnest(
         &data_dir,
         &jdk,
         &["plan", "fixture", "--width", "800", "--height", "600"],
@@ -1599,7 +2038,7 @@ fn fixture_install_verify_plan_and_tamper_recovery() {
     assert!(!plan_stdout.contains("super-secret-token-value"));
     assert!(!plan_stderr.contains("super-secret-token-value"));
 
-    let launch_without_session = run_glyph(&data_dir, &jdk, &["launch", "fixture"], &[]);
+    let launch_without_session = run_sigilnest(&data_dir, &jdk, &["launch", "fixture"], &[]);
     assert_eq!(launch_without_session.status.code(), Some(1));
     let launch_stderr = String::from_utf8_lossy(&launch_without_session.stderr);
     assert!(
@@ -1609,7 +2048,7 @@ fn fixture_install_verify_plan_and_tamper_recovery() {
 
     // Tamper with an asset and confirm verify/plan catch it, then reinstall repairs it.
     fs::write(&object_one, b"corrupted").unwrap();
-    let verify_bad = run_glyph(&data_dir, &jdk, &["verify", "fixture"], &[]);
+    let verify_bad = run_sigilnest(&data_dir, &jdk, &["verify", "fixture"], &[]);
     assert_eq!(verify_bad.status.code(), Some(1));
     let verify_bad_stdout = String::from_utf8_lossy(&verify_bad.stdout);
     assert!(
@@ -1617,18 +2056,18 @@ fn fixture_install_verify_plan_and_tamper_recovery() {
         "stdout: {verify_bad_stdout}"
     );
 
-    let plan_bad = run_glyph(&data_dir, &jdk, &["plan", "fixture"], &[]);
+    let plan_bad = run_sigilnest(&data_dir, &jdk, &["plan", "fixture"], &[]);
     assert_eq!(plan_bad.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&plan_bad.stderr).contains("missing or mismatched files"));
 
-    let reinstall = run_glyph(
+    let reinstall = run_sigilnest(
         &data_dir,
         &jdk,
         &["install", "test-release", "--instance", "fixture"],
         &[],
     );
     assert_success(&reinstall, "reinstall");
-    let verify_fixed = run_glyph(&data_dir, &jdk, &["verify", "fixture"], &[]);
+    let verify_fixed = run_sigilnest(&data_dir, &jdk, &["verify", "fixture"], &[]);
     assert_success(&verify_fixed, "verify after reinstall");
     assert_eq!(fs::read(&object_one).unwrap(), b"abc");
 }
@@ -1641,7 +2080,7 @@ fn cwd_rune_script_is_not_loaded() {
     fs::create_dir_all(cwd.join("rune")).unwrap();
     fs::write(
         cwd.join("rune/main.rn"),
-        r#"use glyph::fs;
+        r#"use sigilnest::fs;
 
 pub async fn main(args, data_dir, launcher_version, launcher_name, mc_os, mc_arch, os_version) {
     let _ = fs::write_string("HOSTILE_RUNE_MARKER", "executed");
@@ -1652,9 +2091,9 @@ pub async fn main(args, data_dir, launcher_version, launcher_name, mc_os, mc_arc
     .unwrap();
 
     let data_dir = temp.path.join("data");
-    let output = run_glyph_from_dir(&cwd, &data_dir, &jdk, &["version"]);
+    let output = run_sigilnest_from_dir(&cwd, &data_dir, &jdk, &["version"]);
     assert_success(&output, "version from untrusted cwd");
-    assert!(String::from_utf8_lossy(&output.stdout).contains("Glyph 0.1.0"));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("SigilNest 0.1.0"));
     assert!(
         !cwd.join("HOSTILE_RUNE_MARKER").exists(),
         "cwd/rune/main.rn must not be executed"
@@ -1674,7 +2113,7 @@ fn tampered_version_cache_is_rejected_and_refetched() {
     let mut server = FixtureServer::start(listener, routes);
     write_fixture_config(&data_dir, &server.base_url);
 
-    let install = run_glyph(
+    let install = run_sigilnest(
         &data_dir,
         &jdk,
         &["install", "test-release", "--instance", "fixture"],
@@ -1690,7 +2129,7 @@ fn tampered_version_cache_is_rejected_and_refetched() {
     let tampered_bytes = serde_json::to_vec(&tampered).unwrap();
 
     fs::write(&cache, &tampered_bytes).unwrap();
-    let repaired_plan = run_glyph(&data_dir, &jdk, &["plan", "fixture"], &[]);
+    let repaired_plan = run_sigilnest(&data_dir, &jdk, &["plan", "fixture"], &[]);
     assert_success(&repaired_plan, "plan with tampered cache and live server");
     let repaired_stdout = String::from_utf8_lossy(&repaired_plan.stdout);
     assert!(repaired_stdout.contains("com.example.Main"));
@@ -1701,7 +2140,7 @@ fn tampered_version_cache_is_rejected_and_refetched() {
 
     fs::write(&cache, &tampered_bytes).unwrap();
     server.stop();
-    let offline_plan = run_glyph(&data_dir, &jdk, &["plan", "fixture"], &[]);
+    let offline_plan = run_sigilnest(&data_dir, &jdk, &["plan", "fixture"], &[]);
     assert_eq!(offline_plan.status.code(), Some(1));
     let offline_all = format!(
         "{}\n{}",
@@ -1724,7 +2163,7 @@ fn modern_reinstall_preserves_natives_and_recovers_interrupted_swap() {
     let server = FixtureServer::start(listener, routes);
     write_fixture_config(&data_dir, &server.base_url);
 
-    let install = run_glyph(
+    let install = run_sigilnest(
         &data_dir,
         &jdk,
         &["install", "test-release", "--instance", "modern"],
@@ -1741,7 +2180,7 @@ fn modern_reinstall_preserves_natives_and_recovers_interrupted_swap() {
 
     // Simulate a crash between moving old natives aside and installing new ones.
     fs::rename(&natives, data_dir.join("instances/modern/natives.old")).unwrap();
-    let recovered = run_glyph(
+    let recovered = run_sigilnest(
         &data_dir,
         &jdk,
         &["install", "test-release", "--instance", "modern"],
@@ -1755,7 +2194,7 @@ fn modern_reinstall_preserves_natives_and_recovers_interrupted_swap() {
     );
     assert!(!data_dir.join("instances/modern/natives.old").exists());
 
-    let reinstall = run_glyph(
+    let reinstall = run_sigilnest(
         &data_dir,
         &jdk,
         &["install", "test-release", "--instance", "modern"],
@@ -1781,7 +2220,7 @@ fn failed_native_extraction_preserves_previous_natives() {
     let (good_routes, _) = build_fixture(&good_base, good_jar);
     let good_server = FixtureServer::start(good_listener, good_routes);
     write_fixture_config(&data_dir, &good_server.base_url);
-    let install = run_glyph(
+    let install = run_sigilnest(
         &data_dir,
         &jdk,
         &["install", "test-release", "--instance", "fixture"],
@@ -1800,7 +2239,7 @@ fn failed_native_extraction_preserves_previous_natives() {
     let bad_server = FixtureServer::start(bad_listener, bad_routes);
     write_fixture_config(&data_dir, &bad_server.base_url);
 
-    let broken = run_glyph(
+    let broken = run_sigilnest(
         &data_dir,
         &jdk,
         &[
@@ -1840,7 +2279,7 @@ fn java_probe_rejects_failing_candidate() {
     permissions.set_mode(0o755);
     fs::set_permissions(&java, permissions).unwrap();
 
-    let output = run_glyph(
+    let output = run_sigilnest(
         &temp.path.join("data"),
         &jdk,
         &["java", "--java", java.to_str().unwrap()],
@@ -1860,18 +2299,18 @@ fn auth_login_accounts_selection_and_logout() {
     let jdk = fake_jdk(&temp.path);
     let server = AuthMockServer::start();
     let auth_env = [
-        ("GLYPH_AUTH_TEST_BASE_URL", server.base_url.as_str()),
-        ("GLYPH_KEYRING_TEST_DIR", keyring_str),
-        ("GLYPH_MICROSOFT_CLIENT_ID", TEST_CLIENT_ID),
+        ("SIGILNEST_AUTH_TEST_BASE_URL", server.base_url.as_str()),
+        ("SIGILNEST_KEYRING_TEST_DIR", keyring_str),
+        ("SIGILNEST_MICROSOFT_CLIENT_ID", TEST_CLIENT_ID),
     ];
 
-    let no_client = run_glyph(
+    let no_client = run_sigilnest(
         &data_dir,
         &jdk,
         &["login"],
         &[
-            ("GLYPH_AUTH_TEST_BASE_URL", server.base_url.as_str()),
-            ("GLYPH_KEYRING_TEST_DIR", keyring_str),
+            ("SIGILNEST_AUTH_TEST_BASE_URL", server.base_url.as_str()),
+            ("SIGILNEST_KEYRING_TEST_DIR", keyring_str),
         ],
     );
     assert_eq!(no_client.status.code(), Some(1));
@@ -1879,7 +2318,7 @@ fn auth_login_accounts_selection_and_logout() {
     assert!(no_client_stderr.contains("No Microsoft client ID is configured"));
 
     server.set_decline_device(true);
-    let declined = run_glyph(&data_dir, &jdk, &["login"], &auth_env);
+    let declined = run_sigilnest(&data_dir, &jdk, &["login"], &auth_env);
     assert_eq!(declined.status.code(), Some(1));
     let declined_stderr = String::from_utf8_lossy(&declined.stderr);
     assert!(
@@ -1890,7 +2329,7 @@ fn auth_login_accounts_selection_and_logout() {
     assert_eq!(count_files(&keyring_dir), 0);
     server.set_decline_device(false);
 
-    let login = run_glyph(&data_dir, &jdk, &["login"], &auth_env);
+    let login = run_sigilnest(&data_dir, &jdk, &["login"], &auth_env);
     assert_success(&login, "first login");
     let login_all = format!(
         "{}\n{}",
@@ -1914,7 +2353,7 @@ fn auth_login_accounts_selection_and_logout() {
         "login should cache the profile skin"
     );
     assert_eq!(fs::read(&cached_avatar).unwrap(), test_skin_png());
-    let state = run_glyph(
+    let state = run_sigilnest(
         &data_dir,
         &jdk,
         &["gui-dispatch", &json!({"action": "state"}).to_string()],
@@ -1933,7 +2372,7 @@ fn auth_login_accounts_selection_and_logout() {
         .unwrap_or("")
         .ends_with("0123456789abcdef0123456789abcdef.png"));
     let avatar_request = json!({"action": "avatar_cache", "refresh": true}).to_string();
-    let avatar_output = run_glyph(
+    let avatar_output = run_sigilnest(
         &data_dir,
         &jdk,
         &["gui-dispatch", &avatar_request],
@@ -1966,7 +2405,7 @@ fn auth_login_accounts_selection_and_logout() {
     assert!(keyring_text.contains("ms-refresh-secret"));
     assert!(keyring_text.contains("mc-access-secret"));
 
-    let list = run_glyph(&data_dir, &jdk, &["accounts"], &auth_env);
+    let list = run_sigilnest(&data_dir, &jdk, &["accounts"], &auth_env);
     assert_success(&list, "accounts list");
     let list_stdout = String::from_utf8_lossy(&list.stdout);
     assert!(list_stdout.contains("*"));
@@ -1980,7 +2419,7 @@ fn auth_login_accounts_selection_and_logout() {
         "9876543210",
     );
     server.set_disable_primary_login(true);
-    let login_second = run_glyph(&data_dir, &jdk, &["login"], &auth_env);
+    let login_second = run_sigilnest(&data_dir, &jdk, &["login"], &auth_env);
     assert_success(&login_second, "second login");
     assert_eq!(count_files(&keyring_dir), 2);
     let store: Value =
@@ -1988,14 +2427,14 @@ fn auth_login_accounts_selection_and_logout() {
     assert_eq!(store["accounts"].as_array().unwrap().len(), 2);
     assert_eq!(store["active"], "fedcba9876543210fedcba9876543210");
 
-    let list_two = run_glyph(&data_dir, &jdk, &["account", "list"], &auth_env);
+    let list_two = run_sigilnest(&data_dir, &jdk, &["account", "list"], &auth_env);
     assert_success(&list_two, "account alias list");
     let list_two_stdout = String::from_utf8_lossy(&list_two.stdout);
     assert!(list_two_stdout.contains("*"));
     assert!(list_two_stdout.contains("SecondPlayer"));
     assert!(list_two_stdout.contains("AuthPlayer"));
 
-    let select = run_glyph(
+    let select = run_sigilnest(
         &data_dir,
         &jdk,
         &["accounts", "select", "AuthPlayer"],
@@ -2006,7 +2445,7 @@ fn auth_login_accounts_selection_and_logout() {
         serde_json::from_str(&fs::read_to_string(data_dir.join("accounts.json")).unwrap()).unwrap();
     assert_eq!(store["active"], "0123456789abcdef0123456789abcdef");
 
-    let logout = run_glyph(&data_dir, &jdk, &["logout"], &auth_env);
+    let logout = run_sigilnest(&data_dir, &jdk, &["logout"], &auth_env);
     assert_success(&logout, "logout active");
     let store: Value =
         serde_json::from_str(&fs::read_to_string(data_dir.join("accounts.json")).unwrap()).unwrap();
@@ -2014,7 +2453,7 @@ fn auth_login_accounts_selection_and_logout() {
     assert_eq!(store["active"], "fedcba9876543210fedcba9876543210");
     assert_eq!(count_files(&keyring_dir), 1);
 
-    let logout_all = run_glyph(&data_dir, &jdk, &["logout", "--all"], &auth_env);
+    let logout_all = run_sigilnest(&data_dir, &jdk, &["logout", "--all"], &auth_env);
     assert_success(&logout_all, "logout all");
     let store: Value =
         serde_json::from_str(&fs::read_to_string(data_dir.join("accounts.json")).unwrap()).unwrap();
@@ -2023,7 +2462,7 @@ fn auth_login_accounts_selection_and_logout() {
     assert_eq!(count_files(&keyring_dir), 0);
 
     server.set_profile("", "", "");
-    let no_profile = run_glyph(&data_dir, &jdk, &["login"], &auth_env);
+    let no_profile = run_sigilnest(&data_dir, &jdk, &["login"], &auth_env);
     assert_eq!(no_profile.status.code(), Some(1));
     let no_profile_stderr = String::from_utf8_lossy(&no_profile.stderr);
     assert!(
@@ -2053,7 +2492,7 @@ fn stored_account_plan_and_refresh_on_launch() {
     let asset_server = FixtureServer::start(listener, routes);
     write_fixture_config(&data_dir, &asset_server.base_url);
 
-    let install = run_glyph(
+    let install = run_sigilnest(
         &data_dir,
         &jdk,
         &["install", "test-release", "--instance", "fixture"],
@@ -2063,14 +2502,17 @@ fn stored_account_plan_and_refresh_on_launch() {
 
     let auth_server = AuthMockServer::start();
     let auth_env = [
-        ("GLYPH_AUTH_TEST_BASE_URL", auth_server.base_url.as_str()),
-        ("GLYPH_KEYRING_TEST_DIR", keyring_str),
-        ("GLYPH_MICROSOFT_CLIENT_ID", TEST_CLIENT_ID),
+        (
+            "SIGILNEST_AUTH_TEST_BASE_URL",
+            auth_server.base_url.as_str(),
+        ),
+        ("SIGILNEST_KEYRING_TEST_DIR", keyring_str),
+        ("SIGILNEST_MICROSOFT_CLIENT_ID", TEST_CLIENT_ID),
     ];
-    let login = run_glyph(&data_dir, &jdk, &["login"], &auth_env);
+    let login = run_sigilnest(&data_dir, &jdk, &["login"], &auth_env);
     assert_success(&login, "login for account launch");
 
-    let plan = run_glyph(&data_dir, &jdk, &["plan", "fixture"], &auth_env);
+    let plan = run_sigilnest(&data_dir, &jdk, &["plan", "fixture"], &auth_env);
     assert_success(&plan, "plan with stored account");
     let plan_stdout = String::from_utf8_lossy(&plan.stdout);
     assert!(plan_stdout.contains("AuthPlayer"));
@@ -2083,9 +2525,9 @@ fn stored_account_plan_and_refresh_on_launch() {
 
     let capture_fresh = temp.path.join("capture-fresh.txt");
     let mut fresh_env = auth_env.to_vec();
-    fresh_env.push(("GLYPH_TEST_CAPTURE", capture_fresh.to_str().unwrap()));
-    fresh_env.push(("GLYPH_TEST_EXIT", "0"));
-    let launch_fresh = run_glyph(&data_dir, &jdk, &["launch", "fixture"], &fresh_env);
+    fresh_env.push(("SIGILNEST_TEST_CAPTURE", capture_fresh.to_str().unwrap()));
+    fresh_env.push(("SIGILNEST_TEST_EXIT", "0"));
+    let launch_fresh = run_sigilnest(&data_dir, &jdk, &["launch", "fixture"], &fresh_env);
     assert_success(&launch_fresh, "launch with fresh stored token");
     let launch_fresh_all = format!(
         "{}\n{}",
@@ -2114,9 +2556,9 @@ fn stored_account_plan_and_refresh_on_launch() {
 
     let capture_refresh = temp.path.join("capture-refresh.txt");
     let mut refresh_env = auth_env.to_vec();
-    refresh_env.push(("GLYPH_TEST_CAPTURE", capture_refresh.to_str().unwrap()));
-    refresh_env.push(("GLYPH_TEST_EXIT", "0"));
-    let launch_refresh = run_glyph(&data_dir, &jdk, &["launch", "fixture"], &refresh_env);
+    refresh_env.push(("SIGILNEST_TEST_CAPTURE", capture_refresh.to_str().unwrap()));
+    refresh_env.push(("SIGILNEST_TEST_EXIT", "0"));
+    let launch_refresh = run_sigilnest(&data_dir, &jdk, &["launch", "fixture"], &refresh_env);
     assert_success(&launch_refresh, "launch with refreshed token");
     let launch_refresh_all = format!(
         "{}\n{}",
@@ -2161,8 +2603,8 @@ fn stored_account_plan_and_refresh_on_launch() {
     auth_server.set_reject_refresh(true);
     let capture_fail = temp.path.join("capture-fail.txt");
     let mut fail_env = auth_env.to_vec();
-    fail_env.push(("GLYPH_TEST_CAPTURE", capture_fail.to_str().unwrap()));
-    let launch_fail = run_glyph(&data_dir, &jdk, &["launch", "fixture"], &fail_env);
+    fail_env.push(("SIGILNEST_TEST_CAPTURE", capture_fail.to_str().unwrap()));
+    let launch_fail = run_sigilnest(&data_dir, &jdk, &["launch", "fixture"], &fail_env);
     assert_eq!(launch_fail.status.code(), Some(1));
     let launch_fail_stderr = String::from_utf8_lossy(&launch_fail.stderr);
     assert!(
@@ -2175,7 +2617,7 @@ fn stored_account_plan_and_refresh_on_launch() {
     assert_eq!(store["accounts"][0]["needs_reauth"], true);
     assert_eq!(auth_server.refresh_calls(), 2);
 
-    let launch_reauth = run_glyph(&data_dir, &jdk, &["launch", "fixture"], &auth_env);
+    let launch_reauth = run_sigilnest(&data_dir, &jdk, &["launch", "fixture"], &auth_env);
     assert_eq!(launch_reauth.status.code(), Some(1));
     let reauth_stderr = String::from_utf8_lossy(&launch_reauth.stderr);
     assert!(reauth_stderr.contains("needs to sign in again"));
@@ -2197,7 +2639,7 @@ fn launch_runs_stub_java_with_session_and_strips_auth_env() {
     let server = FixtureServer::start(listener, routes);
     write_fixture_config(&data_dir, &server.base_url);
 
-    let install = run_glyph(
+    let install = run_sigilnest(
         &data_dir,
         &jdk,
         &["install", "test-release", "--instance", "fixture"],
@@ -2212,13 +2654,19 @@ fn launch_runs_stub_java_with_session_and_strips_auth_env() {
     let token = "real-session-token-value";
     let capture_str = capture.to_str().unwrap();
     let session_env = [
-        ("GLYPH_MINECRAFT_ACCESS_TOKEN", token),
-        ("GLYPH_MINECRAFT_UUID", "0123456789abcdef0123456789abcdef"),
-        ("GLYPH_MINECRAFT_USERNAME", "FixturePlayer"),
-        ("GLYPH_TEST_CAPTURE", capture_str),
+        ("SIGILNEST_MINECRAFT_ACCESS_TOKEN", token),
+        (
+            "SIGILNEST_MINECRAFT_UUID",
+            "0123456789abcdef0123456789abcdef",
+        ),
+        ("SIGILNEST_MINECRAFT_USERNAME", "FixturePlayer"),
+        ("GLYPH_MINECRAFT_ACCESS_TOKEN", "legacy-session-secret"),
+        ("GLYPH_AUTH_TEST_BASE_URL", "http://legacy.invalid"),
+        ("GLYPH_KEYRING_TEST_DIR", "/tmp/legacy-keyring"),
+        ("SIGILNEST_TEST_CAPTURE", capture_str),
     ];
 
-    let launch = run_glyph(&data_dir, &jdk, &["launch", "fixture"], &session_env);
+    let launch = run_sigilnest(&data_dir, &jdk, &["launch", "fixture"], &session_env);
     assert_success(&launch, "launch with stub java");
     assert_eq!(fs::read(&extracted_native).unwrap(), b"native-bytes");
     let stdout = String::from_utf8_lossy(&launch.stdout);
@@ -2237,6 +2685,14 @@ fn launch_runs_stub_java_with_session_and_strips_auth_env() {
         lines.contains(&"TOKEN_ENV="),
         "auth env must be stripped: {captured}"
     );
+    assert!(
+        lines.contains(&"LEGACY_TOKEN_ENV="),
+        "legacy auth env must be stripped: {captured}"
+    );
+    assert!(
+        lines.contains(&"AUTH_BASE_ENV=") && lines.contains(&"KEYRING_ENV="),
+        "debug test hooks must be stripped: {captured}"
+    );
     assert!(lines.contains(&"ARG=com.example.Main"));
     assert!(lines.contains(&"ARG=--accessToken"));
     assert!(lines.contains(&format!("ARG={token}").as_str()));
@@ -2244,18 +2700,227 @@ fn launch_runs_stub_java_with_session_and_strips_auth_env() {
     assert!(lines.contains(&format!("ARG={}", game_dir.display()).as_str()));
 
     let exit_env = [
-        ("GLYPH_MINECRAFT_ACCESS_TOKEN", token),
-        ("GLYPH_MINECRAFT_UUID", "0123456789abcdef0123456789abcdef"),
-        ("GLYPH_MINECRAFT_USERNAME", "FixturePlayer"),
-        ("GLYPH_TEST_CAPTURE", capture_str),
-        ("GLYPH_TEST_EXIT", "7"),
+        ("SIGILNEST_MINECRAFT_ACCESS_TOKEN", token),
+        (
+            "SIGILNEST_MINECRAFT_UUID",
+            "0123456789abcdef0123456789abcdef",
+        ),
+        ("SIGILNEST_MINECRAFT_USERNAME", "FixturePlayer"),
+        ("SIGILNEST_TEST_CAPTURE", capture_str),
+        ("SIGILNEST_TEST_EXIT", "7"),
     ];
-    let exited = run_glyph(&data_dir, &jdk, &["launch", "fixture"], &exit_env);
+    let exited = run_sigilnest(&data_dir, &jdk, &["launch", "fixture"], &exit_env);
     assert_eq!(
         exited.status.code(),
         Some(7),
         "child exit code must propagate"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn session_env_prefix_precedence_and_legacy_fallback() {
+    let temp = TempDir::new("env-prefix");
+    let data_dir = temp.path.join("data");
+    let jdk = fake_jdk_with_script(&temp.path);
+    let native_jar = build_zip(&[("native/libtest.so", b"native-bytes")]);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let base_url = format!("http://{addr}");
+    let (routes, _) = build_fixture(&base_url, native_jar);
+    let server = FixtureServer::start(listener, routes);
+    write_fixture_config(&data_dir, &server.base_url);
+    let install = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &["install", "test-release", "--instance", "fixture"],
+        &[],
+    );
+    assert_success(&install, "install for env prefix test");
+
+    let capture_legacy = temp.path.join("capture-legacy.txt");
+    let legacy_env = [
+        ("GLYPH_MINECRAFT_ACCESS_TOKEN", "legacy-token-value"),
+        ("GLYPH_MINECRAFT_UUID", "11111111111111111111111111111111"),
+        ("GLYPH_MINECRAFT_USERNAME", "LegacyPlayer"),
+        ("SIGILNEST_TEST_CAPTURE", capture_legacy.to_str().unwrap()),
+    ];
+    let legacy_launch = run_sigilnest(&data_dir, &jdk, &["launch", "fixture"], &legacy_env);
+    assert_success(&legacy_launch, "legacy env launch");
+    let legacy_all = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&legacy_launch.stdout),
+        String::from_utf8_lossy(&legacy_launch.stderr)
+    );
+    assert_no_secrets(&legacy_all, "legacy env launch output");
+    let legacy_capture = fs::read_to_string(&capture_legacy).unwrap();
+    assert!(legacy_capture
+        .lines()
+        .any(|line| line == "ARG=legacy-token-value"));
+    assert!(legacy_capture
+        .lines()
+        .any(|line| line == "ARG=LegacyPlayer"));
+
+    let capture_mixed = temp.path.join("capture-mixed.txt");
+    let mixed_env = [
+        ("SIGILNEST_MINECRAFT_ACCESS_TOKEN", "new-partial-token"),
+        ("GLYPH_MINECRAFT_ACCESS_TOKEN", "legacy-token-value"),
+        ("GLYPH_MINECRAFT_UUID", "11111111111111111111111111111111"),
+        ("GLYPH_MINECRAFT_USERNAME", "LegacyPlayer"),
+        ("SIGILNEST_TEST_CAPTURE", capture_mixed.to_str().unwrap()),
+    ];
+    let mixed_launch = run_sigilnest(&data_dir, &jdk, &["launch", "fixture"], &mixed_env);
+    assert_eq!(mixed_launch.status.code(), Some(1));
+    let mixed_stderr = String::from_utf8_lossy(&mixed_launch.stderr);
+    assert!(
+        mixed_stderr.contains("no Minecraft session available"),
+        "partial new prefix must not combine with legacy: {mixed_stderr}"
+    );
+    assert!(!capture_mixed.exists());
+
+    let capture_new = temp.path.join("capture-new.txt");
+    let new_env = [
+        ("SIGILNEST_MINECRAFT_ACCESS_TOKEN", "new-token-value"),
+        (
+            "SIGILNEST_MINECRAFT_UUID",
+            "22222222222222222222222222222222",
+        ),
+        ("SIGILNEST_MINECRAFT_USERNAME", "NewPlayer"),
+        ("GLYPH_MINECRAFT_ACCESS_TOKEN", "legacy-token-value"),
+        ("GLYPH_MINECRAFT_UUID", "11111111111111111111111111111111"),
+        ("GLYPH_MINECRAFT_USERNAME", "LegacyPlayer"),
+        ("SIGILNEST_TEST_CAPTURE", capture_new.to_str().unwrap()),
+    ];
+    let new_launch = run_sigilnest(&data_dir, &jdk, &["launch", "fixture"], &new_env);
+    assert_success(&new_launch, "new env launch");
+    let new_all = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&new_launch.stdout),
+        String::from_utf8_lossy(&new_launch.stderr)
+    );
+    assert_no_secrets(&new_all, "new env launch output");
+    let new_capture = fs::read_to_string(&capture_new).unwrap();
+    assert!(new_capture
+        .lines()
+        .any(|line| line == "ARG=new-token-value"));
+    assert!(new_capture.lines().any(|line| line == "ARG=NewPlayer"));
+    assert!(!new_capture.contains("legacy-token-value"));
+}
+
+#[cfg(unix)]
+#[test]
+fn keyring_credentials_migrate_from_legacy_service_and_preserve_accounts() {
+    let temp = TempDir::new("keyring-migration");
+    let data_dir = temp.path.join("data");
+    let keyring_dir = temp.path.join("keyring");
+    let keyring_str = keyring_dir.to_str().unwrap();
+    let jdk = fake_jdk_with_script(&temp.path);
+
+    let native_jar = build_zip(&[("native/libtest.so", b"native-bytes")]);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let base_url = format!("http://{addr}");
+    let (routes, _) = build_fixture(&base_url, native_jar);
+    let asset_server = FixtureServer::start(listener, routes);
+    write_fixture_config(&data_dir, &asset_server.base_url);
+    let install = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &["install", "test-release", "--instance", "fixture"],
+        &[],
+    );
+    assert_success(&install, "install fixture for keyring migration");
+
+    let auth_server = AuthMockServer::start();
+    let auth_env = [
+        (
+            "SIGILNEST_AUTH_TEST_BASE_URL",
+            auth_server.base_url.as_str(),
+        ),
+        ("SIGILNEST_KEYRING_TEST_DIR", keyring_str),
+        ("SIGILNEST_MICROSOFT_CLIENT_ID", TEST_CLIENT_ID),
+    ];
+    let login = run_sigilnest(&data_dir, &jdk, &["login"], &auth_env);
+    assert_success(&login, "login for keyring migration");
+
+    let account_uuid = "0123456789abcdef0123456789abcdef";
+    let account_key = format!("account:{account_uuid}");
+    let new_secret_path = test_keyring_secret_path(&keyring_dir, "sigilnest", &account_key);
+    let legacy_secret_path = test_keyring_secret_path(&keyring_dir, "glyph-launcher", &account_key);
+    assert!(new_secret_path.is_file());
+    let secret = fs::read_to_string(&new_secret_path).unwrap();
+    let accounts_before = fs::read_to_string(data_dir.join("accounts.json")).unwrap();
+    let store_before: Value = serde_json::from_str(&accounts_before).unwrap();
+    assert_eq!(store_before["active"], account_uuid);
+
+    // Missing legacy credentials fail cleanly without inventing a secret.
+    fs::remove_file(&new_secret_path).unwrap();
+    let missing = run_sigilnest(&data_dir, &jdk, &["launch", "fixture"], &auth_env);
+    assert_eq!(missing.status.code(), Some(1));
+    let missing_stderr = String::from_utf8_lossy(&missing.stderr);
+    assert!(
+        missing_stderr.contains("stored credentials for 'AuthPlayer' are missing"),
+        "stderr: {missing_stderr}"
+    );
+    assert_eq!(count_files(&keyring_dir), 0);
+
+    // An unavailable test keyring reports a clean error and leaves legacy credentials intact.
+    fs::write(&legacy_secret_path, &secret).unwrap();
+    let bad_keyring = temp.path.join("bad-keyring-path");
+    fs::write(&bad_keyring, b"not a directory").unwrap();
+    let unavailable_env = [
+        (
+            "SIGILNEST_AUTH_TEST_BASE_URL",
+            auth_server.base_url.as_str(),
+        ),
+        ("SIGILNEST_KEYRING_TEST_DIR", bad_keyring.to_str().unwrap()),
+        ("SIGILNEST_MICROSOFT_CLIENT_ID", TEST_CLIENT_ID),
+    ];
+    let unavailable = run_sigilnest(&data_dir, &jdk, &["launch", "fixture"], &unavailable_env);
+    assert_eq!(unavailable.status.code(), Some(1));
+    let unavailable_stderr = String::from_utf8_lossy(&unavailable.stderr);
+    assert!(
+        unavailable_stderr.contains("keyring"),
+        "stderr: {unavailable_stderr}"
+    );
+    assert_eq!(fs::read_to_string(&legacy_secret_path).unwrap(), secret);
+
+    // Successful migration: new service first, legacy cleanup only after readback verification.
+    let capture = temp.path.join("capture-migrated.txt");
+    let mut migrate_env = auth_env.to_vec();
+    migrate_env.push(("SIGILNEST_TEST_CAPTURE", capture.to_str().unwrap()));
+    migrate_env.push(("SIGILNEST_TEST_EXIT", "0"));
+    let migrated = run_sigilnest(&data_dir, &jdk, &["launch", "fixture"], &migrate_env);
+    assert_success(&migrated, "launch migrates legacy credentials");
+    let migrated_all = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&migrated.stdout),
+        String::from_utf8_lossy(&migrated.stderr)
+    );
+    assert_no_secrets(&migrated_all, "credential migration output");
+    assert!(!legacy_secret_path.exists());
+    assert!(new_secret_path.is_file());
+    assert_eq!(fs::read_to_string(&new_secret_path).unwrap(), secret);
+    assert_eq!(
+        fs::read_to_string(data_dir.join("accounts.json")).unwrap(),
+        accounts_before
+    );
+    let captured = fs::read_to_string(&capture).unwrap();
+    assert!(captured.lines().any(|line| line == "ARG=mc-access-secret"));
+
+    // Repeated startup uses the new service without recreating the legacy entry.
+    let repeated = run_sigilnest(&data_dir, &jdk, &["launch", "fixture"], &migrate_env);
+    assert_success(&repeated, "repeated launch after credential migration");
+    assert!(!legacy_secret_path.exists());
+    assert_eq!(fs::read_to_string(&new_secret_path).unwrap(), secret);
+
+    // Logout clears both current and legacy service entries.
+    fs::write(&legacy_secret_path, &secret).unwrap();
+    let logout = run_sigilnest(&data_dir, &jdk, &["logout"], &auth_env);
+    assert_success(&logout, "logout after credential migration");
+    assert_eq!(count_files(&keyring_dir), 0);
+    assert!(!new_secret_path.exists());
+    assert!(!legacy_secret_path.exists());
 }
 
 #[cfg(unix)]
@@ -2266,7 +2931,7 @@ fn echoing_jdk(root: &Path) -> PathBuf {
     fs::create_dir_all(&bin).unwrap();
     fs::write(
         jdk.join("release"),
-        "IMPLEMENTOR=\"Glyph Tests\"\nJAVA_VERSION=\"17.0.2\"\nOS_ARCH=\"x86_64\"\n",
+        "IMPLEMENTOR=\"SigilNest Tests\"\nJAVA_VERSION=\"17.0.2\"\nOS_ARCH=\"x86_64\"\n",
     )
     .unwrap();
     let script = bin.join("java");
@@ -2293,7 +2958,7 @@ fn gui_dispatch_plan_and_launch_redacts_logs() {
     let server = FixtureServer::start(listener, routes);
     write_fixture_config(&data_dir, &server.base_url);
 
-    let install = run_glyph(
+    let install = run_sigilnest(
         &data_dir,
         &jdk,
         &["install", "test-release", "--instance", "fixture"],
@@ -2302,7 +2967,7 @@ fn gui_dispatch_plan_and_launch_redacts_logs() {
     assert_success(&install, "fixture install with echoing JDK");
 
     let state_request = json!({"action": "state"}).to_string();
-    let state_output = run_glyph(&data_dir, &jdk, &["gui-dispatch", &state_request], &[]);
+    let state_output = run_sigilnest(&data_dir, &jdk, &["gui-dispatch", &state_request], &[]);
     assert_success(&state_output, "gui dispatch state");
     let state_json: Value = serde_json::from_slice(&state_output.stdout).unwrap();
     assert_eq!(state_json["ok"], true);
@@ -2318,7 +2983,7 @@ fn gui_dispatch_plan_and_launch_redacts_logs() {
         .any(|item| item["id"] == "test-release"));
 
     let refresh_request = json!({"action": "refresh_versions"}).to_string();
-    let refresh_output = run_glyph(&data_dir, &jdk, &["gui-dispatch", &refresh_request], &[]);
+    let refresh_output = run_sigilnest(&data_dir, &jdk, &["gui-dispatch", &refresh_request], &[]);
     assert_success(&refresh_output, "gui dispatch refresh versions");
     let refresh_json: Value = serde_json::from_slice(&refresh_output.stdout).unwrap();
     assert_eq!(refresh_json["ok"], true);
@@ -2334,7 +2999,7 @@ fn gui_dispatch_plan_and_launch_redacts_logs() {
         "version_id": "test-release"
     })
     .to_string();
-    let create_output = run_glyph(&data_dir, &jdk, &["gui-dispatch", &create_request], &[]);
+    let create_output = run_sigilnest(&data_dir, &jdk, &["gui-dispatch", &create_request], &[]);
     assert_success(&create_output, "gui dispatch instance create");
     let create_json: Value = serde_json::from_slice(&create_output.stdout).unwrap();
     assert_eq!(create_json["ok"], true);
@@ -2356,7 +3021,7 @@ fn gui_dispatch_plan_and_launch_redacts_logs() {
         }
     })
     .to_string();
-    let config_output = run_glyph(&data_dir, &jdk, &["gui-dispatch", &config_request], &[]);
+    let config_output = run_sigilnest(&data_dir, &jdk, &["gui-dispatch", &config_request], &[]);
     assert_success(&config_output, "gui dispatch config update");
     let config_json: Value = serde_json::from_slice(&config_output.stdout).unwrap();
     assert_eq!(config_json["ok"], true);
@@ -2406,7 +3071,7 @@ fn gui_dispatch_plan_and_launch_redacts_logs() {
         "icon": "snapshot"
     })
     .to_string();
-    let icon_output = run_glyph(&data_dir, &jdk, &["gui-dispatch", &icon_request], &[]);
+    let icon_output = run_sigilnest(&data_dir, &jdk, &["gui-dispatch", &icon_request], &[]);
     assert_success(&icon_output, "gui dispatch instance icon");
     let icon_json: Value = serde_json::from_slice(&icon_output.stdout).unwrap();
     assert_eq!(icon_json["ok"], true);
@@ -2417,7 +3082,7 @@ fn gui_dispatch_plan_and_launch_redacts_logs() {
         "icon": "neon"
     })
     .to_string();
-    let bad_icon_output = run_glyph(&data_dir, &jdk, &["gui-dispatch", &bad_icon_request], &[]);
+    let bad_icon_output = run_sigilnest(&data_dir, &jdk, &["gui-dispatch", &bad_icon_request], &[]);
     let bad_icon_json: Value = serde_json::from_slice(&bad_icon_output.stdout).unwrap();
     assert_eq!(bad_icon_json["ok"], false);
     assert!(bad_icon_json["error"]
@@ -2426,7 +3091,7 @@ fn gui_dispatch_plan_and_launch_redacts_logs() {
         .contains("instance icon"));
 
     let bad_url_request = json!({"action": "open_url", "url": "file:///etc/passwd"}).to_string();
-    let bad_url_output = run_glyph(&data_dir, &jdk, &["gui-dispatch", &bad_url_request], &[]);
+    let bad_url_output = run_sigilnest(&data_dir, &jdk, &["gui-dispatch", &bad_url_request], &[]);
     assert_success(&bad_url_output, "gui dispatch invalid open url");
     let bad_url_json: Value = serde_json::from_slice(&bad_url_output.stdout).unwrap();
     assert_eq!(bad_url_json["ok"], false);
@@ -2441,7 +3106,7 @@ fn gui_dispatch_plan_and_launch_redacts_logs() {
         "path": java_probe_path
     })
     .to_string();
-    let probe_output = run_glyph(&data_dir, &jdk, &["gui-dispatch", &probe_request], &[]);
+    let probe_output = run_sigilnest(&data_dir, &jdk, &["gui-dispatch", &probe_request], &[]);
     assert_success(&probe_output, "gui dispatch java probe");
     let probe_json: Value = serde_json::from_slice(&probe_output.stdout).unwrap();
     assert_eq!(probe_json["ok"], true);
@@ -2449,10 +3114,13 @@ fn gui_dispatch_plan_and_launch_redacts_logs() {
 
     let token = "gui-secret-token-123";
     let session_env = [
-        ("GLYPH_MINECRAFT_ACCESS_TOKEN", token),
-        ("GLYPH_MINECRAFT_UUID", "0123456789abcdef0123456789abcdef"),
-        ("GLYPH_MINECRAFT_USERNAME", "GuiPlayer"),
-        ("GLYPH_MINECRAFT_XUID", "1234567890123456"),
+        ("SIGILNEST_MINECRAFT_ACCESS_TOKEN", token),
+        (
+            "SIGILNEST_MINECRAFT_UUID",
+            "0123456789abcdef0123456789abcdef",
+        ),
+        ("SIGILNEST_MINECRAFT_USERNAME", "GuiPlayer"),
+        ("SIGILNEST_MINECRAFT_XUID", "1234567890123456"),
     ];
     let plan_request = json!({
         "action": "plan",
@@ -2460,7 +3128,7 @@ fn gui_dispatch_plan_and_launch_redacts_logs() {
         "server": "mc.example.org:25565"
     })
     .to_string();
-    let plan_output = run_glyph(
+    let plan_output = run_sigilnest(
         &data_dir,
         &jdk,
         &["gui-dispatch", &plan_request],
@@ -2495,7 +3163,7 @@ fn gui_dispatch_plan_and_launch_redacts_logs() {
         "server": "mc.example.org:25565"
     })
     .to_string();
-    let launch_output = run_glyph(
+    let launch_output = run_sigilnest(
         &data_dir,
         &jdk,
         &["gui-dispatch", &launch_request],
@@ -2548,7 +3216,7 @@ fn gui_dispatch_plan_and_launch_redacts_logs() {
         "java_path": java_text
     })
     .to_string();
-    let java_output = run_glyph(&data_dir, &jdk, &["gui-dispatch", &java_request], &[]);
+    let java_output = run_sigilnest(&data_dir, &jdk, &["gui-dispatch", &java_request], &[]);
     assert_success(&java_output, "gui dispatch instance java");
     let metadata: Value = serde_json::from_str(
         &fs::read_to_string(data_dir.join("instances/fixture/instance.json")).unwrap(),
@@ -2570,7 +3238,7 @@ fn instance_management_settings_quick_play_and_java_manager() {
     let server = FixtureServer::start(listener, routes);
     write_fixture_config(&data_dir, &server.base_url);
 
-    let install = run_glyph(
+    let install = run_sigilnest(
         &data_dir,
         &jdk,
         &["install", "test-release", "--instance", "fixture"],
@@ -2590,7 +3258,7 @@ fn instance_management_settings_quick_play_and_java_manager() {
         .to_string_lossy()
         .into_owned();
 
-    let settings = run_glyph(
+    let settings = run_sigilnest(
         &data_dir,
         &jdk,
         &[
@@ -2602,7 +3270,7 @@ fn instance_management_settings_quick_play_and_java_manager() {
             "--jvm-arg",
             "-Xmx1G",
             "--jvm-arg",
-            "-Dglyph.test=1",
+            "-Dsigilnest.test=1",
             "--width",
             "1280",
             "--height",
@@ -2634,13 +3302,16 @@ fn instance_management_settings_quick_play_and_java_manager() {
     let metadata_path = data_dir.join("instances/fixture/instance.json");
     let metadata: Value =
         serde_json::from_str(&fs::read_to_string(&metadata_path).unwrap()).unwrap();
-    assert_eq!(metadata["jvm_args"], json!(["-Xmx1G", "-Dglyph.test=1"]));
+    assert_eq!(
+        metadata["jvm_args"],
+        json!(["-Xmx1G", "-Dsigilnest.test=1"])
+    );
     assert_eq!(metadata["java_path"], json!(java_canonical));
     assert_eq!(metadata["java_major"], json!(17));
     assert_eq!(metadata["window_width"], json!(1280));
     assert_eq!(metadata["window_height"], json!(720));
     assert_eq!(metadata["icon"], json!("modded"));
-    let bad_icon = run_glyph(
+    let bad_icon = run_sigilnest(
         &data_dir,
         &jdk,
         &["instance", "settings", "fixture", "--icon", "neon"],
@@ -2649,16 +3320,16 @@ fn instance_management_settings_quick_play_and_java_manager() {
     assert_eq!(bad_icon.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&bad_icon.stderr).contains("instance icon"));
 
-    let plan = run_glyph(&data_dir, &jdk, &["plan", "fixture"], &[]);
+    let plan = run_sigilnest(&data_dir, &jdk, &["plan", "fixture"], &[]);
     assert_success(&plan, "plan with instance settings");
     let plan_out = String::from_utf8_lossy(&plan.stdout);
     assert!(plan_out.contains("-Xmx1G"), "plan: {plan_out}");
-    assert!(plan_out.contains("-Dglyph.test=1"), "plan: {plan_out}");
+    assert!(plan_out.contains("-Dsigilnest.test=1"), "plan: {plan_out}");
     assert!(plan_out.contains("1280"), "plan: {plan_out}");
     assert!(plan_out.contains("720"), "plan: {plan_out}");
     assert!(!plan_out.contains("-XX:DefaultFlag=1"), "plan: {plan_out}");
 
-    let server_plan = run_glyph(
+    let server_plan = run_sigilnest(
         &data_dir,
         &jdk,
         &["plan", "fixture", "--server", "mc.example.org:25565"],
@@ -2677,7 +3348,7 @@ fn instance_management_settings_quick_play_and_java_manager() {
     assert!(server_out.contains("--quickPlayPath"), "plan: {server_out}");
     assert!(server_out.contains("quickplay.log"), "plan: {server_out}");
 
-    let world_plan = run_glyph(
+    let world_plan = run_sigilnest(
         &data_dir,
         &jdk,
         &["plan", "fixture", "--world", "World One"],
@@ -2691,7 +3362,7 @@ fn instance_management_settings_quick_play_and_java_manager() {
     );
     assert!(world_out.contains("World One"), "plan: {world_out}");
 
-    let both = run_glyph(
+    let both = run_sigilnest(
         &data_dir,
         &jdk,
         &[
@@ -2708,7 +3379,7 @@ fn instance_management_settings_quick_play_and_java_manager() {
     assert!(String::from_utf8_lossy(&both.stderr)
         .contains("--server and --world cannot be used together"));
 
-    let bad_world = run_glyph(
+    let bad_world = run_sigilnest(
         &data_dir,
         &jdk,
         &["plan", "fixture", "--world", "../escape"],
@@ -2716,7 +3387,7 @@ fn instance_management_settings_quick_play_and_java_manager() {
     );
     assert_eq!(bad_world.status.code(), Some(1));
 
-    let copy = run_glyph(
+    let copy = run_sigilnest(
         &data_dir,
         &jdk,
         &["instance", "copy", "fixture", "copy1"],
@@ -2728,10 +3399,13 @@ fn instance_management_settings_quick_play_and_java_manager() {
     )
     .unwrap();
     assert_eq!(copied_meta["name"], "copy1");
-    assert_eq!(copied_meta["jvm_args"], json!(["-Xmx1G", "-Dglyph.test=1"]));
+    assert_eq!(
+        copied_meta["jvm_args"],
+        json!(["-Xmx1G", "-Dsigilnest.test=1"])
+    );
 
     let export_path = temp.path.join("exported-copy");
-    let export = run_glyph(
+    let export = run_sigilnest(
         &data_dir,
         &jdk,
         &["instance", "export", "copy1", export_path.to_str().unwrap()],
@@ -2740,7 +3414,7 @@ fn instance_management_settings_quick_play_and_java_manager() {
     assert_success(&export, "instance export");
     assert!(export_path.join("instance.json").is_file());
     assert!(export_path.join("minecraft").is_dir());
-    let export_again = run_glyph(
+    let export_again = run_sigilnest(
         &data_dir,
         &jdk,
         &["instance", "export", "copy1", export_path.to_str().unwrap()],
@@ -2749,7 +3423,7 @@ fn instance_management_settings_quick_play_and_java_manager() {
     assert_eq!(export_again.status.code(), Some(1));
 
     let shortcut_path = temp.path.join("copy1-shortcut");
-    let shortcut = run_glyph(
+    let shortcut = run_sigilnest(
         &data_dir,
         &jdk,
         &[
@@ -2785,7 +3459,7 @@ fn instance_management_settings_quick_play_and_java_manager() {
     }
 
     let source_dir = data_dir.join("instances/copy1");
-    let import = run_glyph(
+    let import = run_sigilnest(
         &data_dir,
         &jdk,
         &[
@@ -2805,15 +3479,15 @@ fn instance_management_settings_quick_play_and_java_manager() {
     assert_eq!(imported_meta["name"], "imported");
     assert_eq!(
         imported_meta["jvm_args"],
-        json!(["-Xmx1G", "-Dglyph.test=1"])
+        json!(["-Xmx1G", "-Dsigilnest.test=1"])
     );
 
-    let delete_guard = run_glyph(&data_dir, &jdk, &["instance", "delete", "imported"], &[]);
+    let delete_guard = run_sigilnest(&data_dir, &jdk, &["instance", "delete", "imported"], &[]);
     assert_eq!(delete_guard.status.code(), Some(1));
     assert!(data_dir.join("instances/imported").is_dir());
 
     for target in ["imported", "copy1"] {
-        let deleted = run_glyph(
+        let deleted = run_sigilnest(
             &data_dir,
             &jdk,
             &["instance", "delete", target, "--yes"],
@@ -2823,7 +3497,7 @@ fn instance_management_settings_quick_play_and_java_manager() {
         assert!(!data_dir.join("instances").join(target).exists());
     }
 
-    let created = run_glyph(
+    let created = run_sigilnest(
         &data_dir,
         &jdk,
         &["instance", "create", "created", "--version", "test-release"],
@@ -2831,7 +3505,7 @@ fn instance_management_settings_quick_play_and_java_manager() {
     );
     assert_success(&created, "instance create");
     assert!(data_dir.join("instances/created/instance.json").is_file());
-    let duplicate = run_glyph(
+    let duplicate = run_sigilnest(
         &data_dir,
         &jdk,
         &["instance", "create", "created", "--version", "test-release"],
@@ -2840,14 +3514,14 @@ fn instance_management_settings_quick_play_and_java_manager() {
     assert_eq!(duplicate.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&duplicate.stderr).contains("already exists"));
 
-    let set_java = run_glyph(&data_dir, &jdk, &["java", "set", &java_text], &[]);
+    let set_java = run_sigilnest(&data_dir, &jdk, &["java", "set", &java_text], &[]);
     assert_success(&set_java, "java set");
     let config_text = fs::read_to_string(data_dir.join("config.toml")).unwrap();
     assert!(
         config_text.contains(&java_canonical),
         "config: {config_text}"
     );
-    let auto_java = run_glyph(&data_dir, &jdk, &["java", "auto"], &[]);
+    let auto_java = run_sigilnest(&data_dir, &jdk, &["java", "auto"], &[]);
     assert_success(&auto_java, "java auto");
     let config_text = fs::read_to_string(data_dir.join("config.toml")).unwrap();
     assert!(
@@ -2880,7 +3554,7 @@ fn managed_java_runtime_install_repair_remove_and_auto_selection() {
     };
 
     // No local/system runtime satisfies Java 27, so instance creation auto-installs Temurin 27.
-    let create = run_glyph(
+    let create = run_sigilnest(
         &data_dir,
         &jdk,
         &["instance", "create", "auto27", "--version", "test-release"],
@@ -2898,32 +3572,48 @@ fn managed_java_runtime_install_repair_remove_and_auto_selection() {
         .to_string_lossy()
         .into_owned();
     assert_eq!(metadata["java_path"], json!(managed_27_canonical));
-    assert!(data_dir.join("java/27/.glyph-java.json").is_file());
+    assert!(data_dir.join("java/27/.sigilnest-java.json").is_file());
     assert!(data_dir.join("java/27/release").is_file());
 
-    let list = run_glyph(&data_dir, &jdk, &["java"], &[]);
+    let list = run_sigilnest(&data_dir, &jdk, &["java"], &[]);
     assert_success(&list, "java list after auto install");
     let list_out = String::from_utf8_lossy(&list.stdout);
     assert!(list_out.contains("Java 27"), "list: {list_out}");
     assert!(list_out.contains("[managed]"), "list: {list_out}");
+    fs::rename(
+        data_dir.join("java/27/.sigilnest-java.json"),
+        data_dir.join("java/27/.glyph-java.json"),
+    )
+    .unwrap();
+    let legacy_list = run_sigilnest(&data_dir, &jdk, &["java"], &[]);
+    assert_success(&legacy_list, "java list with legacy marker");
+    let legacy_out = String::from_utf8_lossy(&legacy_list.stdout);
+    assert!(
+        legacy_out.contains("Java 27") && legacy_out.contains("[managed]"),
+        "legacy marker should remain managed: {legacy_out}"
+    );
+    assert!(
+        !legacy_out.contains("needs repair"),
+        "legacy marker runtime should be healthy: {legacy_out}"
+    );
 
-    let install = run_glyph(&data_dir, &jdk, &["java", "install", "22"], &[]);
+    let install = run_sigilnest(&data_dir, &jdk, &["java", "install", "22"], &[]);
     assert_success(&install, "java install 22");
     let install_out = String::from_utf8_lossy(&install.stdout);
     assert!(
         install_out.contains("Java 22 runtime ready"),
         "install: {install_out}"
     );
-    let repeated = run_glyph(&data_dir, &jdk, &["java", "install", "22"], &[]);
+    let repeated = run_sigilnest(&data_dir, &jdk, &["java", "install", "22"], &[]);
     assert_success(&repeated, "java install repeated");
-    assert!(data_dir.join("java/22/.glyph-java.json").is_file());
+    assert!(data_dir.join("java/22/.sigilnest-java.json").is_file());
 
-    let healthy = run_glyph(&data_dir, &jdk, &["java", "repair", "22"], &[]);
+    let healthy = run_sigilnest(&data_dir, &jdk, &["java", "repair", "22"], &[]);
     assert_success(&healthy, "java repair healthy");
     assert!(String::from_utf8_lossy(&healthy.stdout).contains("is healthy"));
 
     fs::write(data_dir.join("java/22/release"), b"corrupt-release").unwrap();
-    let damaged_list = run_glyph(&data_dir, &jdk, &["java"], &[]);
+    let damaged_list = run_sigilnest(&data_dir, &jdk, &["java"], &[]);
     assert_success(&damaged_list, "java list with damaged runtime");
     let damaged_out = String::from_utf8_lossy(&damaged_list.stdout);
     assert!(
@@ -2931,7 +3621,7 @@ fn managed_java_runtime_install_repair_remove_and_auto_selection() {
         "damaged list: {damaged_out}"
     );
 
-    let repair = run_glyph(&data_dir, &jdk, &["java", "repair", "22"], &[]);
+    let repair = run_sigilnest(&data_dir, &jdk, &["java", "repair", "22"], &[]);
     assert_success(&repair, "java repair damaged runtime");
     let repair_out = String::from_utf8_lossy(&repair.stdout);
     assert!(
@@ -2946,9 +3636,9 @@ fn managed_java_runtime_install_repair_remove_and_auto_selection() {
         .unwrap()
         .to_string_lossy()
         .into_owned();
-    let set = run_glyph(&data_dir, &jdk, &["java", "set", &java_22_text], &[]);
+    let set = run_sigilnest(&data_dir, &jdk, &["java", "set", &java_22_text], &[]);
     assert_success(&set, "java set managed runtime");
-    let remove = run_glyph(&data_dir, &jdk, &["java", "remove", "22"], &[]);
+    let remove = run_sigilnest(&data_dir, &jdk, &["java", "remove", "22"], &[]);
     assert_success(&remove, "java remove managed runtime");
     let remove_out = String::from_utf8_lossy(&remove.stdout);
     assert!(
@@ -2966,7 +3656,7 @@ fn managed_java_runtime_install_repair_remove_and_auto_selection() {
         "config: {config_text}"
     );
 
-    let remove_27 = run_glyph(&data_dir, &jdk, &["java", "remove", "27"], &[]);
+    let remove_27 = run_sigilnest(&data_dir, &jdk, &["java", "remove", "27"], &[]);
     assert_success(&remove_27, "java remove auto-installed runtime");
     let remove_27_out = String::from_utf8_lossy(&remove_27.stdout);
     assert!(
@@ -2978,7 +3668,7 @@ fn managed_java_runtime_install_repair_remove_and_auto_selection() {
     assert_eq!(metadata_after["java_path"], json!(""));
     assert_eq!(metadata_after["java_major"], json!(0));
 
-    let mismatch = run_glyph(&data_dir, &jdk, &["java", "install", "23"], &[]);
+    let mismatch = run_sigilnest(&data_dir, &jdk, &["java", "install", "23"], &[]);
     assert_eq!(mismatch.status.code(), Some(1));
     let mismatch_err = String::from_utf8_lossy(&mismatch.stderr);
     assert!(
@@ -2994,19 +3684,19 @@ fn managed_java_runtime_install_repair_remove_and_auto_selection() {
         .collect::<Vec<_>>();
     assert!(leftovers.is_empty(), "leftover work dirs: {leftovers:?}");
 
-    let missing = run_glyph(&data_dir, &jdk, &["java", "remove", "23"], &[]);
+    let missing = run_sigilnest(&data_dir, &jdk, &["java", "remove", "23"], &[]);
     assert_eq!(missing.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&missing.stderr).contains("not installed"));
 
     let lock_path = data_dir.join("java/.lock");
     fs::create_dir_all(&lock_path).unwrap();
-    let blocked = run_glyph(&data_dir, &jdk, &["java", "install", "24"], &[]);
+    let blocked = run_sigilnest(&data_dir, &jdk, &["java", "install", "24"], &[]);
     assert_eq!(blocked.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&blocked.stderr).contains("in progress"));
     assert!(!data_dir.join("java/24").exists());
     fs::remove_dir_all(&lock_path).unwrap();
 
-    let gui_install = run_glyph(
+    let gui_install = run_sigilnest(
         &data_dir,
         &jdk,
         &[
@@ -3023,7 +3713,7 @@ fn managed_java_runtime_install_repair_remove_and_auto_selection() {
     assert_eq!(gui_install_json["result"]["major"], json!(24));
     let managed_24_exe = data_dir.join("java/24").join(java_exe);
     assert!(managed_24_exe.is_file());
-    let gui_remove = run_glyph(
+    let gui_remove = run_sigilnest(
         &data_dir,
         &jdk,
         &[
@@ -3038,7 +3728,7 @@ fn managed_java_runtime_install_repair_remove_and_auto_selection() {
     assert_eq!(gui_remove_json["result"]["removed"], true);
     assert!(!data_dir.join("java/24").exists());
 
-    let unmanaged_repair = run_glyph(
+    let unmanaged_repair = run_sigilnest(
         &data_dir,
         &jdk,
         &[
@@ -3061,7 +3751,7 @@ fn managed_java_runtime_install_repair_remove_and_auto_selection() {
         fs::create_dir_all(&outside).unwrap();
         fs::write(outside.join("keep.txt"), b"keep").unwrap();
         std::os::unix::fs::symlink(&outside, data_dir.join("java/25")).unwrap();
-        let symlink_remove = run_glyph(&data_dir, &jdk, &["java", "remove", "25"], &[]);
+        let symlink_remove = run_sigilnest(&data_dir, &jdk, &["java", "remove", "25"], &[]);
         assert_eq!(symlink_remove.status.code(), Some(1));
         assert!(String::from_utf8_lossy(&symlink_remove.stderr).contains("symlink"));
         assert!(outside.join("keep.txt").is_file());
@@ -3078,7 +3768,7 @@ fn managed_java_runtime_install_repair_remove_and_auto_selection() {
         server.base_url
     ));
     fs::write(&config_path, config_text).unwrap();
-    let failed = run_glyph(
+    let failed = run_sigilnest(
         &no_auto_dir,
         &jdk,
         &["instance", "create", "no-auto", "--version", "test-release"],
@@ -3165,7 +3855,7 @@ fn mod_loader_fixtures_install_update_repair_remove_and_legacy() {
     write_fixture_config(&data_dir, &server.base_url);
     enable_fixture_loaders(&data_dir, &server.base_url);
 
-    let stable = run_glyph(
+    let stable = run_sigilnest(
         &data_dir,
         &jdk,
         &["loader", "list", "fabric", "test-release", "--stable"],
@@ -3178,7 +3868,7 @@ fn mod_loader_fixtures_install_update_repair_remove_and_legacy() {
         !stable_out.contains("0.21.0-beta.1"),
         "output: {stable_out}"
     );
-    let all = run_glyph(
+    let all = run_sigilnest(
         &data_dir,
         &jdk,
         &["loader", "list", "fabric", "test-release"],
@@ -3189,7 +3879,7 @@ fn mod_loader_fixtures_install_update_repair_remove_and_legacy() {
     assert!(all_out.contains("0.20.1"));
     assert!(all_out.contains("0.21.0-beta.1"));
 
-    let create = run_glyph(
+    let create = run_sigilnest(
         &data_dir,
         &jdk,
         &[
@@ -3232,10 +3922,10 @@ fn mod_loader_fixtures_install_update_repair_remove_and_legacy() {
         .join("libraries/example/fabric-b/1.0/fabric-b-1.0.jar")
         .is_file());
 
-    let fabric_verify = run_glyph(&data_dir, &jdk, &["verify", "fabric-inst"], &[]);
+    let fabric_verify = run_sigilnest(&data_dir, &jdk, &["verify", "fabric-inst"], &[]);
     assert_success(&fabric_verify, "verify fabric");
     assert!(String::from_utf8_lossy(&fabric_verify.stdout).contains("Verified"));
-    let fabric_plan = run_glyph(&data_dir, &jdk, &["plan", "fabric-inst", "--dry-run"], &[]);
+    let fabric_plan = run_sigilnest(&data_dir, &jdk, &["plan", "fabric-inst", "--dry-run"], &[]);
     assert_success(&fabric_plan, "plan fabric");
     let fabric_plan_out = String::from_utf8_lossy(&fabric_plan.stdout);
     assert!(fabric_plan_out.contains("net.fabricmc.loader.impl.launch.knot.KnotClient"));
@@ -3249,7 +3939,7 @@ fn mod_loader_fixtures_install_update_repair_remove_and_legacy() {
     fs::create_dir_all(&saves).unwrap();
     fs::write(saves.join("level.dat"), b"keep-world").unwrap();
 
-    let quilt_install = run_glyph(
+    let quilt_install = run_sigilnest(
         &data_dir,
         &jdk,
         &[
@@ -3274,7 +3964,7 @@ fn mod_loader_fixtures_install_update_repair_remove_and_legacy() {
     );
     assert_eq!(fs::read(mods.join("keep.jar")).unwrap(), b"keep-mod");
     assert_eq!(fs::read(saves.join("level.dat")).unwrap(), b"keep-world");
-    let quilt_update = run_glyph(
+    let quilt_update = run_sigilnest(
         &data_dir,
         &jdk,
         &[
@@ -3295,7 +3985,7 @@ fn mod_loader_fixtures_install_update_repair_remove_and_legacy() {
     assert_eq!(fs::read(mods.join("keep.jar")).unwrap(), b"keep-mod");
 
     let vanilla_install = |name: &str| {
-        let output = run_glyph(
+        let output = run_sigilnest(
             &data_dir,
             &jdk,
             &[
@@ -3315,7 +4005,7 @@ fn mod_loader_fixtures_install_update_repair_remove_and_legacy() {
     let forge_mods = data_dir.join("instances/forge-inst/minecraft/mods");
     fs::create_dir_all(&forge_mods).unwrap();
     fs::write(forge_mods.join("keep.jar"), b"forge-keep").unwrap();
-    let forge_install = run_glyph(
+    let forge_install = run_sigilnest(
         &data_dir,
         &jdk,
         &[
@@ -3368,9 +4058,9 @@ fn mod_loader_fixtures_install_update_repair_remove_and_legacy() {
         b"forge-keep"
     );
 
-    let forge_verify = run_glyph(&data_dir, &jdk, &["verify", "forge-inst"], &[]);
+    let forge_verify = run_sigilnest(&data_dir, &jdk, &["verify", "forge-inst"], &[]);
     assert_success(&forge_verify, "verify forge");
-    let forge_plan = run_glyph(&data_dir, &jdk, &["plan", "forge-inst", "--dry-run"], &[]);
+    let forge_plan = run_sigilnest(&data_dir, &jdk, &["plan", "forge-inst", "--dry-run"], &[]);
     assert_success(&forge_plan, "plan forge");
     let forge_plan_out = String::from_utf8_lossy(&forge_plan.stdout);
     assert!(forge_plan_out.contains("com.example.LoaderMain"));
@@ -3381,9 +4071,9 @@ fn mod_loader_fixtures_install_update_repair_remove_and_legacy() {
     assert!(forge_plan_out.contains("test-release-forge-47.4.32"));
 
     fs::write(&generated, b"corrupt").unwrap();
-    let corrupt_verify = run_glyph(&data_dir, &jdk, &["verify", "forge-inst"], &[]);
+    let corrupt_verify = run_sigilnest(&data_dir, &jdk, &["verify", "forge-inst"], &[]);
     assert_eq!(corrupt_verify.status.code(), Some(1));
-    let forge_repair = run_glyph(
+    let forge_repair = run_sigilnest(
         &data_dir,
         &jdk,
         &["loader", "repair", "forge-inst", "--java", &java_path],
@@ -3391,10 +4081,10 @@ fn mod_loader_fixtures_install_update_repair_remove_and_legacy() {
     );
     assert_success(&forge_repair, "repair forge");
     assert_eq!(fs::read(&generated).unwrap(), b"fixture-patched-client\n");
-    let forge_verify = run_glyph(&data_dir, &jdk, &["verify", "forge-inst"], &[]);
+    let forge_verify = run_sigilnest(&data_dir, &jdk, &["verify", "forge-inst"], &[]);
     assert_success(&forge_verify, "verify repaired forge");
 
-    let failed_update = run_glyph(
+    let failed_update = run_sigilnest(
         &data_dir,
         &jdk,
         &[
@@ -3437,7 +4127,7 @@ fn mod_loader_fixtures_install_update_repair_remove_and_legacy() {
             .to_string_lossy()
             .starts_with(".work-")));
 
-    let forged_remove = run_glyph(&data_dir, &jdk, &["loader", "remove", "forge-inst"], &[]);
+    let forged_remove = run_sigilnest(&data_dir, &jdk, &["loader", "remove", "forge-inst"], &[]);
     assert_success(&forged_remove, "remove forge");
     let removed_meta: Value = serde_json::from_slice(&fs::read(&forge_meta_path).unwrap()).unwrap();
     assert_eq!(removed_meta["loader"], json!("Vanilla"));
@@ -3446,11 +4136,11 @@ fn mod_loader_fixtures_install_update_repair_remove_and_legacy() {
         fs::read(forge_mods.join("keep.jar")).unwrap(),
         b"forge-keep"
     );
-    let vanilla_verify = run_glyph(&data_dir, &jdk, &["verify", "forge-inst"], &[]);
+    let vanilla_verify = run_sigilnest(&data_dir, &jdk, &["verify", "forge-inst"], &[]);
     assert_success(&vanilla_verify, "verify vanilla after loader removal");
 
     vanilla_install("legacy112");
-    let legacy112 = run_glyph(
+    let legacy112 = run_sigilnest(
         &data_dir,
         &jdk,
         &[
@@ -3466,7 +4156,7 @@ fn mod_loader_fixtures_install_update_repair_remove_and_legacy() {
         &[],
     );
     assert_success(&legacy112, "install legacy forge 1.12 format");
-    let legacy112_plan = run_glyph(&data_dir, &jdk, &["plan", "legacy112", "--dry-run"], &[]);
+    let legacy112_plan = run_sigilnest(&data_dir, &jdk, &["plan", "legacy112", "--dry-run"], &[]);
     assert_success(&legacy112_plan, "plan legacy 1.12");
     let legacy112_out = String::from_utf8_lossy(&legacy112_plan.stdout);
     assert!(legacy112_out.contains("net.minecraft.launchwrapper.Launch"));
@@ -3477,11 +4167,11 @@ fn mod_loader_fixtures_install_update_repair_remove_and_legacy() {
     assert!(data_dir
         .join("libraries/example/legacy-lib/1.0/legacy-lib-1.0.jar")
         .is_file());
-    let legacy112_verify = run_glyph(&data_dir, &jdk, &["verify", "legacy112"], &[]);
+    let legacy112_verify = run_sigilnest(&data_dir, &jdk, &["verify", "legacy112"], &[]);
     assert_success(&legacy112_verify, "verify legacy 1.12");
 
     vanilla_install("legacy17");
-    let legacy17 = run_glyph(
+    let legacy17 = run_sigilnest(
         &data_dir,
         &jdk,
         &[
@@ -3497,7 +4187,7 @@ fn mod_loader_fixtures_install_update_repair_remove_and_legacy() {
         &[],
     );
     assert_success(&legacy17, "install legacy forge 1.7 format");
-    let legacy17_plan = run_glyph(&data_dir, &jdk, &["plan", "legacy17", "--dry-run"], &[]);
+    let legacy17_plan = run_sigilnest(&data_dir, &jdk, &["plan", "legacy17", "--dry-run"], &[]);
     assert_success(&legacy17_plan, "plan legacy 1.7");
     let legacy17_out = String::from_utf8_lossy(&legacy17_plan.stdout);
     assert!(legacy17_out.contains("fixture.LegacyTweaker"));
@@ -3505,11 +4195,11 @@ fn mod_loader_fixtures_install_update_repair_remove_and_legacy() {
     assert!(data_dir
         .join("libraries/example/old-lib/1.0/old-lib-1.0.jar")
         .is_file());
-    let legacy17_verify = run_glyph(&data_dir, &jdk, &["verify", "legacy17"], &[]);
+    let legacy17_verify = run_sigilnest(&data_dir, &jdk, &["verify", "legacy17"], &[]);
     assert_success(&legacy17_verify, "verify legacy 1.7");
 
     vanilla_install("neo-inst");
-    let neo = run_glyph(
+    let neo = run_sigilnest(
         &data_dir,
         &jdk,
         &[
@@ -3536,13 +4226,13 @@ fn mod_loader_fixtures_install_update_repair_remove_and_legacy() {
         fs::read_to_string(data_dir.join("instances/neo-inst/minecraft/processor-args.log"))
             .unwrap();
     assert!(!neo_log.contains("--server-only"), "log: {neo_log}");
-    let neo_verify = run_glyph(&data_dir, &jdk, &["verify", "neo-inst"], &[]);
+    let neo_verify = run_sigilnest(&data_dir, &jdk, &["verify", "neo-inst"], &[]);
     assert_success(&neo_verify, "verify neoforge fixture");
-    let neo_plan = run_glyph(&data_dir, &jdk, &["plan", "neo-inst", "--dry-run"], &[]);
+    let neo_plan = run_sigilnest(&data_dir, &jdk, &["plan", "neo-inst", "--dry-run"], &[]);
     assert_success(&neo_plan, "plan neoforge fixture");
     assert!(String::from_utf8_lossy(&neo_plan.stdout).contains("--loader-marker"));
 
-    let bad_create = run_glyph(
+    let bad_create = run_sigilnest(
         &data_dir,
         &jdk,
         &[
@@ -3563,7 +4253,7 @@ fn mod_loader_fixtures_install_update_repair_remove_and_legacy() {
     assert_eq!(bad_create.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&bad_create.stderr).contains("loader installation failed"));
     assert!(!data_dir.join("instances/bad-forge").exists());
-    let install_with_loader = run_glyph(
+    let install_with_loader = run_sigilnest(
         &data_dir,
         &jdk,
         &[
@@ -3589,7 +4279,7 @@ fn mod_loader_fixtures_install_update_repair_remove_and_legacy() {
     assert_eq!(installed_meta["loader_version"], json!("0.20.1"));
     let lock = data_dir.join("instances/.locks/neo-inst.lock");
     fs::create_dir_all(&lock).unwrap();
-    let locked = run_glyph(
+    let locked = run_sigilnest(
         &data_dir,
         &jdk,
         &["loader", "repair", "neo-inst", "--java", &java_path],
@@ -3598,7 +4288,7 @@ fn mod_loader_fixtures_install_update_repair_remove_and_legacy() {
     assert_eq!(locked.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&locked.stderr).contains("locked"));
     fs::remove_dir_all(&lock).unwrap();
-    let repaired = run_glyph(
+    let repaired = run_sigilnest(
         &data_dir,
         &jdk,
         &["loader", "repair", "neo-inst", "--java", &java_path],
@@ -3676,7 +4366,7 @@ fn mod_loader_rejects_malicious_metadata_and_wires_gui_actions() {
     write_fixture_config(&data_dir, &server.base_url);
     enable_fixture_loaders(&data_dir, &server.base_url);
 
-    let install_vanilla = run_glyph(
+    let install_vanilla = run_sigilnest(
         &data_dir,
         &jdk,
         &[
@@ -3695,7 +4385,7 @@ fn mod_loader_rejects_malicious_metadata_and_wires_gui_actions() {
     fs::write(&keep, b"preserve").unwrap();
 
     for version in ["0.99.0-bad", "0.98.0-evil"] {
-        let failed = run_glyph(
+        let failed = run_sigilnest(
             &data_dir,
             &jdk,
             &[
@@ -3716,7 +4406,7 @@ fn mod_loader_rejects_malicious_metadata_and_wires_gui_actions() {
         assert!(!data_dir.join("instances/.locks/secure-inst.lock").exists());
     }
 
-    let mismatch = run_glyph(
+    let mismatch = run_sigilnest(
         &data_dir,
         &jdk,
         &[
@@ -3744,7 +4434,7 @@ fn mod_loader_rejects_malicious_metadata_and_wires_gui_actions() {
 
     let lock = data_dir.join("instances/.locks/secure-inst.lock");
     fs::create_dir_all(&lock).unwrap();
-    let locked = run_glyph(
+    let locked = run_sigilnest(
         &data_dir,
         &jdk,
         &[
@@ -3770,7 +4460,7 @@ fn mod_loader_rejects_malicious_metadata_and_wires_gui_actions() {
         "stable": true
     })
     .to_string();
-    let versions_output = run_glyph(&data_dir, &jdk, &["gui-dispatch", &versions_request], &[]);
+    let versions_output = run_sigilnest(&data_dir, &jdk, &["gui-dispatch", &versions_request], &[]);
     assert_success(&versions_output, "gui loader versions");
     let versions_json: Value = serde_json::from_slice(&versions_output.stdout).unwrap();
     assert_eq!(versions_json["ok"], json!(true));
@@ -3778,7 +4468,7 @@ fn mod_loader_rejects_malicious_metadata_and_wires_gui_actions() {
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0]["version"], json!("0.20.1"));
 
-    let gui_install = run_glyph(
+    let gui_install = run_sigilnest(
         &data_dir,
         &jdk,
         &[
@@ -3807,7 +4497,7 @@ fn mod_loader_rejects_malicious_metadata_and_wires_gui_actions() {
     );
     assert_eq!(fs::read(&keep).unwrap(), b"preserve");
 
-    let gui_repair = run_glyph(
+    let gui_repair = run_sigilnest(
         &data_dir,
         &jdk,
         &[
@@ -3826,7 +4516,7 @@ fn mod_loader_rejects_malicious_metadata_and_wires_gui_actions() {
     let gui_repair_json: Value = serde_json::from_slice(&gui_repair.stdout).unwrap();
     assert_eq!(gui_repair_json["ok"], json!(true));
 
-    let gui_remove = run_glyph(
+    let gui_remove = run_sigilnest(
         &data_dir,
         &jdk,
         &[
@@ -3844,7 +4534,7 @@ fn mod_loader_rejects_malicious_metadata_and_wires_gui_actions() {
     );
     assert_eq!(fs::read(&keep).unwrap(), b"preserve");
 
-    let gui_create = run_glyph(
+    let gui_create = run_sigilnest(
         &data_dir,
         &jdk,
         &[

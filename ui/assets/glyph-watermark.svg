@@ -1,9 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <path fill="#ffffff" fill-rule="evenodd" d="M256 36 L438 146 L438 366 L256 476 L74 366 L74 146 Z M256 74 L110 159 L110 353 L256 438 L402 353 L402 159 Z"/>
-  <path fill="#ffffff" d="M186 176 L302 176 L318 192 L318 232 L278 232 L278 214 L218 214 L198 234 L198 278 L218 298 L278 298 L278 270 L246 270 L246 234 L322 234 L322 306 L302 336 L186 336 L166 316 L166 196 Z"/>
-  <circle cx="256" cy="80" r="10"/>
-  <circle cx="256" cy="432" r="10"/>
-  <circle cx="108" cy="170" r="8"/>
-  <circle cx="404" cy="342" r="8"/>
-  <path fill="#ffffff" opacity="0.85" d="M404 60 L420 88 L404 116 L388 88 Z M108 396 L124 424 L108 452 L92 424 Z"/>
-</svg>

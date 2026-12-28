@@ -6,14 +6,14 @@ use crate::manifest;
 use crate::metadata;
 use crate::remote;
 use crate::util;
-use glyph::archive;
-use glyph::crypto;
-use glyph::fs;
-use glyph::log;
-use glyph::net;
-use glyph::platform;
-use glyph::process;
-use glyph::ui;
+use sigilnest::archive;
+use sigilnest::crypto;
+use sigilnest::fs;
+use sigilnest::log;
+use sigilnest::net;
+use sigilnest::platform;
+use sigilnest::process;
+use sigilnest::ui;
 
 pub fn canonical_loader(value) {
     let lower = value.trim().to_lowercase();
@@ -39,7 +39,7 @@ fn validate_loader_version(value) {
     if !(value is String) || value.len() == 0 || value.len() > 128 {
         return Err("loader version is empty or too long");
     }
-    let valid = glyph::util::regex_is_match("^[A-Za-z0-9][A-Za-z0-9._+-]*$", value)?;
+    let valid = sigilnest::util::regex_is_match("^[A-Za-z0-9][A-Za-z0-9._+-]*$", value)?;
     if !valid {
         return Err(`invalid loader version '${value}'`);
     }
@@ -448,7 +448,7 @@ fn validate_main_class(main_class) {
     if !(main_class is String) || main_class.len() == 0 || main_class.len() > 256 {
         return Err("loader main class is empty or too long");
     }
-    let valid = glyph::util::regex_is_match("^[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)*$", main_class)?;
+    let valid = sigilnest::util::regex_is_match("^[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)*$", main_class)?;
     if !valid {
         return Err(`invalid loader main class '${main_class}'`);
     }
@@ -648,12 +648,12 @@ pub fn load_profile(data_dir, info) {
     let expected_sha = util::req_str(info, "loader_profile_sha256")?;
     let path = profile_path(data_dir, mc_version.clone(), loader_id.clone())?;
     if !fs::is_file(path.clone()) {
-        return Err(`loader profile is missing at '${path}'; run 'glyph loader repair'`);
+        return Err(`loader profile is missing at '${path}'; run 'sigilnest loader repair'`);
     }
     let text = fs::read_to_string(path.clone())?;
     let actual_sha = crypto::sha256_string(text);
     if expected_sha.to_lowercase() != actual_sha.to_lowercase() {
-        return Err(`loader profile integrity mismatch for '${path}'; run 'glyph loader repair'`);
+        return Err(`loader profile integrity mismatch for '${path}'; run 'sigilnest loader repair'`);
     }
     let profile = match json::from_string(text) {
         Ok(value) => value,
@@ -703,7 +703,7 @@ fn xml_versions(text) {
         if position >= 0 {
             let value = chunk[0..position].trim();
             if value != "" {
-                let valid = glyph::util::regex_is_match("^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$", value)?;
+                let valid = sigilnest::util::regex_is_match("^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$", value)?;
                 if valid {
                     util::push_unique(versions, value);
                 }
@@ -1187,7 +1187,7 @@ fn token_key(text) {
         return Err(`invalid processor token '${text}'`);
     }
     let key = text[1..text.len() - 1];
-    let valid = glyph::util::regex_is_match("^[A-Z0-9_]+$", key)?;
+    let valid = sigilnest::util::regex_is_match("^[A-Z0-9_]+$", key)?;
     if !valid {
         return Err(`invalid processor token '${text}'`);
     }
@@ -1235,7 +1235,7 @@ fn build_processor_tokens(profile, mc_version, side, libraries_root, extracted_r
         }
         for entry in data_value {
             let key = entry.0;
-            let valid = glyph::util::regex_is_match("^[A-Z0-9_]+$", key)?;
+            let valid = sigilnest::util::regex_is_match("^[A-Z0-9_]+$", key)?;
             if !valid {
                 return Err(`invalid processor data key '${key}'`);
             }
@@ -1273,7 +1273,7 @@ fn resolve_processor_arg(arg, tokens, libraries_root) {
         let needle = "{" + entry.0 + "}";
         result = result.replace(needle, entry.1);
     }
-    let unresolved = glyph::util::regex_is_match("\\{[A-Za-z0-9_]+\\}", result)?;
+    let unresolved = sigilnest::util::regex_is_match("\\{[A-Za-z0-9_]+\\}", result)?;
     if unresolved {
         return Err(`unresolved processor placeholder in argument '${arg}'`);
     }
@@ -1404,7 +1404,7 @@ fn backup_processor_targets(tokens, libraries_root) {
     }
     let backups = [];
     for path in candidates {
-        let backup_path = path + ".glyph-old-" + backup_id;
+        let backup_path = path + ".sigilnest-old-" + backup_id;
         let existed = fs::exists(path.clone());
         if existed {
             if fs::is_symlink(path.clone()) {
@@ -1918,7 +1918,7 @@ async fn install_forge_loader(env, config, loader, mc_version, loader_version, d
 pub async fn install_loader_locked(env, config, data_dir, instance_name, loader_name, requested_version, java_override, refresh) {
     let loader = canonical_loader(loader_name)?;
     if loader == "Vanilla" {
-        return Err("use 'glyph loader remove' to return an instance to Vanilla");
+        return Err("use 'sigilnest loader remove' to return an instance to Vanilla");
     }
     let info = instance::load(data_dir.clone(), instance_name.clone())?;
     let mc_version = util::req_str(info.clone(), "version_id")?;

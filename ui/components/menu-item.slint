@@ -1,6 +1,6 @@
 // Popup menu item with icon, shortcut text, and keyboard activation. GPL-3.0-only.
 import { Theme } from "../theme.slint";
-import { GlyphIcon } from "icon.slint";
+import { SigilNestIcon } from "icon.slint";
 
 export component MenuItem inherits Rectangle {
     in property <string> label;
@@ -54,7 +54,7 @@ export component MenuItem inherits Rectangle {
         background: Theme.divider;
     }
 
-    if root.icon != "" : GlyphIcon {
+    if root.icon != "" : SigilNestIcon {
         x: 10px;
         y: (parent.height - self.height) / 2;
         size: 17px;

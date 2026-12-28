@@ -1,11 +1,12 @@
 [package]
-name = "glyph"
+name = "sigilnest"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.95"
 license = "GPL-3.0-only"
-description = "A Rune-first Minecraft launcher with a minimal Rust host runtime"
-repository = "https://github.com/glyph-launcher/glyph"
+description = "An open-source, cross-platform Minecraft launcher built with Rune and Rust."
+homepage = "https://sigilnest.com"
+repository = "https://github.com/ValenscoA/sigilnest"
 
 [dependencies]
 anyhow = "1"

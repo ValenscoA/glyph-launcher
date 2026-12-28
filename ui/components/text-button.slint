@@ -1,6 +1,6 @@
 // Reusable text button with optional leading icon. GPL-3.0-only.
 import { Theme } from "../theme.slint";
-import { GlyphIcon } from "icon.slint";
+import { SigilNestIcon } from "icon.slint";
 
 export component TextButton inherits Rectangle {
     in property <string> label;
@@ -81,7 +81,7 @@ export component TextButton inherits Rectangle {
         alignment: center;
         cross-axis-alignment: center;
 
-        if root.icon != "" : GlyphIcon {
+        if root.icon != "" : SigilNestIcon {
             size: root.icon-size;
             name: root.icon;
             tint: !root.enabled ? Theme.text-faint

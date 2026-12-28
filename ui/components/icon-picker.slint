@@ -1,7 +1,7 @@
 // Instance icon chooser for auto and curated per-instance variants. GPL-3.0-only.
 import { Theme } from "../theme.slint";
 import { InstanceIcon } from "instance-icon.slint";
-import { GlyphIcon } from "icon.slint";
+import { SigilNestIcon } from "icon.slint";
 
 component IconChoice inherits Rectangle {
     in property <string> label;
@@ -110,7 +110,7 @@ component IconChoice inherits Rectangle {
         border-radius: 9px;
         background: Theme.accent;
 
-        GlyphIcon {
+        SigilNestIcon {
             x: 1.5px;
             y: 1.5px;
             size: 14px;

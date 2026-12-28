@@ -6,7 +6,7 @@ use sha1::{Digest, Sha1};
 use sha2::Sha256;
 
 pub fn module() -> Result<Module, ContextError> {
-    let mut m = Module::with_crate_item("glyph", ["crypto"])?;
+    let mut m = Module::with_crate_item("sigilnest", ["crypto"])?;
     m.function("sha1_string", sha1_string).build()?;
     m.function("sha1_file", sha1_file).build()?;
     m.function("sha256_string", sha256_string).build()?;
@@ -78,7 +78,7 @@ mod tests {
 
     #[test]
     fn hashes_file_contents() {
-        let path = std::env::temp_dir().join(format!("glyph-sha1-{}.txt", std::process::id()));
+        let path = std::env::temp_dir().join(format!("sigilnest-sha1-{}.txt", std::process::id()));
         std::fs::write(&path, b"hello world").unwrap();
         assert_eq!(
             sha1_file(&path.to_string_lossy()).unwrap(),
@@ -93,7 +93,8 @@ mod tests {
             sha256_string("abc"),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
-        let path = std::env::temp_dir().join(format!("glyph-sha256-{}.txt", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("sigilnest-sha256-{}.txt", std::process::id()));
         std::fs::write(&path, b"abc").unwrap();
         assert_eq!(
             sha256_file(&path.to_string_lossy()).unwrap(),

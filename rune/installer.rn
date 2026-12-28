@@ -5,9 +5,9 @@ use crate::loader;
 use crate::manifest;
 use crate::metadata;
 use crate::util;
-use glyph::fs;
-use glyph::platform;
-use glyph::ui;
+use sigilnest::fs;
+use sigilnest::platform;
+use sigilnest::ui;
 
 pub async fn install_instance(
     data_dir,
