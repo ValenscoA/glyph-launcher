@@ -86,13 +86,14 @@ pub async fn download_one(item, config) {
                 });
             }
             Err(error) => {
-                if error.contains("cancel") || util::check_cancelled().is_err() {
+                let error_text = `${error}`;
+                if error_text.contains("cancel") || util::check_cancelled().is_err() {
                     return Err("operation cancelled");
                 }
                 if attempt + 1 >= tries {
-                    return Err(`download failed for '${path}' after ${tries} attempt(s): ${error}`);
+                    return Err(`download failed for '${path}' after ${tries} attempt(s): ${error_text}`);
                 }
-                log::warn(`download attempt ${attempt + 1} for ${path} failed: ${error}; retrying`);
+                log::warn(`download attempt ${attempt + 1} for ${path} failed: ${error_text}; retrying`);
                 let delay_ms = 250 * (attempt + 1);
                 time::sleep(time::Duration::from_millis(delay_ms)).await;
             }

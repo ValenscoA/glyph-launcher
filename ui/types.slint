@@ -5,6 +5,7 @@ export struct InstanceItem {
     version-type: string,
     group: string,
     loader: string,
+    loader-version: string,
     main-class: string,
     java-required: int,
     java-path: string,
@@ -23,6 +24,12 @@ export struct VersionItem {
     id: string,
     kind: string,
     release-time: string,
+}
+
+export struct LoaderVersionItem {
+    version: string,
+    stable: bool,
+    loader: string,
 }
 
 export struct JavaItem {

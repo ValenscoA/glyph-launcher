@@ -1,6 +1,7 @@
 // Dedicated instance editor with sidebar, log console, version info, and settings. GPL-3.0-only.
 import { Theme } from "../theme.slint";
-import { LogLineItem, JavaItem } from "../types.slint";
+import { LoaderVersionItem, LogLineItem, JavaItem } from "../types.slint";
+import { LoaderChip } from "../components/loader-chip.slint";
 import { GlyphIcon } from "../components/icon.slint";
 import { IconButton } from "../components/icon-button.slint";
 import { InstanceIcon } from "../components/instance-icon.slint";
@@ -8,6 +9,7 @@ import { LaunchButton } from "../components/launch-button.slint";
 import { NavItem } from "../components/nav-item.slint";
 import { LogViewer } from "../components/log-viewer.slint";
 import { TextButton } from "../components/text-button.slint";
+import { ToggleCheck } from "../components/toggle-check.slint";
 import { TextField } from "../components/text-field.slint";
 import { TextArea } from "../components/text-area.slint";
 import { ScrollArea } from "../components/scroll-area.slint";
@@ -19,6 +21,7 @@ export component EditorView inherits Rectangle {
     in property <string> version-id: "";
     in property <string> version-type: "";
     in property <string> loader: "Vanilla";
+    in property <string> loader-version: "";
     in property <string> main-class: "";
     in property <string> assets-index-id: "";
     in property <int> java-required: 0;
@@ -48,6 +51,11 @@ export component EditorView inherits Rectangle {
     in property <length> log-content-width-px: 0px;
     in property <bool> busy: false;
     in property <bool> launching: false;
+    in property <[LoaderVersionItem]> loader-versions;
+    in property <bool> loader-versions-loading: false;
+    in-out property <bool> loader-stable-only: false;
+    in-out property <string> loader-choice: "Vanilla";
+    in-out property <string> loader-version-choice: "";
 
     callback close-requested();
     callback section-requested(section: string);
@@ -56,6 +64,12 @@ export component EditorView inherits Rectangle {
     callback launch-options-requested();
     callback save-settings-requested();
     callback verify-requested();
+    callback loader-changed(name: string);
+    callback loader-version-changed(version: string);
+    callback loader-stable-only-changed(value: bool);
+    callback loader-install-requested();
+    callback loader-remove-requested();
+    callback loader-repair-requested();
 
     callback log-find-next(query: string);
     callback log-clear-requested();
@@ -448,7 +462,7 @@ export component EditorView inherits Rectangle {
                                             font-weight: 700;
                                         }
                                         Text {
-                                            text: root.loader + " · " + root.version-type + " · Java " + root.java-required;
+                                            text: (root.loader-version == "" ? root.loader : root.loader + " " + root.loader-version) + " · " + root.version-type + " · Java " + root.java-required;
                                             color: Theme.text-muted;
                                             font-size: Theme.font-size-caption;
                                         }
@@ -504,7 +518,7 @@ export component EditorView inherits Rectangle {
                                         height: 44px;
                                         HorizontalLayout {
                                             Text { text: "Loader"; color: Theme.text-muted; font-size: Theme.font-size-body; vertical-alignment: center; horizontal-stretch: 1; }
-                                            Text { text: root.loader; color: Theme.text; font-size: Theme.font-size-body; font-weight: 500; vertical-alignment: center; }
+                                            Text { text: root.loader-version == "" ? root.loader : root.loader + " " + root.loader-version; color: Theme.text; font-size: Theme.font-size-body; font-weight: 500; vertical-alignment: center; }
                                         }
                                     }
                                     Rectangle { height: 1px; background: Theme.divider; }
@@ -530,6 +544,171 @@ export component EditorView inherits Rectangle {
                                             Text { text: "Asset Index"; color: Theme.text-muted; font-size: Theme.font-size-body; vertical-alignment: center; horizontal-stretch: 1; }
                                             Text { text: root.assets-index-id == "" ? "Default" : root.assets-index-id; color: Theme.text; font-size: Theme.font-size-body; font-weight: 500; vertical-alignment: center; }
                                         }
+                                    }
+                                }
+                            }
+
+                            Text {
+                                text: "Mod Loader";
+                                color: Theme.text;
+                                font-size: Theme.font-size-section;
+                                font-weight: 600;
+                            }
+
+                            Rectangle {
+                                border-radius: Theme.radius-lg;
+                                background: Theme.bg-panel;
+                                border-width: 1px;
+                                border-color: Theme.border;
+
+                                VerticalLayout {
+                                    padding-left: 18px;
+                                    padding-right: 18px;
+                                    padding-top: 14px;
+                                    padding-bottom: 14px;
+                                    spacing: 10px;
+
+                                    Text {
+                                        text: root.loader == "Vanilla" ? "No mod loader installed. Select a loader to install one." : "Installed: " + root.loader + " " + root.loader-version;
+                                        color: Theme.text-muted;
+                                        font-size: Theme.font-size-caption;
+                                        wrap: word-wrap;
+                                    }
+                                    HorizontalLayout {
+                                        height: 34px;
+                                        spacing: 6px;
+                                        LoaderChip { label: "Vanilla"; horizontal-stretch: 1; selected: root.loader-choice == "Vanilla"; enabled: !root.busy; clicked => { root.loader-choice = "Vanilla"; root.loader-version-choice = ""; root.loader-changed("Vanilla"); } }
+                                        LoaderChip { label: "Fabric"; horizontal-stretch: 1; selected: root.loader-choice == "Fabric"; enabled: !root.busy; clicked => { root.loader-choice = "Fabric"; root.loader-version-choice = ""; root.loader-changed("Fabric"); } }
+                                        LoaderChip { label: "Quilt"; horizontal-stretch: 1; selected: root.loader-choice == "Quilt"; enabled: !root.busy; clicked => { root.loader-choice = "Quilt"; root.loader-version-choice = ""; root.loader-changed("Quilt"); } }
+                                        LoaderChip { label: "Forge"; horizontal-stretch: 1; selected: root.loader-choice == "Forge"; enabled: !root.busy; clicked => { root.loader-choice = "Forge"; root.loader-version-choice = ""; root.loader-changed("Forge"); } }
+                                        LoaderChip { label: "NeoForge"; horizontal-stretch: 1; selected: root.loader-choice == "NeoForge"; enabled: !root.busy; clicked => { root.loader-choice = "NeoForge"; root.loader-version-choice = ""; root.loader-changed("NeoForge"); } }
+                                    }
+                                    if root.loader-choice != "Vanilla" : VerticalLayout {
+                                        spacing: 5px;
+                                        HorizontalLayout {
+                                            height: 26px;
+                                            spacing: 8px;
+                                            Text {
+                                                text: root.loader-version-choice == "" ? "Compatible " + root.loader-choice + " versions" : "Selected: " + root.loader-version-choice;
+                                                color: Theme.text-muted;
+                                                font-size: 12px;
+                                                vertical-alignment: center;
+                                                horizontal-stretch: 1;
+                                                overflow: elide;
+                                            }
+                                            ToggleCheck {
+                                                label: "Stable only";
+                                                checked <=> root.loader-stable-only;
+                                                toggled(v) => { root.loader-stable-only-changed(v); }
+                                            }
+                                        }
+                                        Rectangle {
+                                            height: 132px;
+                                            border-radius: Theme.radius-md;
+                                            background: Theme.bg-editor;
+                                            border-width: 1px;
+                                            border-color: Theme.border;
+                                            clip: true;
+                                            ScrollArea {
+                                                width: 100%;
+                                                height: 100%;
+                                                vertical-scrollbar-policy: ScrollBarPolicy.as-needed;
+                                                horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+                                                VerticalLayout {
+                                                    width: 100%;
+                                                    padding: 4px;
+                                                    spacing: 1px;
+                                                    alignment: start;
+                                                    if root.loader-versions-loading : Text {
+                                                        height: 78px;
+                                                        text: "Loading compatible loader versions…";
+                                                        color: Theme.text-muted;
+                                                        font-size: 12px;
+                                                        horizontal-alignment: center;
+                                                        vertical-alignment: center;
+                                                    }
+                                                    if !root.loader-versions-loading && root.loader-versions.length == 0 : Text {
+                                                        height: 78px;
+                                                        text: "No compatible loader versions available";
+                                                        color: Theme.text-muted;
+                                                        font-size: 12px;
+                                                        horizontal-alignment: center;
+                                                        vertical-alignment: center;
+                                                    }
+                                                    for loader-version in root.loader-versions : Rectangle {
+                                                        height: 34px;
+                                                        border-radius: Theme.radius-sm;
+                                                        background: root.loader-version-choice == loader-version.version ? Theme.accent.with-alpha(0.14)
+                                                            : editor-loader-version-touch.has-hover ? Theme.bg-elevated-hover : transparent;
+                                                        accessible-role: button;
+                                                        accessible-label: "Select editor loader version " + loader-version.version;
+                                                        accessible-action-default => { root.loader-version-choice = loader-version.version; root.loader-version-changed(loader-version.version); }
+                                                        editor-loader-version-touch := TouchArea {
+                                                            width: 100%;
+                                                            height: 100%;
+                                                            mouse-cursor: pointer;
+                                                            clicked => { root.loader-version-choice = loader-version.version; root.loader-version-changed(loader-version.version); }
+                                                        }
+                                                        Text {
+                                                            x: 9px;
+                                                            y: 0;
+                                                            width: parent.width - 100px;
+                                                            height: parent.height;
+                                                            text: loader-version.version;
+                                                            color: root.loader-version-choice == loader-version.version ? Theme.accent : Theme.text;
+                                                            font-size: 12px;
+                                                            font-weight: root.loader-version-choice == loader-version.version ? 600 : 400;
+                                                            vertical-alignment: center;
+                                                            overflow: elide;
+                                                        }
+                                                        Text {
+                                                            x: parent.width - 88px;
+                                                            y: 0;
+                                                            width: 80px;
+                                                            height: parent.height;
+                                                            text: loader-version.stable ? "Stable" : "Experimental";
+                                                            color: loader-version.stable ? Theme.accent : Theme.text-faint;
+                                                            font-size: 11px;
+                                                            vertical-alignment: center;
+                                                            horizontal-alignment: right;
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        height: 38px;
+                                        spacing: 8px;
+                                        TextButton {
+                                            label: root.loader == "Vanilla" ? "Install Loader" : "Change Loader";
+                                            icon: "download";
+                                            min-button-width: 148px;
+                                            primary: true;
+                                            enabled: !root.busy && root.loader-choice != "Vanilla" && root.loader-version-choice != "";
+                                            clicked => { root.loader-install-requested(); }
+                                        }
+                                        TextButton {
+                                            label: "Repair Loader";
+                                            icon: "refresh";
+                                            min-button-width: 136px;
+                                            enabled: !root.busy && root.loader != "Vanilla";
+                                            clicked => { root.loader-repair-requested(); }
+                                        }
+                                        TextButton {
+                                            label: "Remove Loader";
+                                            icon: "trash";
+                                            min-button-width: 136px;
+                                            danger: true;
+                                            enabled: !root.busy && root.loader != "Vanilla";
+                                            clicked => { root.loader-remove-requested(); }
+                                        }
+                                    }
+                                    Text {
+                                        text: "Forge and NeoForge installer processors execute third-party Java code from verified installer artifacts. They are not sandboxed.";
+                                        color: Theme.text-faint;
+                                        font-size: 11px;
+                                        wrap: word-wrap;
                                     }
                                 }
                             }

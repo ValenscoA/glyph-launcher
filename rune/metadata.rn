@@ -175,9 +175,305 @@ pub fn required_java_major(version_json) {
     8
 }
 
+fn is_digits(text) {
+    if text.len() == 0 {
+        return false;
+    }
+    let bytes = text.as_bytes();
+    let index = 0;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if byte < 48 || byte > 57 {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+fn compare_text(left, right) {
+    let a = left.as_bytes();
+    let b = right.as_bytes();
+    let count = if a.len() < b.len() { a.len() } else { b.len() };
+    let index = 0;
+    while index < count {
+        if a[index] < b[index] {
+            return -1;
+        }
+        if a[index] > b[index] {
+            return 1;
+        }
+        index += 1;
+    }
+    if a.len() < b.len() {
+        return -1;
+    }
+    if a.len() > b.len() {
+        return 1;
+    }
+    0
+}
+
+pub fn maven_coordinate(spec) {
+    if !(spec is String) {
+        return Err("Maven coordinate must be a string");
+    }
+    if spec.len() == 0 || spec.len() > 512 || spec.contains("\n") || spec.contains("\r") || spec.contains("\0") {
+        return Err("Maven coordinate is empty or unsafe");
+    }
+    let base = spec;
+    let extension = "jar";
+    let at_parts = spec.split("@").collect::<Vec>();
+    if at_parts.len() > 2 {
+        return Err(`invalid Maven coordinate '${spec}'`);
+    }
+    if at_parts.len() == 2 {
+        base = at_parts[0];
+        extension = at_parts[1];
+        if extension == "" || extension.len() > 16 {
+            return Err(`invalid Maven extension in '${spec}'`);
+        }
+        let ext_ok = glyph::util::regex_is_match("^[A-Za-z0-9._+-]+$", extension)?;
+        if !ext_ok {
+            return Err(`invalid Maven extension in '${spec}'`);
+        }
+    }
+    let parts = base.split(":").collect::<Vec>();
+    if parts.len() < 3 || parts.len() > 4 {
+        return Err(`Maven coordinate '${spec}' must be group:artifact:version[:classifier]`);
+    }
+    let group = parts[0];
+    let artifact = parts[1];
+    let version = parts[2];
+    let classifier = "";
+    if parts.len() == 4 {
+        classifier = parts[3];
+    }
+    let component_regex = "^[A-Za-z0-9._+-]+$";
+    for value in [group, artifact, version] {
+        if value == "" || !glyph::util::regex_is_match(component_regex, value)? {
+            return Err(`invalid Maven coordinate component in '${spec}'`);
+        }
+    }
+    if classifier != "" && !glyph::util::regex_is_match(component_regex, classifier)? {
+        return Err(`invalid Maven classifier in '${spec}'`);
+    }
+    for segment in group.split(".") {
+        if segment == "" || !glyph::util::regex_is_match(component_regex, segment)? {
+            return Err(`invalid Maven group in '${spec}'`);
+        }
+    }
+    let file_name = artifact + "-" + version + (if classifier != "" { "-" + classifier } else { "" }) + "." + extension;
+    let path = group.replace(".", "/") + "/" + artifact + "/" + version + "/" + file_name;
+    util::safe_relative_path(path.clone())?;
+    Ok(#{
+        "group": group,
+        "artifact": artifact,
+        "version": version,
+        "classifier": classifier,
+        "extension": extension,
+        "path": path,
+        "key": group + ":" + artifact + ":" + classifier + ":" + extension,
+    })
+}
+
+fn version_tokens(text) {
+    let normalized = text.replace("-", ".").replace("_", ".").replace("+", ".");
+    let tokens = [];
+    for part in normalized.split(".") {
+        if part != "" {
+            tokens.push(part);
+        }
+    }
+    tokens
+}
+
+pub fn compare_maven_versions(left, right) {
+    let a = version_tokens(left);
+    let b = version_tokens(right);
+    let count = if a.len() < b.len() { a.len() } else { b.len() };
+    let index = 0;
+    while index < count {
+        let x = a[index];
+        let y = b[index];
+        if x != y {
+            let x_digits = is_digits(x);
+            let y_digits = is_digits(y);
+            if x_digits && y_digits {
+                let xn = match x.parse::<i64>() {
+                    Ok(value) => value,
+                    Err(_) => -1,
+                };
+                let yn = match y.parse::<i64>() {
+                    Ok(value) => value,
+                    Err(_) => -1,
+                };
+                if xn >= 0 && yn >= 0 {
+                    if xn < yn {
+                        return -1;
+                    }
+                    if xn > yn {
+                        return 1;
+                    }
+                } else {
+                    if x.len() < y.len() {
+                        return -1;
+                    }
+                    if x.len() > y.len() {
+                        return 1;
+                    }
+                    let order = compare_text(x, y);
+                    if order != 0 {
+                        return order;
+                    }
+                }
+            } else if x_digits {
+                return 1;
+            } else if y_digits {
+                return -1;
+            } else {
+                let order = compare_text(x, y);
+                if order != 0 {
+                    return order;
+                }
+            }
+        }
+        index += 1;
+    }
+    if a.len() < b.len() {
+        let next = b[a.len()];
+        if is_digits(next) {
+            return -1;
+        }
+        return 1;
+    }
+    if a.len() > b.len() {
+        let next = a[b.len()];
+        if is_digits(next) {
+            return 1;
+        }
+        return -1;
+    }
+    0
+}
+
+fn library_merge_key(library) {
+    if !(library is Object) {
+        return Err("library entry must be an object");
+    }
+    let name = util::req_str(library, "name")?;
+    let coordinate = maven_coordinate(name)?;
+    Ok(coordinate["key"])
+}
+
+fn merge_libraries(parent_libraries, child_libraries) {
+    if !(parent_libraries is Vec) || !(child_libraries is Vec) {
+        return Err("version libraries must be arrays");
+    }
+    let merged = [];
+    for library in parent_libraries {
+        let _key = library_merge_key(library.clone())?;
+        merged.push(library);
+    }
+    for library in child_libraries {
+        let key = library_merge_key(library.clone())?;
+        let found = -1;
+        let index = 0;
+        while index < merged.len() {
+            let existing_key = library_merge_key(merged[index].clone())?;
+            if existing_key == key {
+                found = index;
+            }
+            index += 1;
+        }
+        if found < 0 {
+            merged.push(library);
+        } else {
+            let existing = merged[found];
+            let existing_name = util::req_str(existing.clone(), "name")?;
+            let child_name = util::req_str(library.clone(), "name")?;
+            let existing_coord = maven_coordinate(existing_name)?;
+            let child_coord = maven_coordinate(child_name)?;
+            let existing_version = existing_coord["version"];
+            let child_version = child_coord["version"];
+            if compare_maven_versions(child_version, existing_version) >= 0 {
+                merged[found] = library;
+            }
+        }
+    }
+    Ok(merged)
+}
+
+fn merge_arguments(parent_arguments, child_arguments) {
+    let merged = #{};
+    for entry in parent_arguments {
+        merged[entry.0] = entry.1;
+    }
+    for entry in child_arguments {
+        let key = entry.0;
+        let value = entry.1;
+        if merged.contains_key(key) && merged[key] is Vec && value is Vec {
+            let combined = [];
+            for item in merged[key] {
+                combined.push(item);
+            }
+            for item in value {
+                combined.push(item);
+            }
+            merged[key] = combined;
+        } else {
+            merged[key] = value;
+        }
+    }
+    Ok(merged)
+}
+
+pub fn merge_versions(parent, child, base_version) {
+    if !(parent is Object) || !(child is Object) {
+        return Err("version metadata must be objects");
+    }
+    util::validate_id(base_version, "base Minecraft version id")?;
+    let merged = #{};
+    for entry in parent {
+        if entry.0 != "inheritsFrom" {
+            if entry.0 == "arguments" && child.contains_key("minecraftArguments") && !child.contains_key("arguments") {
+                continue;
+            }
+            merged[entry.0] = entry.1;
+        }
+    }
+    for entry in child {
+        if entry.0 != "inheritsFrom" {
+            merged[entry.0] = entry.1;
+        }
+    }
+    if parent.contains_key("libraries") && child.contains_key("libraries") {
+        merged["libraries"] = merge_libraries(parent["libraries"], child["libraries"])?;
+    } else if child.contains_key("libraries") && !(child["libraries"] is Vec) {
+        return Err("version libraries must be an array");
+    }
+    if parent.contains_key("arguments") && child.contains_key("arguments") {
+        if !(parent["arguments"] is Object) || !(child["arguments"] is Object) {
+            return Err("version arguments must be objects");
+        }
+        merged["arguments"] = merge_arguments(parent["arguments"], child["arguments"])?;
+    }
+    if child.contains_key("logging") {
+        if child["logging"] is Object {
+            if !child["logging"].contains_key("client") && parent.contains_key("logging") {
+                merged["logging"] = parent["logging"];
+            }
+        } else if parent.contains_key("logging") {
+            merged["logging"] = parent["logging"];
+        }
+    }
+    merged["glyphBaseVersion"] = base_version;
+    Ok(merged)
+}
+
 pub fn build_base_plan(version_json, paths, context) {
     if version_json.contains_key("inheritsFrom") {
-        return Err("version inheritance (inheritsFrom) is not supported in this milestone");
+        return Err("version inheritance (inheritsFrom) must be resolved before building plans");
     }
 
     let version_id = util::req_str(version_json, "id")?;
@@ -201,7 +497,12 @@ pub fn build_base_plan(version_json, paths, context) {
 
     let version_downloads = util::req_obj(version_json, "downloads")?;
     let client = util::req_obj(version_downloads, "client")?;
-    let client_path = client_jar_path(paths, version_id);
+    let client_version_id = match util::opt_str(version_json.clone(), "glyphBaseVersion") {
+        Some(value) => value,
+        None => version_id,
+    };
+    util::validate_id(client_version_id, "base Minecraft version id")?;
+    let client_path = client_jar_path(paths, client_version_id);
     let client_download = artifact_download(client, "client", client_path.clone())?;
     downloads.push(client_download);
 

@@ -328,6 +328,508 @@ exit "${GLYPH_TEST_EXIT:-0}"
     jdk
 }
 
+#[cfg(unix)]
+fn fake_processor_jdk(root: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+
+    let jdk = fake_jdk(root);
+    let script = r#"#!/bin/sh
+FAIL=0
+ROOT=""
+prev=""
+for arg in "$@"; do
+  if [ "$prev" = "--output" ]; then
+    mkdir -p "$(dirname "$arg")"
+    case "$arg" in
+      *mappings*) printf 'fixture-mappings\n' > "$arg" ;;
+      *official*) printf 'fixture-official\n' > "$arg" ;;
+      *client*) printf 'fixture-patched-client\n' > "$arg" ;;
+      *slim*) printf 'fixture-slim\n' > "$arg" ;;
+      *extra*) printf 'fixture-extra\n' > "$arg" ;;
+      *) printf 'fixture-output\n' > "$arg" ;;
+    esac
+  fi
+  if [ "$arg" = "--fail" ]; then FAIL=1; fi
+  if [ "$prev" = "--root" ]; then ROOT="$arg"; fi
+  prev="$arg"
+done
+if [ -n "$ROOT" ]; then
+  mkdir -p "$ROOT"
+  printf '%s\n' "$@" >> "$ROOT/processor-args.log"
+fi
+if [ "$FAIL" = "1" ]; then
+  echo "fixture processor failure" >&2
+  exit 3
+fi
+exit 0
+"#;
+    let path = jdk.join("bin/java");
+    fs::write(&path, script).unwrap();
+    let mut permissions = fs::metadata(&path).unwrap().permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(&path, permissions).unwrap();
+    jdk
+}
+
+fn add_sidecars(routes: &mut HashMap<String, Vec<u8>>, path: &str, bytes: &[u8]) {
+    routes.insert(path.to_string(), bytes.to_vec());
+    routes.insert(format!("{path}.sha1"), sha1_hex(bytes).into_bytes());
+    routes.insert(format!("{path}.sha256"), sha256_hex(bytes).into_bytes());
+}
+
+fn enable_fixture_loaders(data_dir: &Path, server_base: &str) {
+    let path = data_dir.join("config.toml");
+    let mut text = fs::read_to_string(&path).unwrap();
+    text.push_str(&format!(
+        "fabric_meta_url = \"{server_base}/fabric/v2\"\n\
+         quilt_meta_url = \"{server_base}/quilt/v3\"\n\
+         forge_maven_url = \"{server_base}/forge\"\n\
+         neoforge_maven_url = \"{server_base}/neoforge\"\n\
+         libraries_url = \"{server_base}/minecraft-libs\"\n"
+    ));
+    fs::write(path, text).unwrap();
+}
+
+fn maven_metadata_xml(versions: &[&str]) -> Vec<u8> {
+    let body = versions
+        .iter()
+        .map(|version| format!("<version>{version}</version>"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<metadata><versioning><versions>\n{body}\n</versions></versioning></metadata>\n"
+    )
+    .into_bytes()
+}
+
+fn add_meta_loader_fixture(
+    routes: &mut HashMap<String, Vec<u8>>,
+    base_url: &str,
+    loader: &str,
+    mc: &str,
+    versions: &[(&str, bool)],
+    bad_inherits: Option<&str>,
+) {
+    let lower = loader.to_lowercase();
+    let list_entries = versions
+        .iter()
+        .map(|(version, stable)| {
+            if loader == "Fabric" {
+                json!({"loader": {"version": version, "stable": stable}})
+            } else {
+                json!({"loader": {"version": version}})
+            }
+        })
+        .collect::<Vec<_>>();
+    routes.insert(
+        format!(
+            "/{lower}/v{}/versions/loader/{mc}",
+            if loader == "Fabric" { "2" } else { "3" }
+        ),
+        serde_json::to_vec(&list_entries).unwrap(),
+    );
+    let artifact_dir = format!("/{lower}-libs");
+    let a_bytes = format!("{lower}-artifact-a").into_bytes();
+    let b_bytes = format!("{lower}-artifact-b").into_bytes();
+    let a_path = format!("{artifact_dir}/example/{lower}-a/1.0/{lower}-a-1.0.jar");
+    let b_path = format!("{artifact_dir}/example/{lower}-b/1.0/{lower}-b-1.0.jar");
+    add_sidecars(routes, &a_path, &a_bytes);
+    add_sidecars(routes, &b_path, &b_bytes);
+    for (version, _stable) in versions {
+        let profile_id = if loader == "Fabric" {
+            format!("fabric-loader-{version}-{mc}")
+        } else {
+            format!("quilt-loader-{version}-{mc}")
+        };
+        let inherits = bad_inherits.unwrap_or(mc);
+        let profile = json!({
+            "id": profile_id,
+            "inheritsFrom": inherits,
+            "mainClass": if loader == "Fabric" {
+                "net.fabricmc.loader.impl.launch.knot.KnotClient"
+            } else {
+                "org.quiltmc.loader.impl.launch.knot.KnotClient"
+            },
+            "type": "release",
+            "releaseTime": "2026-01-01T00:00:00+00:00",
+            "time": "2026-01-01T00:00:00+00:00",
+            "arguments": {
+                "game": [],
+                "jvm": [format!("-D{lower}LoaderFixture=true")]
+            },
+            "libraries": [
+                {
+                    "name": format!("example:{lower}-a:1.0"),
+                    "url": format!("{base_url}{artifact_dir}/"),
+                    "sha1": sha1_hex(&a_bytes),
+                    "size": a_bytes.len()
+                },
+                {
+                    "name": format!("example:{lower}-b:1.0"),
+                    "url": format!("{base_url}{artifact_dir}/")
+                }
+            ]
+        });
+        routes.insert(
+            format!(
+                "/{lower}/v{}/versions/loader/{mc}/{version}/profile/json",
+                if loader == "Fabric" { "2" } else { "3" }
+            ),
+            serde_json::to_vec(&profile).unwrap(),
+        );
+    }
+}
+
+fn sha1_of(text: &[u8]) -> String {
+    sha1_hex(text)
+}
+
+fn add_processor_loader_fixture(
+    routes: &mut HashMap<String, Vec<u8>>,
+    base_url: &str,
+    loader: &str,
+    mc: &str,
+    artifact_version: &str,
+    profile_id: &str,
+    fail_processor: bool,
+) {
+    let mappings = b"fixture-mappings\n";
+    let official = b"fixture-official\n";
+    let patched = b"fixture-patched-client\n";
+    let processor_bytes = build_zip(&[(
+        "META-INF/MANIFEST.MF",
+        b"Manifest-Version: 1.0\nMain-Class: fixture.ProcessorMain\n".as_slice(),
+    )]);
+    let toolinput_bytes = b"fixture-toolinput-zip";
+    let loader_lib_bytes = b"fixture-loader-lib";
+    let fixture_lib_prefix = if loader == "Forge" {
+        "/forge-libs"
+    } else {
+        "/neoforge-libs"
+    };
+    let processor_path = format!("{fixture_lib_prefix}/example/processor/1.0/processor-1.0.jar");
+    let toolinput_path = format!("{fixture_lib_prefix}/example/toolinput/1.0/toolinput-1.0.zip");
+    let loader_lib_path = format!("{fixture_lib_prefix}/example/loader-lib/2.0/loader-lib-2.0.jar");
+    add_sidecars(routes, &processor_path, &processor_bytes);
+    add_sidecars(routes, &toolinput_path, toolinput_bytes);
+    add_sidecars(routes, &loader_lib_path, loader_lib_bytes);
+    let generated_path = format!("example/forge/{profile_id}/forge-{profile_id}-client.jar");
+    let mappings_sha = sha1_of(mappings);
+    let official_sha = sha1_of(official);
+    let patched_sha = sha1_of(patched);
+    let mut processor_args = vec![
+        "--input".to_string(),
+        "[example:toolinput:1.0@zip]".to_string(),
+        "--patch".to_string(),
+        "{BINPATCH}".to_string(),
+        "--installer".to_string(),
+        "{INSTALLER}".to_string(),
+        "--minecraft".to_string(),
+        "{MINECRAFT_JAR}".to_string(),
+        "--side".to_string(),
+        "{SIDE}".to_string(),
+        "--root".to_string(),
+        "{ROOT}".to_string(),
+        "--output".to_string(),
+        "{MOJMAPS}".to_string(),
+        "--output".to_string(),
+        "{MC_OFF}".to_string(),
+        "--output".to_string(),
+        "{PATCHED}".to_string(),
+    ];
+    if fail_processor {
+        processor_args.push("--fail".to_string());
+    }
+    let processor = json!({
+        "jar": "example:processor:1.0",
+        "classpath": ["example:processor:1.0"],
+        "args": processor_args,
+        "outputs": {
+            "{MOJMAPS}": "{MOJMAPS_SHA}",
+            "{MC_OFF}": "{MC_OFF_SHA}",
+            "{PATCHED}": "{PATCHED_SHA}"
+        }
+    });
+    let server_processor = json!({
+        "sides": ["server"],
+        "jar": "example:processor:1.0",
+        "classpath": ["example:processor:1.0"],
+        "args": ["--server-only", "--fail", "--output", "{SERVER_ONLY}"]
+    });
+    let install_profile = json!({
+        "spec": 1,
+        "profile": if loader == "Forge" { "forge" } else { "NeoForge" },
+        "version": profile_id,
+        "minecraft": mc,
+        "json": "/version.json",
+        "libraries": [
+            {
+                "name": "example:processor:1.0",
+                "downloads": {"artifact": {
+                    "path": "example/processor/1.0/processor-1.0.jar",
+                    "url": format!("{base_url}{processor_path}"),
+                    "sha1": sha1_of(&processor_bytes),
+                    "size": processor_bytes.len()
+                }}
+            },
+            {
+                "name": "example:toolinput:1.0@zip",
+                "downloads": {"artifact": {
+                    "path": "example/toolinput/1.0/toolinput-1.0.zip",
+                    "url": format!("{base_url}{toolinput_path}"),
+                    "sha1": sha1_of(toolinput_bytes),
+                    "size": toolinput_bytes.len()
+                }}
+            }
+        ],
+        "processors": [processor, server_processor],
+        "data": {
+            "BINPATCH": {"client": "/data/client.bin", "server": "/data/server.bin"},
+            "MOJMAPS": {"client": format!("[example:client:{mc}:mappings@txt]")},
+            "MOJMAPS_SHA": {"client": format!("'{mappings_sha}'")},
+            "MC_OFF": {"client": format!("[example:client:{mc}:official]")},
+            "MC_OFF_SHA": {"client": format!("'{official_sha}'")},
+            "PATCHED": {"client": format!("[example:forge:{profile_id}:client]")},
+            "PATCHED_SHA": {"client": format!("'{patched_sha}'")},
+            "SERVER_ONLY": {"client": format!("[example:server:{mc}:only]")},
+            "SERVER_ONLY_SHA": {"client": format!("'{}'", "1".repeat(40))}
+        }
+    });
+    let version = json!({
+        "id": profile_id,
+        "inheritsFrom": mc,
+        "mainClass": "com.example.LoaderMain",
+        "type": "release",
+        "releaseTime": "2026-01-01T00:00:00+00:00",
+        "time": "2026-01-01T00:00:00+00:00",
+        "arguments": {
+            "game": ["--loader-marker", "${version_name}"],
+            "jvm": ["-DloaderFixture=true"]
+        },
+        "libraries": [
+            {
+                "name": format!("example:forge:{profile_id}:client"),
+                "downloads": {"artifact": {
+                    "path": generated_path,
+                    "url": "",
+                    "sha1": patched_sha,
+                    "size": patched.len()
+                }}
+            },
+            {
+                "name": "example:loader-lib:2.0",
+                "downloads": {"artifact": {
+                    "path": "example/loader-lib/2.0/loader-lib-2.0.jar",
+                    "url": format!("{base_url}{loader_lib_path}"),
+                    "sha1": sha1_of(loader_lib_bytes),
+                    "size": loader_lib_bytes.len()
+                }}
+            }
+        ]
+    });
+    let installer = build_zip(&[
+        (
+            "install_profile.json",
+            serde_json::to_vec(&install_profile).unwrap().as_slice(),
+        ),
+        (
+            "version.json",
+            serde_json::to_vec(&version).unwrap().as_slice(),
+        ),
+        ("data/client.bin", b"fixture-patch"),
+    ]);
+    let (installer_path, metadata_path) = if loader == "Forge" {
+        (
+            format!("/forge/net/minecraftforge/forge/{artifact_version}/forge-{artifact_version}-installer.jar"),
+            "/forge/net/minecraftforge/forge/maven-metadata.xml".to_string(),
+        )
+    } else {
+        (
+            format!("/neoforge/net/neoforged/forge/{artifact_version}/forge-{artifact_version}-installer.jar"),
+            "/neoforge/net/neoforged/forge/maven-metadata.xml".to_string(),
+        )
+    };
+    add_sidecars(routes, &installer_path, &installer);
+    let mut metadata_versions = Vec::new();
+    if let Some(existing) = routes.get(&metadata_path) {
+        let text = String::from_utf8_lossy(existing).to_string();
+        for line in text.lines() {
+            if let Some(start) = line.find("<version>") {
+                if let Some(end) = line.find("</version>") {
+                    metadata_versions.push(line[start + 9..end].to_string());
+                }
+            }
+        }
+    }
+    if !metadata_versions
+        .iter()
+        .any(|item| item == artifact_version)
+    {
+        metadata_versions.push(artifact_version.to_string());
+    }
+    let versions_refs: Vec<&str> = metadata_versions.iter().map(String::as_str).collect();
+    routes.insert(metadata_path, maven_metadata_xml(&versions_refs));
+}
+
+fn add_forge_legacy_1_12_fixture(
+    routes: &mut HashMap<String, Vec<u8>>,
+    base_url: &str,
+    mc: &str,
+    artifact_version: &str,
+    profile_id: &str,
+) {
+    let universal = b"legacy-forge-1.12-universal";
+    let legacy_lib = b"legacy-lib-content";
+    let lib_path = "/legacy-libs/example/legacy-lib/1.0/legacy-lib-1.0.jar";
+    add_sidecars(routes, lib_path, legacy_lib);
+    let coords = format!("net.minecraftforge:forge:{artifact_version}");
+    let forge_rel =
+        format!("net/minecraftforge/forge/{artifact_version}/forge-{artifact_version}.jar");
+    let version = json!({
+        "id": profile_id,
+        "inheritsFrom": mc,
+        "mainClass": "net.minecraft.launchwrapper.Launch",
+        "type": "release",
+        "time": "2026-01-01T00:00:00+00:00",
+        "releaseTime": "2026-01-01T00:00:00+00:00",
+        "minecraftArguments": "--username ${auth_player_name} --version ${version_name} --gameDir ${game_directory} --assetsDir ${assets_root} --assetIndex ${assets_index_name} --uuid ${auth_uuid} --accessToken ${auth_access_token} --tweakClass fixture.Tweaker",
+        "libraries": [
+            {
+                "name": coords,
+                "downloads": {"artifact": {
+                    "path": forge_rel,
+                    "url": "",
+                    "sha1": sha1_of(universal),
+                    "size": universal.len()
+                }}
+            },
+            {
+                "name": "example:legacy-lib:1.0",
+                "url": format!("{base_url}/legacy-libs/"),
+                "sha1": sha1_of(legacy_lib)
+            }
+        ]
+    });
+    let install_profile = json!({
+        "spec": 0,
+        "profile": "forge",
+        "version": profile_id,
+        "minecraft": mc,
+        "json": "/version.json",
+        "libraries": [],
+        "processors": [],
+        "data": {}
+    });
+    let installer = build_zip(&[
+        (
+            "install_profile.json",
+            serde_json::to_vec(&install_profile).unwrap().as_slice(),
+        ),
+        (
+            "version.json",
+            serde_json::to_vec(&version).unwrap().as_slice(),
+        ),
+        (format!("maven/{forge_rel}").as_str(), universal.as_slice()),
+    ]);
+    let installer_path = format!(
+        "/forge/net/minecraftforge/forge/{artifact_version}/forge-{artifact_version}-installer.jar"
+    );
+    add_sidecars(routes, &installer_path, &installer);
+    let universal_path = format!(
+        "/forge/net/minecraftforge/forge/{artifact_version}/forge-{artifact_version}-universal.jar"
+    );
+    add_sidecars(routes, &universal_path, universal);
+    let metadata_path = "/forge/net/minecraftforge/forge/maven-metadata.xml".to_string();
+    let mut versions = Vec::new();
+    if let Some(existing) = routes.get(&metadata_path) {
+        let text = String::from_utf8_lossy(existing).to_string();
+        for line in text.lines() {
+            if let Some(start) = line.find("<version>") {
+                if let Some(end) = line.find("</version>") {
+                    versions.push(line[start + 9..end].to_string());
+                }
+            }
+        }
+    }
+    if !versions.iter().any(|item| item == artifact_version) {
+        versions.push(artifact_version.to_string());
+    }
+    let refs: Vec<&str> = versions.iter().map(String::as_str).collect();
+    routes.insert(metadata_path, maven_metadata_xml(&refs));
+}
+
+fn add_forge_legacy_1_7_fixture(
+    routes: &mut HashMap<String, Vec<u8>>,
+    base_url: &str,
+    mc: &str,
+    artifact_version: &str,
+    profile_id: &str,
+) {
+    let universal = b"legacy-forge-1.7-universal";
+    let old_lib = b"old-lib-content";
+    let old_lib_path = "/minecraft-libs/example/old-lib/1.0/old-lib-1.0.jar";
+    add_sidecars(routes, old_lib_path, old_lib);
+    let file_name = format!("forge-{artifact_version}-universal.jar");
+    let coordinate = format!("net.minecraftforge:forge:{artifact_version}");
+    let version_info = json!({
+        "id": profile_id,
+        "inheritsFrom": mc,
+        "jar": mc,
+        "mainClass": "net.minecraft.launchwrapper.Launch",
+        "type": "release",
+        "time": "2026-01-01T00:00:00+00:00",
+        "releaseTime": "2026-01-01T00:00:00+00:00",
+        "minecraftArguments": "--username ${auth_player_name} --version ${version_name} --gameDir ${game_directory} --assetsDir ${assets_root} --assetIndex ${assets_index_name} --uuid ${auth_uuid} --accessToken ${auth_access_token} --userProperties ${user_properties} --userType ${user_type} --tweakClass fixture.LegacyTweaker",
+        "libraries": [
+            {"name": coordinate, "url": format!("{base_url}/forge/")},
+            {"name": "example:old-lib:1.0"}
+        ]
+    });
+    let install_profile = json!({
+        "install": {
+            "profileName": "Forge",
+            "target": profile_id,
+            "path": coordinate,
+            "version": "Forge fixture",
+            "filePath": file_name,
+            "minecraft": mc
+        },
+        "versionInfo": version_info
+    });
+    let installer = build_zip(&[
+        (
+            "install_profile.json",
+            serde_json::to_vec(&install_profile).unwrap().as_slice(),
+        ),
+        (file_name.as_str(), universal.as_slice()),
+    ]);
+    let installer_path = format!(
+        "/forge/net/minecraftforge/forge/{artifact_version}/forge-{artifact_version}-installer.jar"
+    );
+    add_sidecars(routes, &installer_path, &installer);
+    let universal_path = format!(
+        "/forge/net/minecraftforge/forge/{artifact_version}/forge-{artifact_version}-universal.jar"
+    );
+    add_sidecars(routes, &universal_path, universal);
+    let metadata_path = "/forge/net/minecraftforge/forge/maven-metadata.xml".to_string();
+    let mut versions = Vec::new();
+    if let Some(existing) = routes.get(&metadata_path) {
+        let text = String::from_utf8_lossy(existing).to_string();
+        for line in text.lines() {
+            if let Some(start) = line.find("<version>") {
+                if let Some(end) = line.find("</version>") {
+                    versions.push(line[start + 9..end].to_string());
+                }
+            }
+        }
+    }
+    if !versions.iter().any(|item| item == artifact_version) {
+        versions.push(artifact_version.to_string());
+    }
+    let refs: Vec<&str> = versions.iter().map(String::as_str).collect();
+    routes.insert(metadata_path, maven_metadata_xml(&refs));
+}
+
 fn write_fixture_config(data_dir: &Path, base_url: &str) {
     fs::create_dir_all(data_dir).unwrap();
     fs::write(
@@ -2590,4 +3092,784 @@ fn managed_java_runtime_install_repair_remove_and_auto_selection() {
     );
     assert!(!no_auto_dir.join("instances/no-auto/instance.json").exists());
     assert!(!no_auto_dir.join("java/27").exists());
+}
+
+#[test]
+#[cfg(unix)]
+fn mod_loader_fixtures_install_update_repair_remove_and_legacy() {
+    let temp = TempDir::new("m42-loader");
+    let data_dir = temp.path.join("data");
+    let jdk = fake_processor_jdk(&temp.path);
+    let java_path = jdk.join("bin/java").to_string_lossy().into_owned();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let (mut routes, _) = build_fixture_with_native(&base, None);
+    add_meta_loader_fixture(
+        &mut routes,
+        &base,
+        "Fabric",
+        "test-release",
+        &[("0.20.1", true), ("0.21.0-beta.1", false)],
+        None,
+    );
+    add_meta_loader_fixture(
+        &mut routes,
+        &base,
+        "Quilt",
+        "test-release",
+        &[("0.27.1", true), ("0.28.0-beta.1", false)],
+        None,
+    );
+    add_processor_loader_fixture(
+        &mut routes,
+        &base,
+        "Forge",
+        "test-release",
+        "test-release-47.4.32",
+        "test-release-forge-47.4.32",
+        false,
+    );
+    add_processor_loader_fixture(
+        &mut routes,
+        &base,
+        "Forge",
+        "test-release",
+        "test-release-48.0.1",
+        "test-release-forge-48.0.1",
+        true,
+    );
+    add_forge_legacy_1_12_fixture(
+        &mut routes,
+        &base,
+        "test-release",
+        "test-release-14.23.5.2860",
+        "test-release-forge-14.23.5.2860",
+    );
+    add_forge_legacy_1_7_fixture(
+        &mut routes,
+        &base,
+        "test-release",
+        "test-release-10.13.4.1614-test-release",
+        "test-release-Forge10.13.4.1614-test-release",
+    );
+    add_processor_loader_fixture(
+        &mut routes,
+        &base,
+        "NeoForge",
+        "test-release",
+        "test-release-47.1.106",
+        "test-release-forge-47.1.106",
+        false,
+    );
+    let server = FixtureServer::start(listener, routes);
+    write_fixture_config(&data_dir, &server.base_url);
+    enable_fixture_loaders(&data_dir, &server.base_url);
+
+    let stable = run_glyph(
+        &data_dir,
+        &jdk,
+        &["loader", "list", "fabric", "test-release", "--stable"],
+        &[],
+    );
+    assert_success(&stable, "fabric stable list");
+    let stable_out = String::from_utf8_lossy(&stable.stdout);
+    assert!(stable_out.contains("0.20.1"), "output: {stable_out}");
+    assert!(
+        !stable_out.contains("0.21.0-beta.1"),
+        "output: {stable_out}"
+    );
+    let all = run_glyph(
+        &data_dir,
+        &jdk,
+        &["loader", "list", "fabric", "test-release"],
+        &[],
+    );
+    assert_success(&all, "fabric all list");
+    let all_out = String::from_utf8_lossy(&all.stdout);
+    assert!(all_out.contains("0.20.1"));
+    assert!(all_out.contains("0.21.0-beta.1"));
+
+    let create = run_glyph(
+        &data_dir,
+        &jdk,
+        &[
+            "instance",
+            "create",
+            "fabric-inst",
+            "--version",
+            "test-release",
+            "--loader",
+            "Fabric",
+            "--loader-version",
+            "0.20.1",
+            "--java",
+            &java_path,
+        ],
+        &[],
+    );
+    assert_success(&create, "create fabric instance");
+    let create_out = String::from_utf8_lossy(&create.stdout);
+    assert!(create_out.contains("Fabric 0.20.1"), "output: {create_out}");
+    let meta_path = data_dir.join("instances/fabric-inst/instance.json");
+    let meta: Value = serde_json::from_slice(&fs::read(&meta_path).unwrap()).unwrap();
+    assert_eq!(meta["loader"], json!("Fabric"));
+    assert_eq!(meta["loader_version"], json!("0.20.1"));
+    assert_eq!(
+        meta["loader_id"],
+        json!("fabric-loader-0.20.1-test-release")
+    );
+    assert_eq!(
+        meta["main_class"],
+        json!("net.fabricmc.loader.impl.launch.knot.KnotClient")
+    );
+    assert!(data_dir
+        .join("meta/loaders/test-release/fabric-loader-0.20.1-test-release.json")
+        .is_file());
+    assert!(data_dir
+        .join("libraries/example/fabric-a/1.0/fabric-a-1.0.jar")
+        .is_file());
+    assert!(data_dir
+        .join("libraries/example/fabric-b/1.0/fabric-b-1.0.jar")
+        .is_file());
+
+    let fabric_verify = run_glyph(&data_dir, &jdk, &["verify", "fabric-inst"], &[]);
+    assert_success(&fabric_verify, "verify fabric");
+    assert!(String::from_utf8_lossy(&fabric_verify.stdout).contains("Verified"));
+    let fabric_plan = run_glyph(&data_dir, &jdk, &["plan", "fabric-inst", "--dry-run"], &[]);
+    assert_success(&fabric_plan, "plan fabric");
+    let fabric_plan_out = String::from_utf8_lossy(&fabric_plan.stdout);
+    assert!(fabric_plan_out.contains("net.fabricmc.loader.impl.launch.knot.KnotClient"));
+    assert!(fabric_plan_out.contains("-DfabricLoaderFixture=true"));
+    assert!(fabric_plan_out.contains("fabric-loader-0.20.1-test-release"));
+
+    let mods = data_dir.join("instances/fabric-inst/minecraft/mods");
+    fs::create_dir_all(&mods).unwrap();
+    fs::write(mods.join("keep.jar"), b"keep-mod").unwrap();
+    let saves = data_dir.join("instances/fabric-inst/minecraft/saves/world");
+    fs::create_dir_all(&saves).unwrap();
+    fs::write(saves.join("level.dat"), b"keep-world").unwrap();
+
+    let quilt_install = run_glyph(
+        &data_dir,
+        &jdk,
+        &[
+            "loader",
+            "install",
+            "fabric-inst",
+            "Quilt",
+            "--version",
+            "0.27.1",
+            "--java",
+            &java_path,
+        ],
+        &[],
+    );
+    assert_success(&quilt_install, "install quilt on fabric instance");
+    let meta: Value = serde_json::from_slice(&fs::read(&meta_path).unwrap()).unwrap();
+    assert_eq!(meta["loader"], json!("Quilt"));
+    assert_eq!(meta["loader_version"], json!("0.27.1"));
+    assert_eq!(
+        meta["main_class"],
+        json!("org.quiltmc.loader.impl.launch.knot.KnotClient")
+    );
+    assert_eq!(fs::read(mods.join("keep.jar")).unwrap(), b"keep-mod");
+    assert_eq!(fs::read(saves.join("level.dat")).unwrap(), b"keep-world");
+    let quilt_update = run_glyph(
+        &data_dir,
+        &jdk,
+        &[
+            "loader",
+            "install",
+            "fabric-inst",
+            "Quilt",
+            "--version",
+            "0.28.0-beta.1",
+            "--java",
+            &java_path,
+        ],
+        &[],
+    );
+    assert_success(&quilt_update, "update quilt version");
+    let meta: Value = serde_json::from_slice(&fs::read(&meta_path).unwrap()).unwrap();
+    assert_eq!(meta["loader_version"], json!("0.28.0-beta.1"));
+    assert_eq!(fs::read(mods.join("keep.jar")).unwrap(), b"keep-mod");
+
+    let vanilla_install = |name: &str| {
+        let output = run_glyph(
+            &data_dir,
+            &jdk,
+            &[
+                "install",
+                "test-release",
+                "--instance",
+                name,
+                "--java",
+                &java_path,
+            ],
+            &[],
+        );
+        assert_success(&output, &format!("install vanilla {name}"));
+    };
+
+    vanilla_install("forge-inst");
+    let forge_mods = data_dir.join("instances/forge-inst/minecraft/mods");
+    fs::create_dir_all(&forge_mods).unwrap();
+    fs::write(forge_mods.join("keep.jar"), b"forge-keep").unwrap();
+    let forge_install = run_glyph(
+        &data_dir,
+        &jdk,
+        &[
+            "loader",
+            "install",
+            "forge-inst",
+            "Forge",
+            "--version",
+            "test-release-47.4.32",
+            "--java",
+            &java_path,
+        ],
+        &[],
+    );
+    assert_success(&forge_install, "install forge fixture");
+    let forge_meta_path = data_dir.join("instances/forge-inst/instance.json");
+    let forge_meta: Value = serde_json::from_slice(&fs::read(&forge_meta_path).unwrap()).unwrap();
+    assert_eq!(forge_meta["loader"], json!("Forge"));
+    assert_eq!(forge_meta["loader_version"], json!("test-release-47.4.32"));
+    assert_eq!(forge_meta["loader_id"], json!("test-release-forge-47.4.32"));
+    assert_eq!(forge_meta["main_class"], json!("com.example.LoaderMain"));
+    let generated = data_dir.join(
+        "libraries/example/forge/test-release-forge-47.4.32/forge-test-release-forge-47.4.32-client.jar",
+    );
+    assert_eq!(fs::read(&generated).unwrap(), b"fixture-patched-client\n");
+    let processor_log =
+        fs::read_to_string(data_dir.join("instances/forge-inst/minecraft/processor-args.log"))
+            .unwrap();
+    assert!(processor_log.contains("client"), "log: {processor_log}");
+    assert!(
+        processor_log.contains("installer.jar"),
+        "log: {processor_log}"
+    );
+    assert!(processor_log.contains("client.jar"), "log: {processor_log}");
+    assert!(
+        processor_log.contains("toolinput-1.0.zip"),
+        "log: {processor_log}"
+    );
+    assert!(
+        processor_log.contains("data/client.bin"),
+        "log: {processor_log}"
+    );
+    assert!(
+        !processor_log.contains("--server-only"),
+        "log: {processor_log}"
+    );
+    assert!(!processor_log.contains("{SIDE}"), "log: {processor_log}");
+    assert_eq!(
+        fs::read(forge_mods.join("keep.jar")).unwrap(),
+        b"forge-keep"
+    );
+
+    let forge_verify = run_glyph(&data_dir, &jdk, &["verify", "forge-inst"], &[]);
+    assert_success(&forge_verify, "verify forge");
+    let forge_plan = run_glyph(&data_dir, &jdk, &["plan", "forge-inst", "--dry-run"], &[]);
+    assert_success(&forge_plan, "plan forge");
+    let forge_plan_out = String::from_utf8_lossy(&forge_plan.stdout);
+    assert!(forge_plan_out.contains("com.example.LoaderMain"));
+    assert!(forge_plan_out.contains(
+        "example/forge/test-release-forge-47.4.32/forge-test-release-forge-47.4.32-client.jar"
+    ));
+    assert!(forge_plan_out.contains("--loader-marker"));
+    assert!(forge_plan_out.contains("test-release-forge-47.4.32"));
+
+    fs::write(&generated, b"corrupt").unwrap();
+    let corrupt_verify = run_glyph(&data_dir, &jdk, &["verify", "forge-inst"], &[]);
+    assert_eq!(corrupt_verify.status.code(), Some(1));
+    let forge_repair = run_glyph(
+        &data_dir,
+        &jdk,
+        &["loader", "repair", "forge-inst", "--java", &java_path],
+        &[],
+    );
+    assert_success(&forge_repair, "repair forge");
+    assert_eq!(fs::read(&generated).unwrap(), b"fixture-patched-client\n");
+    let forge_verify = run_glyph(&data_dir, &jdk, &["verify", "forge-inst"], &[]);
+    assert_success(&forge_verify, "verify repaired forge");
+
+    let failed_update = run_glyph(
+        &data_dir,
+        &jdk,
+        &[
+            "loader",
+            "install",
+            "forge-inst",
+            "Forge",
+            "--version",
+            "test-release-48.0.1",
+            "--java",
+            &java_path,
+        ],
+        &[],
+    );
+    assert_eq!(failed_update.status.code(), Some(1));
+    let failed_err = String::from_utf8_lossy(&failed_update.stderr);
+    assert!(
+        failed_err.contains("fixture processor failure"),
+        "error: {failed_err}"
+    );
+    let forge_meta_after: Value =
+        serde_json::from_slice(&fs::read(&forge_meta_path).unwrap()).unwrap();
+    assert_eq!(
+        forge_meta_after["loader_version"],
+        json!("test-release-47.4.32")
+    );
+    assert_eq!(
+        forge_meta_after["loader_profile_sha256"],
+        forge_meta["loader_profile_sha256"]
+    );
+    assert_eq!(fs::read(&generated).unwrap(), b"fixture-patched-client\n");
+    assert!(!data_dir.join("instances/.locks/forge-inst.lock").exists());
+    assert!(!data_dir
+        .join("cache/loaders")
+        .read_dir()
+        .unwrap()
+        .any(|entry| entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".work-")));
+
+    let forged_remove = run_glyph(&data_dir, &jdk, &["loader", "remove", "forge-inst"], &[]);
+    assert_success(&forged_remove, "remove forge");
+    let removed_meta: Value = serde_json::from_slice(&fs::read(&forge_meta_path).unwrap()).unwrap();
+    assert_eq!(removed_meta["loader"], json!("Vanilla"));
+    assert_eq!(removed_meta["main_class"], json!("com.example.Main"));
+    assert_eq!(
+        fs::read(forge_mods.join("keep.jar")).unwrap(),
+        b"forge-keep"
+    );
+    let vanilla_verify = run_glyph(&data_dir, &jdk, &["verify", "forge-inst"], &[]);
+    assert_success(&vanilla_verify, "verify vanilla after loader removal");
+
+    vanilla_install("legacy112");
+    let legacy112 = run_glyph(
+        &data_dir,
+        &jdk,
+        &[
+            "loader",
+            "install",
+            "legacy112",
+            "Forge",
+            "--version",
+            "test-release-14.23.5.2860",
+            "--java",
+            &java_path,
+        ],
+        &[],
+    );
+    assert_success(&legacy112, "install legacy forge 1.12 format");
+    let legacy112_plan = run_glyph(&data_dir, &jdk, &["plan", "legacy112", "--dry-run"], &[]);
+    assert_success(&legacy112_plan, "plan legacy 1.12");
+    let legacy112_out = String::from_utf8_lossy(&legacy112_plan.stdout);
+    assert!(legacy112_out.contains("net.minecraft.launchwrapper.Launch"));
+    assert!(legacy112_out.contains("fixture.Tweaker"));
+    assert!(data_dir
+        .join("libraries/net/minecraftforge/forge/test-release-14.23.5.2860/forge-test-release-14.23.5.2860.jar")
+        .is_file());
+    assert!(data_dir
+        .join("libraries/example/legacy-lib/1.0/legacy-lib-1.0.jar")
+        .is_file());
+    let legacy112_verify = run_glyph(&data_dir, &jdk, &["verify", "legacy112"], &[]);
+    assert_success(&legacy112_verify, "verify legacy 1.12");
+
+    vanilla_install("legacy17");
+    let legacy17 = run_glyph(
+        &data_dir,
+        &jdk,
+        &[
+            "loader",
+            "install",
+            "legacy17",
+            "Forge",
+            "--version",
+            "test-release-10.13.4.1614-test-release",
+            "--java",
+            &java_path,
+        ],
+        &[],
+    );
+    assert_success(&legacy17, "install legacy forge 1.7 format");
+    let legacy17_plan = run_glyph(&data_dir, &jdk, &["plan", "legacy17", "--dry-run"], &[]);
+    assert_success(&legacy17_plan, "plan legacy 1.7");
+    let legacy17_out = String::from_utf8_lossy(&legacy17_plan.stdout);
+    assert!(legacy17_out.contains("fixture.LegacyTweaker"));
+    assert!(legacy17_out.contains("net.minecraft.launchwrapper.Launch"));
+    assert!(data_dir
+        .join("libraries/example/old-lib/1.0/old-lib-1.0.jar")
+        .is_file());
+    let legacy17_verify = run_glyph(&data_dir, &jdk, &["verify", "legacy17"], &[]);
+    assert_success(&legacy17_verify, "verify legacy 1.7");
+
+    vanilla_install("neo-inst");
+    let neo = run_glyph(
+        &data_dir,
+        &jdk,
+        &[
+            "loader",
+            "install",
+            "neo-inst",
+            "NeoForge",
+            "--version",
+            "test-release-47.1.106",
+            "--java",
+            &java_path,
+        ],
+        &[],
+    );
+    assert_success(&neo, "install neoforge fixture");
+    let neo_meta: Value = serde_json::from_slice(
+        &fs::read(data_dir.join("instances/neo-inst/instance.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(neo_meta["loader"], json!("NeoForge"));
+    assert_eq!(neo_meta["loader_version"], json!("test-release-47.1.106"));
+    assert_eq!(neo_meta["main_class"], json!("com.example.LoaderMain"));
+    let neo_log =
+        fs::read_to_string(data_dir.join("instances/neo-inst/minecraft/processor-args.log"))
+            .unwrap();
+    assert!(!neo_log.contains("--server-only"), "log: {neo_log}");
+    let neo_verify = run_glyph(&data_dir, &jdk, &["verify", "neo-inst"], &[]);
+    assert_success(&neo_verify, "verify neoforge fixture");
+    let neo_plan = run_glyph(&data_dir, &jdk, &["plan", "neo-inst", "--dry-run"], &[]);
+    assert_success(&neo_plan, "plan neoforge fixture");
+    assert!(String::from_utf8_lossy(&neo_plan.stdout).contains("--loader-marker"));
+
+    let bad_create = run_glyph(
+        &data_dir,
+        &jdk,
+        &[
+            "instance",
+            "create",
+            "bad-forge",
+            "--version",
+            "test-release",
+            "--loader",
+            "Forge",
+            "--loader-version",
+            "test-release-48.0.1",
+            "--java",
+            &java_path,
+        ],
+        &[],
+    );
+    assert_eq!(bad_create.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&bad_create.stderr).contains("loader installation failed"));
+    assert!(!data_dir.join("instances/bad-forge").exists());
+    let install_with_loader = run_glyph(
+        &data_dir,
+        &jdk,
+        &[
+            "install",
+            "test-release",
+            "--instance",
+            "install-loader",
+            "--loader",
+            "Fabric",
+            "--loader-version",
+            "0.20.1",
+            "--java",
+            &java_path,
+        ],
+        &[],
+    );
+    assert_success(&install_with_loader, "install command with loader");
+    let installed_meta: Value = serde_json::from_slice(
+        &fs::read(data_dir.join("instances/install-loader/instance.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(installed_meta["loader"], json!("Fabric"));
+    assert_eq!(installed_meta["loader_version"], json!("0.20.1"));
+    let lock = data_dir.join("instances/.locks/neo-inst.lock");
+    fs::create_dir_all(&lock).unwrap();
+    let locked = run_glyph(
+        &data_dir,
+        &jdk,
+        &["loader", "repair", "neo-inst", "--java", &java_path],
+        &[],
+    );
+    assert_eq!(locked.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&locked.stderr).contains("locked"));
+    fs::remove_dir_all(&lock).unwrap();
+    let repaired = run_glyph(
+        &data_dir,
+        &jdk,
+        &["loader", "repair", "neo-inst", "--java", &java_path],
+        &[],
+    );
+    assert_success(&repaired, "repair after lock release");
+}
+
+#[test]
+#[cfg(unix)]
+fn mod_loader_rejects_malicious_metadata_and_wires_gui_actions() {
+    let temp = TempDir::new("m42-security");
+    let data_dir = temp.path.join("data");
+    let jdk = fake_processor_jdk(&temp.path);
+    let java_path = jdk.join("bin/java").to_string_lossy().into_owned();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let (mut routes, _) = build_fixture_with_native(&base, None);
+    add_meta_loader_fixture(
+        &mut routes,
+        &base,
+        "Fabric",
+        "test-release",
+        &[
+            ("0.20.1", true),
+            ("0.99.0-bad", false),
+            ("0.98.0-evil", false),
+        ],
+        None,
+    );
+    let bad_profile_key = "/fabric/v2/versions/loader/test-release/0.99.0-bad/profile/json";
+    let bad_profile = json!({
+        "id": "fabric-loader-0.99.0-bad-test-release",
+        "inheritsFrom": "wrong-base",
+        "mainClass": "net.fabricmc.loader.impl.launch.knot.KnotClient",
+        "libraries": []
+    });
+    routes.insert(
+        bad_profile_key.to_string(),
+        serde_json::to_vec(&bad_profile).unwrap(),
+    );
+    let evil_profile_key = "/fabric/v2/versions/loader/test-release/0.98.0-evil/profile/json";
+    let evil_profile = json!({
+        "id": "fabric-loader-0.98.0-evil-test-release",
+        "inheritsFrom": "test-release",
+        "mainClass": "net.fabricmc.loader.impl.launch.knot.KnotClient",
+        "libraries": [{
+            "name": "../escape:bad:1.0",
+            "url": format!("{base}/fabric-libs/")
+        }]
+    });
+    routes.insert(
+        evil_profile_key.to_string(),
+        serde_json::to_vec(&evil_profile).unwrap(),
+    );
+    add_processor_loader_fixture(
+        &mut routes,
+        &base,
+        "Forge",
+        "test-release",
+        "test-release-49.0.0",
+        "test-release-forge-49.0.0",
+        false,
+    );
+    let installer_path = "/forge/net/minecraftforge/forge/test-release-49.0.0/forge-test-release-49.0.0-installer.jar";
+    routes.insert(
+        format!("{installer_path}.sha256"),
+        "0".repeat(64).into_bytes(),
+    );
+    routes.insert(
+        format!("{installer_path}.sha1"),
+        "0".repeat(40).into_bytes(),
+    );
+    let server = FixtureServer::start(listener, routes);
+    write_fixture_config(&data_dir, &server.base_url);
+    enable_fixture_loaders(&data_dir, &server.base_url);
+
+    let install_vanilla = run_glyph(
+        &data_dir,
+        &jdk,
+        &[
+            "install",
+            "test-release",
+            "--instance",
+            "secure-inst",
+            "--java",
+            &java_path,
+        ],
+        &[],
+    );
+    assert_success(&install_vanilla, "install secure fixture base");
+    let meta_path = data_dir.join("instances/secure-inst/instance.json");
+    let keep = data_dir.join("instances/secure-inst/minecraft/keep.txt");
+    fs::write(&keep, b"preserve").unwrap();
+
+    for version in ["0.99.0-bad", "0.98.0-evil"] {
+        let failed = run_glyph(
+            &data_dir,
+            &jdk,
+            &[
+                "loader",
+                "install",
+                "secure-inst",
+                "Fabric",
+                "--version",
+                version,
+                "--java",
+                &java_path,
+            ],
+            &[],
+        );
+        assert_eq!(failed.status.code(), Some(1));
+        let meta: Value = serde_json::from_slice(&fs::read(&meta_path).unwrap()).unwrap();
+        assert_eq!(meta["loader"], json!("Vanilla"));
+        assert!(!data_dir.join("instances/.locks/secure-inst.lock").exists());
+    }
+
+    let mismatch = run_glyph(
+        &data_dir,
+        &jdk,
+        &[
+            "loader",
+            "install",
+            "secure-inst",
+            "Forge",
+            "--version",
+            "test-release-49.0.0",
+            "--java",
+            &java_path,
+        ],
+        &[],
+    );
+    assert_eq!(mismatch.status.code(), Some(1));
+    let mismatch_err = String::from_utf8_lossy(&mismatch.stderr);
+    assert!(
+        mismatch_err.contains("SHA-256 mismatch"),
+        "error: {mismatch_err}"
+    );
+    let meta: Value = serde_json::from_slice(&fs::read(&meta_path).unwrap()).unwrap();
+    assert_eq!(meta["loader"], json!("Vanilla"));
+    assert!(!data_dir.join("instances/.locks/secure-inst.lock").exists());
+    assert!(!data_dir.join("instances/escape").exists());
+
+    let lock = data_dir.join("instances/.locks/secure-inst.lock");
+    fs::create_dir_all(&lock).unwrap();
+    let locked = run_glyph(
+        &data_dir,
+        &jdk,
+        &[
+            "loader",
+            "install",
+            "secure-inst",
+            "Fabric",
+            "--version",
+            "0.20.1",
+            "--java",
+            &java_path,
+        ],
+        &[],
+    );
+    assert_eq!(locked.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&locked.stderr).contains("locked"));
+    fs::remove_dir_all(&lock).unwrap();
+
+    let versions_request = json!({
+        "action": "loader_versions",
+        "loader": "Fabric",
+        "minecraft_version": "test-release",
+        "stable": true
+    })
+    .to_string();
+    let versions_output = run_glyph(&data_dir, &jdk, &["gui-dispatch", &versions_request], &[]);
+    assert_success(&versions_output, "gui loader versions");
+    let versions_json: Value = serde_json::from_slice(&versions_output.stdout).unwrap();
+    assert_eq!(versions_json["ok"], json!(true));
+    let listed = versions_json["result"]["versions"].as_array().unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0]["version"], json!("0.20.1"));
+
+    let gui_install = run_glyph(
+        &data_dir,
+        &jdk,
+        &[
+            "gui-dispatch",
+            &json!({
+                "action": "instance_loader_install",
+                "name": "secure-inst",
+                "loader": "Fabric",
+                "version": "0.20.1",
+                "java_path": java_path
+            })
+            .to_string(),
+        ],
+        &[],
+    );
+    assert_success(&gui_install, "gui loader install");
+    let gui_install_json: Value = serde_json::from_slice(&gui_install.stdout).unwrap();
+    assert_eq!(gui_install_json["ok"], json!(true));
+    assert_eq!(
+        gui_install_json["state"]["instances"][0]["loader"],
+        json!("Fabric")
+    );
+    assert_eq!(
+        gui_install_json["state"]["instances"][0]["loader_version"],
+        json!("0.20.1")
+    );
+    assert_eq!(fs::read(&keep).unwrap(), b"preserve");
+
+    let gui_repair = run_glyph(
+        &data_dir,
+        &jdk,
+        &[
+            "gui-dispatch",
+            &json!({
+                "action": "instance_loader_repair",
+                "name": "secure-inst",
+                "java_path": java_path,
+                "refresh": true
+            })
+            .to_string(),
+        ],
+        &[],
+    );
+    assert_success(&gui_repair, "gui loader repair");
+    let gui_repair_json: Value = serde_json::from_slice(&gui_repair.stdout).unwrap();
+    assert_eq!(gui_repair_json["ok"], json!(true));
+
+    let gui_remove = run_glyph(
+        &data_dir,
+        &jdk,
+        &[
+            "gui-dispatch",
+            &json!({"action": "instance_loader_remove", "name": "secure-inst"}).to_string(),
+        ],
+        &[],
+    );
+    assert_success(&gui_remove, "gui loader remove");
+    let gui_remove_json: Value = serde_json::from_slice(&gui_remove.stdout).unwrap();
+    assert_eq!(gui_remove_json["ok"], json!(true));
+    assert_eq!(
+        gui_remove_json["state"]["instances"][0]["loader"],
+        json!("Vanilla")
+    );
+    assert_eq!(fs::read(&keep).unwrap(), b"preserve");
+
+    let gui_create = run_glyph(
+        &data_dir,
+        &jdk,
+        &[
+            "gui-dispatch",
+            &json!({
+                "action": "instance_create",
+                "name": "gui-loader-create",
+                "version_id": "test-release",
+                "loader": "Fabric",
+                "loader_version": "0.20.1",
+                "java_path": java_path
+            })
+            .to_string(),
+        ],
+        &[],
+    );
+    assert_success(&gui_create, "gui create loader instance");
+    let gui_create_json: Value = serde_json::from_slice(&gui_create.stdout).unwrap();
+    assert_eq!(gui_create_json["ok"], json!(true));
+    assert!(gui_create_json["state"]["instances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| item["name"] == "gui-loader-create" && item["loader"] == "Fabric"));
+    assert!(!data_dir
+        .join("instances/.locks/gui-loader-create.lock")
+        .exists());
 }

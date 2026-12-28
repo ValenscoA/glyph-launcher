@@ -1,7 +1,7 @@
 use std::io;
 use std::process::Stdio;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rune::{ContextError, Module};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -128,12 +128,14 @@ where
 struct StreamOptions {
     log_path: Option<String>,
     redactions: Vec<String>,
+    timeout: Option<Duration>,
 }
 
 fn parse_stream_options(options: &[String]) -> io::Result<StreamOptions> {
     let mut parsed = StreamOptions {
         log_path: None,
         redactions: Vec::new(),
+        timeout: None,
     };
     for option in options {
         if let Some(path) = option.strip_prefix("log=") {
@@ -148,10 +150,24 @@ fn parse_stream_options(options: &[String]) -> io::Result<StreamOptions> {
             if !secret.is_empty() {
                 parsed.redactions.push(secret.to_string());
             }
+        } else if let Some(seconds) = option.strip_prefix("timeout_secs=") {
+            let seconds = seconds.parse::<u64>().map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "stream timeout option must be an integer between 1 and 3600 seconds",
+                )
+            })?;
+            if !(1..=3600).contains(&seconds) || parsed.timeout.is_some() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "stream timeout option must be an integer between 1 and 3600 seconds",
+                ));
+            }
+            parsed.timeout = Some(Duration::from_secs(seconds));
         } else {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "stream options must use log=<path> or redact=<value>",
+                "stream options must use log=<path>, redact=<value>, or timeout_secs=<seconds>",
             ));
         }
     }
@@ -300,6 +316,7 @@ where
 
     let mut ticker = tokio::time::interval(Duration::from_millis(50));
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let deadline = parsed.timeout.map(|timeout| Instant::now() + timeout);
     let status = loop {
         tokio::select! {
             result = child.wait() => break result?,
@@ -310,6 +327,14 @@ where
                     return Err(io::Error::new(
                         io::ErrorKind::Interrupted,
                         "process cancelled",
+                    ));
+                }
+                if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                    let _ = child.kill().await;
+                    let _ = child.wait().await;
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "process exceeded its timeout",
                     ));
                 }
             }
@@ -386,6 +411,22 @@ mod tests {
         )
         .await
         .expect_err("sleep should time out");
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert!(started.elapsed() < Duration::from_secs(4));
+    }
+
+    #[tokio::test]
+    async fn stream_timeout_option_terminates_process() {
+        let started = std::time::Instant::now();
+        let error = run_streaming(
+            "sh".to_string(),
+            vec!["-c".to_string(), "sleep 5".to_string()],
+            None,
+            Vec::new(),
+            vec!["timeout_secs=1".to_string()],
+        )
+        .await
+        .expect_err("stream timeout must terminate process");
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
         assert!(started.elapsed() < Duration::from_secs(4));
     }

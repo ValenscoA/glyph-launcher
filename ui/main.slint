@@ -1,7 +1,7 @@
 // Glyph Launcher main window and Rune bridge contract. GPL-3.0-only.
 import { Theme } from "theme.slint";
 import {
-    InstanceItem, VersionItem, JavaItem, AccountItem, LogLineItem
+    InstanceItem, LoaderVersionItem, VersionItem, JavaItem, AccountItem, LogLineItem
 } from "types.slint";
 import { GlyphIcon } from "components/icon.slint";
 import { IconButton } from "components/icon-button.slint";
@@ -65,6 +65,7 @@ export component MainWindow inherits Window {
     in-out property <string> selected-version: "";
     in-out property <string> selected-type: "";
     in-out property <string> selected-loader: "Vanilla";
+    in-out property <string> selected-loader-version: "";
     in-out property <string> selected-main-class: "";
     in-out property <string> selected-assets-index-id: "";
     in-out property <int> selected-java-required: 0;
@@ -91,6 +92,13 @@ export component MainWindow inherits Window {
     in-out property <string> version-filter: "";
     in-out property <bool> release-only: false;
     in-out property <string> create-version: "";
+    in-out property <string> create-loader: "Vanilla";
+    in-out property <string> create-loader-version: "";
+    in-out property <bool> loader-stable-only: false;
+    in-out property <[LoaderVersionItem]> loader-versions;
+    in-out property <bool> loader-versions-loading: false;
+    in-out property <string> editor-loader-choice: "Vanilla";
+    in-out property <string> editor-loader-version-choice: "";
     in-out property <string> new-instance-name: "";
     in-out property <string> create-java-path: "";
     in-out property <string> import-name: "";
@@ -189,6 +197,15 @@ export component MainWindow inherits Window {
     callback select-instance-by-name(name: string);
     callback navigate-instance(dx: int, dy: int);
     callback select-version(id: string);
+    callback select-loader(name: string);
+    callback select-loader-version(version: string);
+    callback loader-stable-only-changed(value: bool);
+    callback create-dialog-opened();
+    callback editor-loader-changed(name: string);
+    callback editor-loader-version-changed(version: string);
+    callback editor-loader-install();
+    callback editor-loader-remove();
+    callback editor-loader-repair();
     callback version-filter-changed(text: string);
     callback release-only-changed(value: bool);
     callback create-instance();
@@ -269,6 +286,7 @@ export component MainWindow inherits Window {
             root.create-version = root.latest-release;
         }
         root.create-dialog-open = true;
+        root.create-dialog-opened();
     }
 
     function show-import-dialog() {
@@ -612,6 +630,7 @@ export component MainWindow inherits Window {
                         selected-version: root.selected-version;
                         selected-type: root.selected-type;
                         selected-loader: root.selected-loader;
+                        selected-loader-version: root.selected-loader-version;
                         selected-status-text: root.selected-status-text;
                         selected-last-played-text: root.selected-last-played-text;
                         selected-playtime-text: root.selected-playtime-text;
@@ -681,6 +700,12 @@ export component MainWindow inherits Window {
                         version-id: root.selected-version;
                         version-type: root.selected-type;
                         loader: root.selected-loader;
+                        loader-version: root.selected-loader-version;
+                        loader-versions: root.loader-versions;
+                        loader-versions-loading: root.loader-versions-loading;
+                        loader-stable-only <=> root.loader-stable-only;
+                        loader-choice <=> root.editor-loader-choice;
+                        loader-version-choice <=> root.editor-loader-version-choice;
                         main-class: root.selected-main-class;
                         assets-index-id: root.selected-assets-index-id;
                         java-required: root.selected-java-required;
@@ -721,6 +746,12 @@ export component MainWindow inherits Window {
                         }
                         save-settings-requested => { root.save-instance-settings(); }
                         verify-requested => { root.verify-instance(); }
+                        loader-changed(name) => { root.editor-loader-changed(name); }
+                        loader-version-changed(version) => { root.editor-loader-version-changed(version); }
+                        loader-stable-only-changed(value) => { root.loader-stable-only-changed(value); }
+                        loader-install-requested => { root.editor-loader-install(); }
+                        loader-remove-requested => { root.editor-loader-remove(); }
+                        loader-repair-requested => { root.editor-loader-repair(); }
                         log-find-next(query) => { root.log-find-next(query); }
                         log-clear-requested => { root.clear-log(); }
                         log-keep-updating-toggled(value) => { root.log-keep-updating = value; }
@@ -1087,14 +1118,24 @@ export component MainWindow inherits Window {
                 height: 100%;
                 new-name <=> root.new-instance-name;
                 create-version <=> root.create-version;
+                create-loader <=> root.create-loader;
+                create-loader-version <=> root.create-loader-version;
                 create-java-path <=> root.create-java-path;
                 version-filter <=> root.version-filter;
                 release-only <=> root.release-only;
                 versions: root.versions;
+                loader-versions: root.loader-versions;
+                loader-stable-only <=> root.loader-stable-only;
+                loader-versions-loading: root.loader-versions-loading;
+                status-text: root.status-text;
                 busy: root.busy;
                 close-requested => { root.create-dialog-open = false; }
                 create-requested => { root.create-instance(); }
                 select-version(id) => { root.select-version(id); }
+                select-loader(name) => { root.select-loader(name); }
+                select-loader-version(version) => { root.select-loader-version(version); }
+                loader-stable-only-changed(value) => { root.loader-stable-only-changed(value); }
+                cancel-task-requested => { root.cancel-task(); }
                 version-filter-changed(text) => { root.version-filter-changed(text); }
                 release-only-changed(value) => { root.release-only-changed(value); }
                 refresh-versions => { root.refresh-versions(); }

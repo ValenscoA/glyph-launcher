@@ -504,6 +504,71 @@ pub fn run(data_dir) {
     let damaged = java::inspect_managed_home(jdk_home, 21)?;
     check(counter, damaged["healthy"] == false && damaged["status"] == "needs repair", "tampered managed Java runtime detected")?;
 
+    // M4.2 loader metadata, deterministic inheritance, coordinates, locking, and configuration
+    check(counter, default_cfg["fabric_meta_url"] == "https://meta.fabricmc.net/v2" && default_cfg["quilt_meta_url"] == "https://meta.quiltmc.org/v3" && default_cfg["forge_maven_url"] == "https://maven.minecraftforge.net" && default_cfg["neoforge_maven_url"] == "https://maven.neoforged.net/releases" && default_cfg["libraries_url"] == "https://libraries.minecraft.net", "loader repository defaults present")?;
+    check(counter, is_err(config::update(root.clone(), #{"forge_maven_url": "ftp://bad"})), "invalid Forge Maven URL rejected")?;
+    check(counter, is_err(config::update(root.clone(), #{"neoforge_maven_url": "https://bad url"})), "invalid NeoForge Maven URL rejected")?;
+    let coord = metadata::maven_coordinate("net.minecraftforge:forge:1.20.1-47.4.32:client")?;
+    check(counter, coord["path"] == "net/minecraftforge/forge/1.20.1-47.4.32/forge-1.20.1-47.4.32-client.jar", "Maven classifier path built")?;
+    let zip_coord = metadata::maven_coordinate("example:mappings:1.0@zip")?;
+    check(counter, zip_coord["path"] == "example/mappings/1.0/mappings-1.0.zip", "Maven extension path built")?;
+    check(counter, is_err(metadata::maven_coordinate("../escape:bad:1.0")), "unsafe Maven coordinate rejected")?;
+    check(counter, metadata::compare_maven_versions("9.10.1", "9.9.1") > 0, "Maven numeric version comparison")?;
+    check(counter, metadata::compare_maven_versions("0.16.0-beta.1", "0.16.0") < 0, "Maven prerelease ordering")?;
+    let parent_version = #{
+        "id": "mc-base",
+        "mainClass": "base.Main",
+        "type": "release",
+        "libraries": [
+            #{"name": "example:base-lib:1.0"},
+            #{"name": "example:dup:1.0"},
+        ],
+        "arguments": #{
+            "game": ["--base-game"],
+            "jvm": ["-Dbase.jvm=true"],
+        },
+        "logging": #{"client": #{"argument": "-Dlog=${path}"}},
+    };
+    let child_version = #{
+        "id": "loader-child",
+        "inheritsFrom": "mc-base",
+        "mainClass": "loader.Main",
+        "type": "release",
+        "libraries": [
+            #{"name": "example:dup:2.0"},
+            #{"name": "example:loader-lib:1.0"},
+        ],
+        "arguments": #{
+            "game": ["--loader-game"],
+            "jvm": ["-Dloader.jvm=true"],
+        },
+    };
+    let merged_version = metadata::merge_versions(parent_version.clone(), child_version.clone(), "mc-base")?;
+    let merged_dup = "";
+    for library in merged_version["libraries"] {
+        if library["name"] == "example:dup:2.0" {
+            merged_dup = library["name"];
+        }
+    }
+    check(counter, merged_version["id"] == "loader-child" && merged_version["mainClass"] == "loader.Main" && merged_version["glyphBaseVersion"] == "mc-base" && !merged_version.contains_key("inheritsFrom"), "version inheritance merge overrides identity")?;
+    check(counter, merged_version["libraries"].len() == 3 && merged_dup == "example:dup:2.0", "version libraries deterministically override by version")?;
+    check(counter, merged_version["arguments"]["game"].len() == 2 && merged_version["arguments"]["game"][0] == "--base-game" && merged_version["arguments"]["game"][1] == "--loader-game", "version game arguments merge parent then child")?;
+    check(counter, merged_version["arguments"]["jvm"].len() == 2 && merged_version["arguments"]["jvm"][1] == "-Dloader.jvm=true" && merged_version["logging"]["client"]["argument"] == "-Dlog=${path}", "version JVM arguments and logging inherit")?;
+    let legacy_child = #{
+        "id": "legacy-loader",
+        "inheritsFrom": "mc-base",
+        "mainClass": "legacy.Main",
+        "minecraftArguments": "--tweakClass fixture.Tweaker",
+        "libraries": [],
+    };
+    let legacy_merged = metadata::merge_versions(parent_version, legacy_child, "mc-base")?;
+    check(counter, legacy_merged["minecraftArguments"] == "--tweakClass fixture.Tweaker" && !legacy_merged.contains_key("arguments"), "legacy loader arguments override modern parent arguments")?;
+    let lock = instance::acquire_lock(root.clone(), "beta")?;
+    check(counter, fs::is_dir(lock.clone()), "instance lock directory created")?;
+    check(counter, is_err(instance::acquire_lock(root.clone(), "beta")), "concurrent instance lock rejected")?;
+    instance::release_lock(lock.clone())?;
+    check(counter, !fs::exists(lock.clone()), "instance lock released")?;
+
     // M3 instance playtime, verification tracking, export and shortcut generation
     let first_play = instance::record_playtime(root.clone(), "beta", 1000, 1365)?;
     check(counter, first_play["last_played_unix"] == 1365 && first_play["playtime_secs"] == 365, "playtime recorded")?;

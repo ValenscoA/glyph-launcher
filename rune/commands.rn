@@ -5,6 +5,7 @@ use crate::installer;
 use crate::instance;
 use crate::java;
 use crate::launch_flow;
+use crate::loader;
 use crate::manifest;
 use crate::selftest;
 use crate::util;
@@ -28,8 +29,14 @@ pub fn print_help(env) {
     println!("  manifest [--refresh]                  Fetch and summarize the version manifest");
     println!("  versions [--all] [--type T] [--limit N] [--refresh]");
     println!("                                        List versions from the manifest");
-    println!("  install [version] [--instance N] [--java P] [--refresh]");
-    println!("                                        Install vanilla files and create an instance");
+    println!("  install [version] [--instance N] [--loader L] [--loader-version V] [--java P] [--refresh]");
+    println!("                                        Install Minecraft files and create an instance");
+    println!("  loader list <loader> <mc-version> [--stable]");
+    println!("                                        List compatible Fabric/Quilt/Forge/NeoForge versions");
+    println!("  loader install <instance> <loader> [--version V] [--java P] [--refresh]");
+    println!("                                        Install, update, or change a loader");
+    println!("  loader remove <instance> | repair <instance> [--java P]");
+    println!("                                        Remove or repair an installed loader");
     println!("  instances                             List installed instances");
     println!("  instance list|create|import|copy|delete|settings|logs ...");
     println!("                                        Manage instances, settings, copy/import/export/delete");
@@ -144,6 +151,8 @@ pub async fn run(argv, env) {
         "install" => cmd_install(rest, env).await,
         "instances" => cmd_instances(rest, env),
         "instance" => cmd_instance(rest, env).await,
+        "loader" => cmd_loader(rest, env).await,
+        "loaders" => cmd_loader(rest, env).await,
         "verify" => cmd_verify(rest, env).await,
         "plan" => cmd_launch(rest, env, true).await,
         "launch" => cmd_launch(rest, env, false).await,
@@ -442,6 +451,9 @@ fn print_install_result(result) {
     if result["legacy_native_jars"] > 0 {
         println!("{}", `Extracted ${result["extracted"]} legacy native file(s) into ${result["natives_dir"]}`);
     }
+    if result["loader"] != "Vanilla" {
+        println!("Loader:      {} {}", result["loader"], result["loader_version"]);
+    }
     if result["java_selected"] == true {
         println!("Java selected: {}", result["java_description"]);
     } else {
@@ -458,11 +470,29 @@ async fn cmd_install(args, env) {
     let requested = "";
     let instance_flag = "";
     let java_flag = "";
+    let loader_flag = "";
+    let loader_version_flag = "";
     let refresh = false;
     let i = 0;
     while i < args.len() {
         let arg = args[i];
-        if arg == "--instance" {
+        if arg == "--loader" {
+            i += 1;
+            if i >= args.len() {
+                return Err("--loader requires Fabric, Quilt, Forge, or NeoForge");
+            }
+            loader_flag = args[i];
+        } else if arg.starts_with("--loader=") {
+            loader_flag = arg[9..];
+        } else if arg == "--loader-version" {
+            i += 1;
+            if i >= args.len() {
+                return Err("--loader-version requires a version");
+            }
+            loader_version_flag = args[i];
+        } else if arg.starts_with("--loader-version=") {
+            loader_version_flag = arg[17..];
+        } else if arg == "--instance" {
             i += 1;
             if i >= args.len() {
                 return Err("--instance requires a name");
@@ -493,7 +523,7 @@ async fn cmd_install(args, env) {
     let loaded = load_config_for(env["data_dir"])?;
     let data_dir = loaded.0;
     let cfg = loaded.1;
-    let result = installer::install_instance(data_dir, cfg, requested, instance_flag, java_flag, refresh, env).await?;
+    let result = installer::install_instance(data_dir, cfg, requested, instance_flag, java_flag, loader_flag, loader_version_flag, refresh, env).await?;
     print_install_result(result);
     Ok(0)
 }
@@ -546,11 +576,29 @@ async fn cmd_instance_create(args, env) {
     let name = "";
     let version = "";
     let java_flag = "";
+    let loader_flag = "";
+    let loader_version_flag = "";
     let refresh = false;
     let i = 0;
     while i < args.len() {
         let arg = args[i];
-        if arg == "--version" {
+        if arg == "--loader" {
+            i += 1;
+            if i >= args.len() {
+                return Err("--loader requires Fabric, Quilt, Forge, or NeoForge");
+            }
+            loader_flag = args[i];
+        } else if arg.starts_with("--loader=") {
+            loader_flag = arg[9..];
+        } else if arg == "--loader-version" {
+            i += 1;
+            if i >= args.len() {
+                return Err("--loader-version requires a version");
+            }
+            loader_version_flag = args[i];
+        } else if arg.starts_with("--loader-version=") {
+            loader_version_flag = arg[17..];
+        } else if arg == "--version" {
             i += 1;
             if i >= args.len() {
                 return Err("--version requires a Minecraft version id");
@@ -578,7 +626,7 @@ async fn cmd_instance_create(args, env) {
         i += 1;
     }
     if name == "" || version == "" {
-        return Err("usage: glyph instance create <name> --version <version> [--java <path>] [--refresh]");
+        return Err("usage: glyph instance create <name> --version <version> [--loader L] [--loader-version V] [--java <path>] [--refresh]");
     }
     let loaded = load_config_for(env["data_dir"])?;
     let data_dir = loaded.0;
@@ -587,9 +635,146 @@ async fn cmd_instance_create(args, env) {
     if instance::instance_exists(data_dir.clone(), name)? {
         return Err(`instance '${name}' already exists; use 'glyph install <version> --instance ${name}' to reinstall`);
     }
-    let result = installer::install_instance(data_dir, cfg, version, name, java_flag, refresh, env).await?;
+    let result = installer::install_instance(data_dir, cfg, version, name, java_flag, loader_flag, loader_version_flag, refresh, env).await?;
     print_install_result(result);
     Ok(0)
+}
+
+async fn cmd_loader(args, env) {
+    if args.len() == 0 {
+        return Err("usage: glyph loader list|install|remove|repair ...");
+    }
+    let action = args[0];
+    let rest = [];
+    let index = 1;
+    while index < args.len() {
+        rest.push(args[index]);
+        index += 1;
+    }
+    let loaded = load_config_for(env["data_dir"])?;
+    let data_dir = loaded.0;
+    let cfg = loaded.1;
+    if action == "list" || action == "versions" {
+        let loader_name = "";
+        let mc_version = "";
+        let stable_only = false;
+        let i = 0;
+        while i < rest.len() {
+            let arg = rest[i];
+            if arg == "--stable" {
+                stable_only = true;
+            } else if arg.starts_with("--") {
+                return Err(`unknown option '${arg}'`);
+            } else if loader_name == "" {
+                loader_name = arg;
+            } else if mc_version == "" {
+                mc_version = arg;
+            } else {
+                return Err(`unexpected argument '${arg}'`);
+            }
+            i += 1;
+        }
+        if loader_name == "" || mc_version == "" {
+            return Err("usage: glyph loader list <fabric|quilt|forge|neoforge> <minecraft-version> [--stable]");
+        }
+        let entries = loader::list_versions(env, cfg, loader_name.clone(), mc_version.clone(), stable_only).await?;
+        if entries.len() == 0 {
+            println!("No compatible {} versions for Minecraft {}.", loader::canonical_loader(loader_name)?, mc_version);
+            return Ok(0);
+        }
+        for entry in entries {
+            let label = if entry["stable"] == true { "stable" } else { "experimental" };
+            println!("{:24}  {:12}  {}", entry["version"], label, entry["loader"]);
+        }
+        return Ok(0);
+    }
+    if action == "install" {
+        let instance_name = "";
+        let loader_name = "";
+        let loader_version = "";
+        let java_flag = "";
+        let refresh = false;
+        let i = 0;
+        while i < rest.len() {
+            let arg = rest[i];
+            if arg == "--version" {
+                i += 1;
+                if i >= rest.len() {
+                    return Err("--version requires a loader version");
+                }
+                loader_version = rest[i];
+            } else if arg.starts_with("--version=") {
+                loader_version = arg[10..];
+            } else if arg == "--java" {
+                i += 1;
+                if i >= rest.len() {
+                    return Err("--java requires a path");
+                }
+                java_flag = rest[i];
+            } else if arg.starts_with("--java=") {
+                java_flag = arg[7..];
+            } else if arg == "--refresh" {
+                refresh = true;
+            } else if arg.starts_with("--") {
+                return Err(`unknown option '${arg}'`);
+            } else if instance_name == "" {
+                instance_name = arg;
+            } else if loader_name == "" {
+                loader_name = arg;
+            } else {
+                return Err(`unexpected argument '${arg}'`);
+            }
+            i += 1;
+        }
+        if instance_name == "" || loader_name == "" {
+            return Err("usage: glyph loader install <instance> <fabric|quilt|forge|neoforge> [--version V] [--java P] [--refresh]");
+        }
+        let result = loader::install_loader(env, cfg, instance_name, loader_name, loader_version, java_flag, refresh).await?;
+        println!("{}", result["message"]);
+        return Ok(0);
+    }
+    if action == "remove" {
+        if rest.len() != 1 {
+            return Err("usage: glyph loader remove <instance>");
+        }
+        let result = loader::remove_loader(env, cfg, rest[0]).await?;
+        println!("{}", result["message"]);
+        return Ok(0);
+    }
+    if action == "repair" {
+        let instance_name = "";
+        let java_flag = "";
+        let refresh = false;
+        let i = 0;
+        while i < rest.len() {
+            let arg = rest[i];
+            if arg == "--java" {
+                i += 1;
+                if i >= rest.len() {
+                    return Err("--java requires a path");
+                }
+                java_flag = rest[i];
+            } else if arg.starts_with("--java=") {
+                java_flag = arg[7..];
+            } else if arg == "--refresh" {
+                refresh = true;
+            } else if arg.starts_with("--") {
+                return Err(`unknown option '${arg}'`);
+            } else if instance_name == "" {
+                instance_name = arg;
+            } else {
+                return Err(`unexpected argument '${arg}'`);
+            }
+            i += 1;
+        }
+        if instance_name == "" {
+            return Err("usage: glyph loader repair <instance> [--java P] [--refresh]");
+        }
+        let result = loader::repair_loader(env, cfg, instance_name, java_flag, refresh).await?;
+        println!("{}", result["message"]);
+        return Ok(0);
+    }
+    Err(`unknown loader action '${action}'; use list, install, remove, or repair`)
 }
 
 fn cmd_instance_import(args, env) {

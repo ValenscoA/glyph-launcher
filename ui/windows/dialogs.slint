@@ -1,7 +1,8 @@
 // Modal dialog primitives for the Glyph launcher. GPL-3.0-only.
 import { Theme } from "../theme.slint";
-import { VersionItem } from "../types.slint";
+import { LoaderVersionItem, VersionItem } from "../types.slint";
 import { GlyphIcon } from "../components/icon.slint";
+import { LoaderChip } from "../components/loader-chip.slint";
 import { IconButton } from "../components/icon-button.slint";
 import { TextButton } from "../components/text-button.slint";
 import { TextField } from "../components/text-field.slint";
@@ -102,24 +103,34 @@ export component ModalFrame inherits Rectangle {
 export component CreateInstanceDialog inherits Rectangle {
     in-out property <string> new-name: "";
     in-out property <string> create-version: "";
+    in-out property <string> create-loader: "Vanilla";
+    in-out property <string> create-loader-version: "";
     in-out property <string> create-java-path: "";
     in-out property <string> version-filter: "";
     in-out property <bool> release-only: false;
+    in-out property <bool> loader-stable-only: false;
     in property <[VersionItem]> versions;
+    in property <[LoaderVersionItem]> loader-versions;
+    in property <bool> loader-versions-loading: false;
+    in property <string> status-text: "";
     in property <bool> busy: false;
 
     callback close-requested();
     callback create-requested();
     callback select-version(id: string);
+    callback select-loader(name: string);
+    callback select-loader-version(version: string);
+    callback loader-stable-only-changed(value: bool);
     callback version-filter-changed(text: string);
     callback release-only-changed(value: bool);
     callback refresh-versions();
+    callback cancel-task-requested();
 
     ModalFrame {
         title: "Create Instance";
-        subtitle: "Download and install vanilla Minecraft files into a new Glyph instance.";
-        dialog-width: 520px;
-        dialog-height: 560px;
+        subtitle: "Download and install Minecraft and an optional mod loader into a new Glyph instance.";
+        dialog-width: 720px;
+        dialog-height: 600px;
         dismiss-enabled: !root.busy;
         close-requested => { root.close-requested(); }
 
@@ -171,6 +182,20 @@ export component CreateInstanceDialog inherits Rectangle {
             }
         }
 
+        VerticalLayout {
+            spacing: 4px;
+            Text { text: "Mod Loader"; color: Theme.text-muted; font-size: 12px; }
+            HorizontalLayout {
+                height: 34px;
+                spacing: 6px;
+                LoaderChip { label: "Vanilla"; horizontal-stretch: 1; selected: root.create-loader == "Vanilla"; enabled: !root.busy; clicked => { root.select-loader("Vanilla"); } }
+                LoaderChip { label: "Fabric"; horizontal-stretch: 1; selected: root.create-loader == "Fabric"; enabled: !root.busy; clicked => { root.select-loader("Fabric"); } }
+                LoaderChip { label: "Quilt"; horizontal-stretch: 1; selected: root.create-loader == "Quilt"; enabled: !root.busy; clicked => { root.select-loader("Quilt"); } }
+                LoaderChip { label: "Forge"; horizontal-stretch: 1; selected: root.create-loader == "Forge"; enabled: !root.busy; clicked => { root.select-loader("Forge"); } }
+                LoaderChip { label: "NeoForge"; horizontal-stretch: 1; selected: root.create-loader == "NeoForge"; enabled: !root.busy; clicked => { root.select-loader("NeoForge"); } }
+            }
+        }
+
         HorizontalLayout {
             spacing: 8px;
 
@@ -201,16 +226,21 @@ export component CreateInstanceDialog inherits Rectangle {
             }
         }
 
-        Rectangle {
+        HorizontalLayout {
             vertical-stretch: 1;
-            min-height: 130px;
-            border-radius: Theme.radius-md;
-            background: Theme.bg-editor;
-            border-width: 1px;
-            border-color: Theme.border;
-            clip: true;
+            spacing: 10px;
 
-            ScrollArea {
+            Rectangle {
+                horizontal-stretch: 1;
+                vertical-stretch: 1;
+                min-height: 150px;
+                border-radius: Theme.radius-md;
+                background: Theme.bg-editor;
+                border-width: 1px;
+                border-color: Theme.border;
+                clip: true;
+
+                ScrollArea {
                 width: 100%;
                 height: 100%;
                 vertical-scrollbar-policy: ScrollBarPolicy.as-needed;
@@ -270,6 +300,103 @@ export component CreateInstanceDialog inherits Rectangle {
                     }
                 }
             }
+            }
+
+            if root.create-loader != "Vanilla" : VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 5px;
+                HorizontalLayout {
+                    height: 26px;
+                    spacing: 8px;
+                    Text {
+                        text: root.create-loader-version == "" ? "Loader Version" : "Loader Version · " + root.create-loader-version;
+                        color: Theme.text-muted;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                    ToggleCheck {
+                        label: "Stable only";
+                        checked <=> root.loader-stable-only;
+                        toggled(v) => { root.loader-stable-only-changed(v); }
+                    }
+                }
+                Rectangle {
+                    vertical-stretch: 1;
+                    min-height: 120px;
+                    border-radius: Theme.radius-md;
+                    background: Theme.bg-editor;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    clip: true;
+                    ScrollArea {
+                        width: 100%;
+                        height: 100%;
+                        vertical-scrollbar-policy: ScrollBarPolicy.as-needed;
+                        horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+                        VerticalLayout {
+                            width: 100%;
+                            padding: 4px;
+                            spacing: 1px;
+                            alignment: start;
+                            if root.loader-versions-loading : Text {
+                                height: 90px;
+                                text: "Loading compatible loader versions…";
+                                color: Theme.text-muted;
+                                font-size: 12px;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            if !root.loader-versions-loading && root.loader-versions.length == 0 : VerticalLayout {
+                                height: 90px;
+                                alignment: center;
+                                spacing: 4px;
+                                Text { text: root.create-version == "" ? "Select a Minecraft version first" : "No compatible loaders"; color: Theme.text-muted; font-size: 12px; horizontal-alignment: center; }
+                                Text { text: "Choose another Minecraft version or loader."; color: Theme.text-faint; font-size: 11px; horizontal-alignment: center; }
+                            }
+                            for loader-version in root.loader-versions : Rectangle {
+                                height: 34px;
+                                border-radius: Theme.radius-sm;
+                                background: root.create-loader-version == loader-version.version ? Theme.accent.with-alpha(0.14)
+                                    : loader-version-touch.has-hover ? Theme.bg-elevated-hover : transparent;
+                                accessible-role: button;
+                                accessible-label: "Select loader version " + loader-version.version;
+                                accessible-action-default => { root.select-loader-version(loader-version.version); }
+                                loader-version-touch := TouchArea {
+                                    width: 100%;
+                                    height: 100%;
+                                    mouse-cursor: pointer;
+                                    clicked => { root.select-loader-version(loader-version.version); }
+                                }
+                                Text {
+                                    x: 9px;
+                                    y: 0;
+                                    width: parent.width - 92px;
+                                    height: parent.height;
+                                    text: loader-version.version;
+                                    color: root.create-loader-version == loader-version.version ? Theme.accent : Theme.text;
+                                    font-size: 12px;
+                                    font-weight: root.create-loader-version == loader-version.version ? 600 : 400;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    x: parent.width - 82px;
+                                    y: 0;
+                                    width: 74px;
+                                    height: parent.height;
+                                    text: loader-version.stable ? "Stable" : "Experimental";
+                                    color: loader-version.stable ? Theme.accent : Theme.text-faint;
+                                    font-size: 11px;
+                                    vertical-alignment: center;
+                                    horizontal-alignment: right;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         VerticalLayout {
@@ -283,6 +410,13 @@ export component CreateInstanceDialog inherits Rectangle {
             }
         }
 
+        if root.busy && root.status-text != "" : Text {
+            text: root.status-text;
+            color: Theme.text-muted;
+            font-size: 12px;
+            overflow: elide;
+        }
+
         Rectangle { vertical-stretch: 0; height: 2px; background: transparent; }
 
         HorizontalLayout {
@@ -292,10 +426,12 @@ export component CreateInstanceDialog inherits Rectangle {
             Rectangle { horizontal-stretch: 1; background: transparent; }
 
             TextButton {
-                label: "Cancel";
-                min-button-width: 88px;
-                enabled: !root.busy;
-                clicked => { root.close-requested(); }
+                label: root.busy ? "Cancel Task" : "Cancel";
+                min-button-width: 104px;
+                clicked => {
+                    if (root.busy) { root.cancel-task-requested(); }
+                    else { root.close-requested(); }
+                }
             }
 
             TextButton {

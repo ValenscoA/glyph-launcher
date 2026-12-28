@@ -27,7 +27,11 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 pub fn module() -> Result<Module, ContextError> {
     let mut m = Module::with_crate_item("glyph", ["net"])?;
     m.function("download", download).build()?;
+    m.function("download_sha1_bounded", download_sha1_bounded)
+        .build()?;
     m.function("download_sha256", download_sha256).build()?;
+    m.function("download_sha256_bounded", download_sha256_bounded)
+        .build()?;
     m.function("cache_asset", cache_asset).build()?;
     m.function("request", request).build()?;
     m.function("form_encode", form_encode).build()?;
@@ -71,6 +75,42 @@ async fn download_sha256(
         destination,
         expected_sha256,
         expected_size,
+        timeout_secs,
+        HashAlgorithm::Sha256,
+    )
+    .await
+}
+
+async fn download_sha1_bounded(
+    url: String,
+    destination: String,
+    expected_sha1: String,
+    max_bytes: i64,
+    timeout_secs: i64,
+) -> io::Result<i64> {
+    download_bounded_with_hash(
+        url,
+        destination,
+        expected_sha1,
+        max_bytes,
+        timeout_secs,
+        HashAlgorithm::Sha1,
+    )
+    .await
+}
+
+async fn download_sha256_bounded(
+    url: String,
+    destination: String,
+    expected_sha256: String,
+    max_bytes: i64,
+    timeout_secs: i64,
+) -> io::Result<i64> {
+    download_bounded_with_hash(
+        url,
+        destination,
+        expected_sha256,
+        max_bytes,
         timeout_secs,
         HashAlgorithm::Sha256,
     )
@@ -171,11 +211,71 @@ async fn download_with_hash(
         file,
         &destination,
         &expected,
-        expected_size,
+        DownloadLimits {
+            expected_size: Some(expected_size),
+            max_bytes: expected_size as u64,
+        },
         Duration::from_secs(timeout_secs.clamp(1, 3600) as u64),
     )
     .await;
 
+    if result.is_err() {
+        let _ = tokio::fs::remove_file(&tmp).await;
+    }
+    result
+}
+
+async fn download_bounded_with_hash(
+    url: String,
+    destination: String,
+    expected_digest: String,
+    max_bytes: i64,
+    timeout_secs: i64,
+    algorithm: HashAlgorithm,
+) -> io::Result<i64> {
+    if !(1..=2 * 1024 * 1024 * 1024).contains(&max_bytes) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "maximum download size must be between 1 and 2147483648 bytes",
+        ));
+    }
+    if expected_digest.len() != algorithm.expected_len()
+        || !expected_digest.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "expected {} must be {} hexadecimal characters",
+                algorithm.label(),
+                algorithm.expected_len()
+            ),
+        ));
+    }
+
+    let destination = PathBuf::from(destination);
+    if let Some(parent) = destination.parent() {
+        if !parent.as_os_str().is_empty() {
+            tokio::fs::create_dir_all(parent).await?;
+        }
+    }
+    let (tmp, file) = create_temp_file(&destination).await?;
+    let expected = ExpectedDigest {
+        algorithm,
+        expected: expected_digest,
+    };
+    let result = download_to(
+        &url,
+        &tmp,
+        file,
+        &destination,
+        &expected,
+        DownloadLimits {
+            expected_size: None,
+            max_bytes: max_bytes as u64,
+        },
+        Duration::from_secs(timeout_secs.clamp(1, 3600) as u64),
+    )
+    .await;
     if result.is_err() {
         let _ = tokio::fs::remove_file(&tmp).await;
     }
@@ -303,13 +403,18 @@ struct ExpectedDigest {
     expected: String,
 }
 
+struct DownloadLimits {
+    expected_size: Option<i64>,
+    max_bytes: u64,
+}
+
 async fn download_to(
     url: &str,
     tmp: &Path,
     file: tokio::fs::File,
     destination: &Path,
     expected: &ExpectedDigest,
-    expected_size: i64,
+    limits: DownloadLimits,
     timeout: Duration,
 ) -> io::Result<i64> {
     if crate::native::ui::should_cancel() {
@@ -332,11 +437,21 @@ async fn download_to(
     }
 
     if let Some(length) = response.content_length() {
-        if length != expected_size as u64 {
+        if let Some(expected_size) = limits.expected_size {
+            if length != expected_size as u64 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "size mismatch for {url}: expected {expected_size} bytes, server reported {length}"
+                    ),
+                ));
+            }
+        } else if length > limits.max_bytes {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!(
-                    "size mismatch for {url}: expected {expected_size} bytes, server reported {length}"
+                    "download for {url} exceeds the {}-byte limit",
+                    limits.max_bytes
                 ),
             ));
         }
@@ -361,10 +476,22 @@ async fn download_to(
             total = total
                 .checked_add(chunk.len() as i64)
                 .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "download too large"))?;
-            if total > expected_size {
+            if let Some(expected_size) = limits.expected_size {
+                if total > expected_size {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!(
+                            "download for {url} exceeded expected size of {expected_size} bytes"
+                        ),
+                    ));
+                }
+            } else if total as u64 > limits.max_bytes {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
-                    format!("download for {url} exceeded expected size of {expected_size} bytes"),
+                    format!(
+                        "download for {url} exceeds the {}-byte limit",
+                        limits.max_bytes
+                    ),
                 ));
             }
             hasher.update(&chunk);
@@ -378,11 +505,15 @@ async fn download_to(
     drop(writer);
     transfer?;
 
-    if total != expected_size {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("size mismatch for {url}: expected {expected_size} bytes, received {total}"),
-        ));
+    if let Some(expected_size) = limits.expected_size {
+        if total != expected_size {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "size mismatch for {url}: expected {expected_size} bytes, received {total}"
+                ),
+            ));
+        }
     }
 
     let actual_digest = hasher.finalize_hex();
@@ -712,6 +843,58 @@ mod tests {
         )
         .await
         .expect_err("SHA-256 mismatch must fail");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(!mismatch.exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn downloads_with_digest_and_size_limit_when_length_unknown() {
+        let body = b"bounded-maven-artifact";
+        let digest: String = sha2::Sha256::digest(body)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let url = serve_once(http_response("200 OK", body)).await;
+        let root = temp_dir("bounded");
+        let destination = root.join("artifact.jar");
+        let written = download_sha256_bounded(
+            url,
+            destination.to_string_lossy().into_owned(),
+            digest.clone(),
+            1024,
+            10,
+        )
+        .await
+        .unwrap();
+        assert_eq!(written, body.len() as i64);
+        assert_eq!(std::fs::read(&destination).unwrap(), body);
+
+        let url = serve_once(http_response("200 OK", body)).await;
+        let too_large = root.join("too-large.jar");
+        let error = download_sha256_bounded(
+            url,
+            too_large.to_string_lossy().into_owned(),
+            digest.clone(),
+            body.len() as i64 - 1,
+            10,
+        )
+        .await
+        .expect_err("size limit must be enforced");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(!too_large.exists());
+
+        let url = serve_once(http_response("200 OK", body)).await;
+        let mismatch = root.join("mismatch-bounded.jar");
+        let error = download_sha256_bounded(
+            url,
+            mismatch.to_string_lossy().into_owned(),
+            "0".repeat(64),
+            1024,
+            10,
+        )
+        .await
+        .expect_err("digest mismatch must fail");
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
         assert!(!mismatch.exists());
         std::fs::remove_dir_all(&root).unwrap();

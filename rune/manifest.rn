@@ -1,3 +1,4 @@
+use crate::metadata;
 use crate::remote;
 use crate::util;
 use glyph::crypto;
@@ -202,9 +203,54 @@ pub async fn load_version_json(config, entry, refresh) {
     Ok(data)
 }
 
-pub async fn load_version_for_instance(config, version_id) {
+pub async fn load_version_json_resolved(config, version_id, refresh) {
     validate_version_id(version_id)?;
-    let manifest = load_manifest(config, false).await?;
-    let entry = find_version_entry(manifest, version_id)?;
-    load_version_json(config, entry, false).await
+    let manifest = load_manifest(config.clone(), refresh).await?;
+    let chain = [];
+    let seen = [];
+    let current = version_id.clone();
+    let depth = 0;
+    while depth < 12 {
+        validate_version_id(current.clone())?;
+        let duplicate = false;
+        for value in seen.clone() {
+            if value == current {
+                duplicate = true;
+            }
+        }
+        if duplicate {
+            return Err(`version inheritance cycle detected at '${current}'`);
+        }
+        seen.push(current.clone());
+        let entry = find_version_entry(manifest.clone(), current.clone())?;
+        let raw = load_version_json(config.clone(), entry, refresh).await?;
+        chain.push(raw);
+        let latest = chain[chain.len() - 1];
+        let parent = match util::opt_str(latest.clone(), "inheritsFrom") {
+            Some(value) => value,
+            None => "",
+        };
+        if parent == "" {
+            break;
+        }
+        current = parent;
+        depth += 1;
+    }
+    if depth >= 12 {
+        return Err("version inheritance depth exceeded 12");
+    }
+    if chain.len() == 1 {
+        return Ok(chain[0]);
+    }
+    let merged = chain[chain.len() - 1];
+    let index = chain.len() - 2;
+    while index >= 0 {
+        merged = metadata::merge_versions(merged.clone(), chain[index].clone(), version_id.clone())?;
+        index -= 1;
+    }
+    Ok(merged)
+}
+
+pub async fn load_version_for_instance(config, version_id) {
+    load_version_json_resolved(config, version_id, false).await
 }

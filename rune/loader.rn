@@ -1,0 +1,2113 @@
+use crate::config;
+use crate::download;
+use crate::instance;
+use crate::java;
+use crate::manifest;
+use crate::metadata;
+use crate::remote;
+use crate::util;
+use glyph::archive;
+use glyph::crypto;
+use glyph::fs;
+use glyph::log;
+use glyph::net;
+use glyph::platform;
+use glyph::process;
+use glyph::ui;
+
+pub fn canonical_loader(value) {
+    let lower = value.trim().to_lowercase();
+    if lower == "fabric" {
+        return Ok("Fabric");
+    }
+    if lower == "quilt" {
+        return Ok("Quilt");
+    }
+    if lower == "forge" {
+        return Ok("Forge");
+    }
+    if lower == "neoforge" || lower == "neo-forge" {
+        return Ok("NeoForge");
+    }
+    if lower == "vanilla" || lower == "" {
+        return Ok("Vanilla");
+    }
+    Err(`unsupported loader '${value}'; expected Fabric, Quilt, Forge, or NeoForge`)
+}
+
+fn validate_loader_version(value) {
+    if !(value is String) || value.len() == 0 || value.len() > 128 {
+        return Err("loader version is empty or too long");
+    }
+    let valid = glyph::util::regex_is_match("^[A-Za-z0-9][A-Za-z0-9._+-]*$", value)?;
+    if !valid {
+        return Err(`invalid loader version '${value}'`);
+    }
+    Ok(value)
+}
+
+fn is_hex_digits(text, length) {
+    if !(text is String) || text.len() != length {
+        return false;
+    }
+    let bytes = text.as_bytes();
+    let index = 0;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        let is_digit = byte >= 48 && byte <= 57;
+        let is_lower = byte >= 97 && byte <= 102;
+        let is_upper = byte >= 65 && byte <= 70;
+        if !is_digit && !is_lower && !is_upper {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+fn find_substring(text, needle) {
+    let parts = text.split(needle).collect::<Vec>();
+    if parts.len() < 2 {
+        return -1;
+    }
+    parts[0].len()
+}
+
+fn validate_http_url(url, label) {
+    if !(url is String)
+        || url == ""
+        || url.len() > 2048
+        || !(url.starts_with("https://") || url.starts_with("http://"))
+        || url.contains("\n")
+        || url.contains("\r")
+        || url.contains("\0")
+        || url.contains(" ")
+    {
+        return Err(`${label} must be an HTTP(S) URL without spaces or control characters`);
+    }
+    Ok(url)
+}
+
+fn url_ending_slash(url) {
+    let normalized = url;
+    while normalized.ends_with("/") {
+        normalized = normalized[0..normalized.len() - 1];
+    }
+    normalized + "/"
+}
+
+fn sha1_sidecar_url(url) {
+    Ok(url + ".sha1")
+}
+
+async fn fetch_sha1_sidecar_with_retries(url, config, retries) {
+    let timeout = util::req_i64(config.clone(), "http_timeout_secs")?;
+    let sidecar_url = sha1_sidecar_url(url.clone())?;
+    let text = remote::fetch_text(sidecar_url.clone(), timeout, retries).await?;
+    let digest = text.trim();
+    if !is_hex_digits(digest, 40) {
+        return Err(`invalid SHA-1 sidecar for '${url}'`);
+    }
+    Ok(digest.to_lowercase())
+}
+
+async fn fetch_sha1_sidecar(url, config) {
+    let retries = util::req_i64(config.clone(), "download_retries")?;
+    fetch_sha1_sidecar_with_retries(url, config, retries).await
+}
+
+async fn fetch_strong_sidecar(url, config) {
+    let timeout = util::req_i64(config.clone(), "http_timeout_secs")?;
+    let retries = util::req_i64(config.clone(), "download_retries")?;
+    let outcome256 = remote::fetch_text(url.clone() + ".sha256", timeout, 0).await;
+    match outcome256 {
+        Ok(text) => {
+            let digest = text.trim();
+            if is_hex_digits(digest, 64) {
+                return Ok(#{ "algorithm": "sha256", "digest": digest.to_lowercase() });
+            }
+        }
+        Err(_) => {}
+    }
+    let text = remote::fetch_text(url.clone() + ".sha1", timeout, retries).await?;
+    let digest = text.trim();
+    if !is_hex_digits(digest, 40) {
+        return Err(`invalid SHA-1 sidecar for '${url}'`);
+    }
+    Ok(#{ "algorithm": "sha1", "digest": digest.to_lowercase() })
+}
+
+async fn bounded_download(url, destination, algorithm, digest, max_bytes, config) {
+    validate_http_url(url.clone(), "artifact URL")?;
+    let timeout = util::req_i64(config.clone(), "download_timeout_secs")?;
+    let retries = util::req_i64(config.clone(), "download_retries")?;
+    let tries = retries + 1;
+    let attempt = 0;
+    while attempt < tries {
+        util::check_cancelled()?;
+        let outcome = if algorithm == "sha256" {
+            net::download_sha256_bounded(
+                url.clone(),
+                destination.clone(),
+                digest.clone(),
+                max_bytes,
+                timeout,
+            )
+            .await
+        } else {
+            net::download_sha1_bounded(
+                url.clone(),
+                destination.clone(),
+                digest.clone(),
+                max_bytes,
+                timeout,
+            )
+            .await
+        };
+        match outcome {
+            Ok(bytes) => {
+                return Ok(#{ "path": destination, "bytes": bytes });
+            }
+            Err(error) => {
+                let text = `${error}`;
+                if text.contains("cancel") || util::check_cancelled().is_err() {
+                    return Err("operation cancelled");
+                }
+                if attempt + 1 >= tries {
+                    return Err(`download failed for '${url}' after ${tries} attempt(s): ${text}`);
+                }
+                log::warn(`download attempt ${attempt + 1} for ${url} failed: ${text}; retrying`);
+                time::sleep(time::Duration::from_millis(250 * (attempt + 1))).await;
+            }
+        }
+        attempt += 1;
+    }
+    Err(`download failed for '${url}'`)
+}
+
+async fn verify_remote_sidecar_matches(url, local_path, config) {
+    let sidecar = fetch_strong_sidecar(url.clone(), config).await?;
+    let algorithm = sidecar["algorithm"];
+    let expected = sidecar["digest"];
+    let actual = if algorithm == "sha256" {
+        crypto::sha256_file(local_path.clone())?
+    } else {
+        crypto::sha1_file(local_path.clone())?
+    };
+    if actual != expected {
+        return Err(`checksum mismatch between '${url}' sidecar and bundled artifact`);
+    }
+    Ok(true)
+}
+
+fn universal_url_for(coord, config) {
+    let group = coord["group"];
+    let artifact = coord["artifact"];
+    let classifier = coord["classifier"];
+    let version = coord["version"];
+    if artifact == "forge" && classifier == "" && group == "net.minecraftforge" {
+        let base = url_ending_slash(config["forge_maven_url"]);
+        return Ok(base + "net/minecraftforge/forge/" + version + "/forge-" + version + "-universal.jar");
+    }
+    if artifact == "forge" && classifier == "" && group == "net.neoforged" {
+        let base = url_ending_slash(config["neoforge_maven_url"]);
+        return Ok(base + "net/neoforged/forge/" + version + "/forge-" + version + "-universal.jar");
+    }
+    if group == "net.neoforged" && artifact == "neoforge" && classifier == "universal" {
+        let base = url_ending_slash(config["neoforge_maven_url"]);
+        return Ok(base + "net/neoforged/neoforge/" + version + "/neoforge-" + version + "-universal.jar");
+    }
+    Err(`cannot determine remote URL for bundled artifact '${coord["path"]}'`)
+}
+
+fn install_bundled_copy(source, destination, sha1, size, libraries_root) {
+    let safe_destination = util::safe_relative_path(destination)?;
+    let local_path = fs::join_path(libraries_root, safe_destination);
+    if fs::is_symlink(local_path.clone()) {
+        return Err(`refusing to replace symlinked library '${local_path}'`);
+    }
+    if fs::exists(local_path.clone()) {
+        let actual_size = fs::file_size(local_path.clone())?;
+        let actual_sha1 = crypto::sha1_file(local_path.clone())?;
+        if actual_size != size || actual_sha1 != sha1.to_lowercase() {
+            let _ = fs::remove_file(local_path.clone());
+        }
+    }
+    if !fs::exists(local_path.clone()) {
+        if let Some(parent) = fs::parent_dir(local_path.clone()) {
+            fs::create_dir_all(parent)?;
+        }
+        fs::rename(source, local_path.clone())?;
+    }
+    Ok(local_path)
+}
+
+async fn normalize_library(library, default_repo, config, bundled_root, libraries_root) {
+    if !(library is Object) {
+        return Err("loader library entry must be an object");
+    }
+    if library.contains_key("natives") {
+        return Err("loader libraries with native classifiers are unsupported");
+    }
+    let name = util::req_str(library.clone(), "name")?;
+    let coord = metadata::maven_coordinate(name.clone())?;
+    let expected_path = coord["path"];
+    let url = "";
+    let sha1 = "";
+    let expected_size = -1;
+    let checksum_candidates = [];
+    if let Some(downloads_value) = library.get("downloads") {
+        if !(downloads_value is Object) {
+            return Err("loader library downloads must be an object");
+        }
+        if downloads_value.contains_key("classifiers") {
+            return Err("loader libraries with downloadable classifiers are unsupported");
+        }
+        let artifact_value = util::req_obj(downloads_value, "artifact")?;
+        let artifact_path = match util::opt_str(artifact_value.clone(), "path") {
+            Some(value) => value,
+            None => expected_path,
+        };
+        if artifact_path != expected_path {
+            return Err(`library artifact path '${artifact_path}' does not match coordinate '${name}'`);
+        }
+        url = match util::opt_str(artifact_value.clone(), "url") {
+            Some(value) => value,
+            None => "",
+        };
+        sha1 = match util::opt_str(artifact_value.clone(), "sha1") {
+            Some(value) => value,
+            None => "",
+        };
+        expected_size = match util::opt_i64(artifact_value, "size") {
+            Some(value) => value,
+            None => -1,
+        };
+        if expected_size < -1 {
+            return Err(`negative size for loader library '${name}'`);
+        }
+        if url != "" {
+            validate_http_url(url.clone(), "library URL")?;
+        } else {
+            let source = if bundled_root != "" {
+                fs::join_path(fs::join_path(bundled_root.clone(), "maven"), expected_path.clone())
+            } else {
+                ""
+            };
+            if source != "" && !fs::is_symlink(source.clone()) && fs::is_file(source.clone()) {
+                let actual_sha1 = crypto::sha1_file(source.clone())?;
+                let actual_size = fs::file_size(source.clone())?;
+                if sha1 != "" && actual_sha1 != sha1.to_lowercase() {
+                    return Err(`bundled library '${name}' checksum mismatch`);
+                }
+                if expected_size >= 0 && actual_size != expected_size {
+                    return Err(`bundled library '${name}' size mismatch`);
+                }
+                url = universal_url_for(coord.clone(), config.clone())?;
+                validate_http_url(url.clone(), "library URL")?;
+                verify_remote_sidecar_matches(url.clone(), source.clone(), config.clone()).await?;
+                sha1 = actual_sha1;
+                expected_size = actual_size;
+                install_bundled_copy(source, expected_path.clone(), sha1.clone(), expected_size, libraries_root.clone())?;
+            } else if is_hex_digits(sha1, 40) && expected_size >= 0 {
+                // Processor output artifact: URL stays empty and is verified after processors run.
+            } else {
+                return Err(`bundled artifact '${expected_path}' is missing from the installer`);
+            }
+        }
+    } else {
+        let base = match util::opt_str(library.clone(), "url") {
+            Some(value) => {
+                if value != "" {
+                    value
+                } else {
+                    default_repo
+                }
+            }
+            None => default_repo,
+        };
+        validate_http_url(base.clone(), "library repository URL")?;
+        url = url_ending_slash(base) + expected_path;
+        validate_http_url(url.clone(), "library URL")?;
+        sha1 = match util::opt_str(library.clone(), "sha1") {
+            Some(value) => value,
+            None => "",
+        };
+        if let Some(checksums) = library.get("checksums") {
+            if checksums is Vec {
+                for item in checksums {
+                    if item is String && is_hex_digits(item, 40) {
+                        checksum_candidates.push(item.to_lowercase());
+                    }
+                }
+            }
+        }
+        expected_size = match util::opt_i64(library, "size") {
+            Some(value) => value,
+            None => -1,
+        };
+        if expected_size < -1 {
+            return Err(`negative size for loader library '${name}'`);
+        }
+    }
+    if url != "" && sha1 == "" {
+        if checksum_candidates.len() > 0 {
+            match fetch_sha1_sidecar_with_retries(url.clone(), config.clone(), 0).await {
+                Ok(value) => sha1 = value,
+                Err(_) => sha1 = checksum_candidates[0],
+            }
+        } else {
+            sha1 = fetch_sha1_sidecar(url.clone(), config.clone()).await?;
+        }
+    }
+    if !is_hex_digits(sha1, 40) {
+        return Err(`invalid SHA-1 for loader library '${name}'`);
+    }
+    sha1 = sha1.to_lowercase();
+    let local_path = fs::join_path(libraries_root, expected_path);
+    if url != "" && expected_size < 0 {
+        let destination_size = match fs::exists(local_path.clone()) {
+            true => {
+                let existing_sha1 = crypto::sha1_file(local_path.clone())?;
+                if existing_sha1 == sha1 {
+                    fs::file_size(local_path.clone())?
+                } else {
+                    -1
+                }
+            }
+            false => -1,
+        };
+        if destination_size >= 0 {
+            expected_size = destination_size;
+        } else {
+            let size_limit = 512 * 1024 * 1024;
+            let outcome = bounded_download(url.clone(), local_path.clone(), "sha1", sha1.clone(), size_limit, config.clone()).await?;
+            expected_size = outcome["bytes"];
+        }
+    }
+    let normalized = #{
+        "name": name,
+        "downloads": #{
+            "artifact": #{
+                "path": expected_path,
+                "url": url,
+                "sha1": sha1,
+                "size": expected_size,
+            }
+        }
+    };
+    if let Some(rules_value) = library.get("rules") {
+        normalized["rules"] = rules_value;
+    }
+    if url == "" {
+        if expected_size < 0 {
+            return Err(`processor output library '${name}' has no expected size`);
+        }
+        return Ok(#{ "library": normalized });
+    }
+    let download_item = #{
+        "kind": "library",
+        "url": url,
+        "path": local_path,
+        "sha1": sha1,
+        "size": expected_size,
+    };
+    Ok(#{ "library": normalized, "download": download_item })
+}
+
+async fn normalize_libraries(libraries, default_repo, config, bundled_root, libraries_root) {
+    if !(libraries is Vec) {
+        return Err("loader libraries must be an array");
+    }
+    if libraries.len() > 2048 {
+        return Err("loader metadata contains too many libraries");
+    }
+    let normalized = [];
+    let downloads = [];
+    for library in libraries {
+        if !(library is Object) {
+            return Err("loader library entry must be an object");
+        }
+        let client_required = match util::opt_bool(library.clone(), "clientreq") {
+            Some(value) => value,
+            None => true,
+        };
+        if !client_required {
+            continue;
+        }
+        let result = normalize_library(library, default_repo.clone(), config.clone(), bundled_root.clone(), libraries_root.clone()).await?;
+        normalized.push(result["library"]);
+        if result.contains_key("download") {
+            downloads.push(result["download"]);
+        }
+    }
+    Ok(#{ "libraries": normalized, "downloads": downloads })
+}
+
+fn validate_main_class(main_class) {
+    if !(main_class is String) || main_class.len() == 0 || main_class.len() > 256 {
+        return Err("loader main class is empty or too long");
+    }
+    let valid = glyph::util::regex_is_match("^[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)*$", main_class)?;
+    if !valid {
+        return Err(`invalid loader main class '${main_class}'`);
+    }
+    Ok(main_class)
+}
+
+fn validate_arguments_value(arguments) {
+    if !(arguments is Object) {
+        return Err("loader arguments must be an object");
+    }
+    for entry in arguments {
+        let key = entry.0;
+        if key != "game" && key != "jvm" && key != "default-user-jvm" {
+            return Err(`unsupported loader argument category '${key}'`);
+        }
+        let value = entry.1;
+        if !(value is Vec) || value.len() > 2048 {
+            return Err(`loader arguments '${key}' must be an array`);
+        }
+        for item in value {
+            if item is String {
+                if item.len() > 8192 || item.contains("\n") || item.contains("\r") || item.contains("\0") {
+                    return Err("loader argument contains unsafe text");
+                }
+            } else if !(item is Object) {
+                return Err("loader argument entries must be strings or rule objects");
+            }
+        }
+    }
+    Ok(true)
+}
+
+fn validate_profile(profile, mc_version, loader_id) {
+    if !(profile is Object) {
+        return Err("loader profile must be an object");
+    }
+    util::validate_id(loader_id, "loader profile id")?;
+    if util::req_str(profile.clone(), "id")? != loader_id {
+        return Err("loader profile id mismatch");
+    }
+    if util::req_str(profile.clone(), "inheritsFrom")? != mc_version {
+        return Err(`loader profile must inherit from '${mc_version}'`);
+    }
+    validate_main_class(util::req_str(profile.clone(), "mainClass")?)?;
+    let libraries = util::req_vec(profile.clone(), "libraries")?;
+    if libraries.len() > 2048 {
+        return Err("loader profile contains too many libraries");
+    }
+    for library in libraries {
+        if !(library is Object) || library.contains_key("natives") {
+            return Err("invalid loader profile library entry");
+        }
+        let name = util::req_str(library.clone(), "name")?;
+        let coord = metadata::maven_coordinate(name)?;
+        let downs = util::req_obj(library.clone(), "downloads")?;
+        let artifact = util::req_obj(downs, "artifact")?;
+        if util::req_str(artifact.clone(), "path")? != coord["path"] {
+            return Err("loader library path mismatch");
+        }
+        let url = util::req_str(artifact.clone(), "url")?;
+        if url != "" {
+            validate_http_url(url, "library URL")?;
+        }
+        let sha1 = util::req_str(artifact.clone(), "sha1")?;
+        if !is_hex_digits(sha1, 40) {
+            return Err("loader library has an invalid SHA-1");
+        }
+        let size = util::req_i64(artifact, "size")?;
+        if size < 0 || size > 2 * 1024 * 1024 * 1024 {
+            return Err("loader library has an invalid size");
+        }
+        if let Some(rules_value) = library.get("rules") {
+            if !(rules_value is Vec) {
+                return Err("loader library rules must be an array");
+            }
+        }
+    }
+    if let Some(arguments) = profile.get("arguments") {
+        validate_arguments_value(arguments)?;
+    }
+    if let Some(legacy_args) = profile.get("minecraftArguments") {
+        if !(legacy_args is String) || legacy_args.len() > 8192 || legacy_args.contains("\n") || legacy_args.contains("\r") || legacy_args.contains("\0") {
+            return Err("loader minecraftArguments is invalid");
+        }
+    }
+    if let Some(jar_value) = profile.get("jar") {
+        if jar_value is String && jar_value != "" {
+            util::validate_id(jar_value, "loader jar version")?;
+        } else {
+            return Err("loader jar value must be a version id string");
+        }
+    }
+    Ok(true)
+}
+
+pub fn profile_path(data_dir, mc_version, loader_id) {
+    util::validate_id(mc_version, "Minecraft version id")?;
+    util::validate_id(loader_id, "loader profile id")?;
+    let loaders_root = fs::join_path(fs::join_path(data_dir, "meta"), "loaders");
+    Ok(fs::join_path(fs::join_path(loaders_root, mc_version), `${loader_id}.json`))
+}
+
+fn string_less(left, right) {
+    let a = left.as_bytes();
+    let b = right.as_bytes();
+    let count = if a.len() < b.len() { a.len() } else { b.len() };
+    let index = 0;
+    while index < count {
+        if a[index] < b[index] {
+            return true;
+        }
+        if a[index] > b[index] {
+            return false;
+        }
+        index += 1;
+    }
+    a.len() < b.len()
+}
+
+fn sort_object_keys(keys) {
+    let outer = 0;
+    while outer < keys.len() {
+        let inner = outer + 1;
+        while inner < keys.len() {
+            if string_less(keys[inner], keys[outer]) {
+                let temporary = keys[outer];
+                keys[outer] = keys[inner];
+                keys[inner] = temporary;
+            }
+            inner += 1;
+        }
+        outer += 1;
+    }
+    Ok(keys)
+}
+
+fn canonical_json(value) {
+    if value is Object {
+        let keys = [];
+        for entry in value {
+            keys.push(entry.0);
+        }
+        sort_object_keys(keys)?;
+        let output = "{";
+        let index = 0;
+        while index < keys.len() {
+            if index > 0 {
+                output += ",";
+            }
+            let key = keys[index];
+            let key_text = match json::to_string(key.clone()) {
+                Ok(text) => text,
+                Err(error) => return Err(`cannot serialize loader profile key: ${error}`),
+            };
+            let item_text = canonical_json(value[key])?;
+            output += key_text + ":" + item_text;
+            index += 1;
+        }
+        return Ok(output + "}");
+    }
+    if value is Vec {
+        let output = "[";
+        let index = 0;
+        while index < value.len() {
+            if index > 0 {
+                output += ",";
+            }
+            output += canonical_json(value[index])?;
+            index += 1;
+        }
+        return Ok(output + "]");
+    }
+    match json::to_string(value) {
+        Ok(text) => Ok(text),
+        Err(error) => Err(`cannot serialize loader profile value: ${error}`),
+    }
+}
+
+fn write_profile(data_dir, mc_version, loader_id, profile) {
+    validate_profile(profile.clone(), mc_version.clone(), loader_id.clone())?;
+    let path = profile_path(data_dir.clone(), mc_version, loader_id)?;
+    if let Some(parent) = fs::parent_dir(path.clone()) {
+        fs::create_dir_all(parent)?;
+    }
+    let text = canonical_json(profile)?;
+    fs::write_string(path.clone(), text.clone())?;
+    Ok(#{ "path": path, "sha256": crypto::sha256_string(text) })
+}
+
+pub fn load_profile(data_dir, info) {
+    let loader = instance::loader_name(info.clone())?;
+    if loader == "Vanilla" {
+        return Err("instance is Vanilla and has no loader profile");
+    }
+    let mc_version = util::req_str(info.clone(), "version_id")?;
+    let loader_id = util::req_str(info.clone(), "loader_id")?;
+    let expected_sha = util::req_str(info, "loader_profile_sha256")?;
+    let path = profile_path(data_dir, mc_version.clone(), loader_id.clone())?;
+    if !fs::is_file(path.clone()) {
+        return Err(`loader profile is missing at '${path}'; run 'glyph loader repair'`);
+    }
+    let text = fs::read_to_string(path.clone())?;
+    let actual_sha = crypto::sha256_string(text);
+    if expected_sha.to_lowercase() != actual_sha.to_lowercase() {
+        return Err(`loader profile integrity mismatch for '${path}'; run 'glyph loader repair'`);
+    }
+    let profile = match json::from_string(text) {
+        Ok(value) => value,
+        Err(error) => return Err(`invalid loader profile JSON: ${error}`),
+    };
+    validate_profile(profile.clone(), mc_version, loader_id)?;
+    Ok(profile)
+}
+
+pub async fn load_effective_version(config, data_dir, info) {
+    let mc_version = util::req_str(info.clone(), "version_id")?;
+    let base = manifest::load_version_for_instance(config, mc_version.clone()).await?;
+    let loader = instance::loader_name(info)?;
+    if loader == "Vanilla" {
+        return Ok(base);
+    }
+    let profile = load_profile(data_dir, info)?;
+    metadata::merge_versions(base, profile, mc_version)
+}
+
+fn sort_versions_descending(items) {
+    let outer = 0;
+    while outer < items.len() {
+        let inner = outer + 1;
+        while inner < items.len() {
+            let left = items[outer]["version"];
+            let right = items[inner]["version"];
+            if metadata::compare_maven_versions(left, right) < 0 {
+                let temporary = items[outer];
+                items[outer] = items[inner];
+                items[inner] = temporary;
+            }
+            inner += 1;
+        }
+        outer += 1;
+    }
+    Ok(items)
+}
+
+fn xml_versions(text) {
+    let versions = [];
+    let chunks = text.split("<version>").collect::<Vec>();
+    let index = 1;
+    while index < chunks.len() {
+        let chunk = chunks[index];
+        let position = find_substring(chunk, "</version>");
+        if position >= 0 {
+            let value = chunk[0..position].trim();
+            if value != "" {
+                let valid = glyph::util::regex_is_match("^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$", value)?;
+                if valid {
+                    util::push_unique(versions, value);
+                }
+            }
+        }
+        index += 1;
+    }
+    if versions.len() == 0 {
+        return Err("Maven metadata contains no usable versions");
+    }
+    Ok(versions)
+}
+
+fn neoforge_mc_version(version) {
+    let parts = version.split(".").collect::<Vec>();
+    if parts.len() < 3 {
+        return "";
+    }
+    let major_text = parts[0];
+    let minor_text = parts[1];
+    let patch_text = parts[2];
+    let major_digits = major_text.parse::<i64>();
+    let major = match major_digits {
+        Ok(value) => value,
+        Err(_) => return "",
+    };
+    if major >= 26 {
+        let patch_digits = match patch_text.parse::<i64>() {
+            Ok(value) => value,
+            Err(_) => -1,
+        };
+        if patch_digits == 0 || patch_text == "0" {
+            return major_text + "." + minor_text;
+        }
+        return major_text + "." + minor_text + "." + patch_text;
+    }
+    if minor_text == "0" {
+        return "1." + major_text;
+    }
+    "1." + major_text + "." + minor_text
+}
+
+fn neoforge_version_stable(version) {
+    let lower = version.to_lowercase();
+    if lower.contains("-beta") || lower.contains("-alpha") || lower.contains("-rc") || lower.contains("-pre") {
+        return false;
+    }
+    true
+}
+
+async fn list_fabric_versions(config, mc_version, stable_only) {
+    let timeout = util::req_i64(config.clone(), "http_timeout_secs")?;
+    let retries = util::req_i64(config.clone(), "download_retries")?;
+    let base = url_ending_slash(config["fabric_meta_url"]);
+    let url = base + "versions/loader/" + mc_version;
+    let text = remote::fetch_text(url, timeout, retries).await?;
+    let data = match json::from_string(text) {
+        Ok(value) => value,
+        Err(error) => return Err(`invalid Fabric loader metadata: ${error}`),
+    };
+    if !(data is Vec) {
+        return Err("Fabric loader metadata must be an array");
+    }
+    let entries = [];
+    for item in data {
+        if !(item is Object) {
+            return Err("Fabric loader entry must be an object");
+        }
+        let loader_obj = util::req_obj(item, "loader")?;
+        let version = util::req_str(loader_obj.clone(), "version")?;
+        validate_loader_version(version.clone())?;
+        let stable = match util::opt_bool(loader_obj, "stable") {
+            Some(value) => value,
+            None => false,
+        };
+        if stable_only && !stable {
+            continue;
+        }
+        entries.push(#{
+            "loader": "Fabric",
+            "version": version,
+            "stable": stable,
+            "minecraft_version": mc_version,
+            "source": "fabric",
+        });
+    }
+    sort_versions_descending(entries)
+}
+
+async fn list_quilt_versions(config, mc_version, stable_only) {
+    let timeout = util::req_i64(config.clone(), "http_timeout_secs")?;
+    let retries = util::req_i64(config.clone(), "download_retries")?;
+    let base = url_ending_slash(config["quilt_meta_url"]);
+    let url = base + "versions/loader/" + mc_version;
+    let text = remote::fetch_text(url, timeout, retries).await?;
+    let data = match json::from_string(text) {
+        Ok(value) => value,
+        Err(error) => return Err(`invalid Quilt loader metadata: ${error}`),
+    };
+    if !(data is Vec) {
+        return Err("Quilt loader metadata must be an array");
+    }
+    let entries = [];
+    for item in data {
+        if !(item is Object) {
+            return Err("Quilt loader entry must be an object");
+        }
+        let loader_obj = util::req_obj(item, "loader")?;
+        let version = util::req_str(loader_obj, "version")?;
+        validate_loader_version(version.clone())?;
+        let lower = version.to_lowercase();
+        let stable = !(lower.contains("-alpha") || lower.contains("-beta") || lower.contains("-rc") || lower.contains("-pre"));
+        if stable_only && !stable {
+            continue;
+        }
+        entries.push(#{
+            "loader": "Quilt",
+            "version": version,
+            "stable": stable,
+            "minecraft_version": mc_version,
+            "source": "quilt",
+        });
+    }
+    sort_versions_descending(entries)
+}
+
+async fn list_forge_versions(config, mc_version, stable_only) {
+    let timeout = util::req_i64(config.clone(), "http_timeout_secs")?;
+    let retries = util::req_i64(config.clone(), "download_retries")?;
+    let base = url_ending_slash(config["forge_maven_url"]);
+    let url = base + "net/minecraftforge/forge/maven-metadata.xml";
+    let text = remote::fetch_text(url, timeout, retries).await?;
+    let versions = xml_versions(text)?;
+    let prefix = mc_version + "-";
+    let entries = [];
+    for version in versions {
+        if !version.starts_with(prefix.clone()) {
+            continue;
+        }
+        if stable_only {
+            let stable = neoforge_version_stable(version.clone());
+            if !stable {
+                continue;
+            }
+        }
+        entries.push(#{
+            "loader": "Forge",
+            "version": version,
+            "stable": true,
+            "minecraft_version": mc_version,
+            "source": "forge",
+        });
+    }
+    sort_versions_descending(entries)
+}
+
+async fn list_neoforge_versions(config, mc_version, stable_only) {
+    let timeout = util::req_i64(config.clone(), "http_timeout_secs")?;
+    let retries = util::req_i64(config.clone(), "download_retries")?;
+    let base = url_ending_slash(config["neoforge_maven_url"]);
+    let modern_url = base + "net/neoforged/neoforge/maven-metadata.xml";
+    let legacy_url = base + "net/neoforged/forge/maven-metadata.xml";
+    let modern_outcome = remote::fetch_text(modern_url, timeout, retries).await;
+    let legacy_outcome = remote::fetch_text(legacy_url, timeout, retries).await;
+    let entries = [];
+    let modern_ok = false;
+    let legacy_ok = false;
+    match modern_outcome {
+        Ok(text) => {
+            modern_ok = true;
+            for version in xml_versions(text)? {
+                if neoforge_mc_version(version.clone()) != mc_version {
+                    continue;
+                }
+                let stable = neoforge_version_stable(version.clone());
+                if stable_only && !stable {
+                    continue;
+                }
+                entries.push(#{
+                    "loader": "NeoForge",
+                    "version": version,
+                    "stable": stable,
+                    "minecraft_version": mc_version,
+                    "source": "neoforge",
+                });
+            }
+        }
+        Err(error) => log::warn(`NeoForge modern metadata unavailable: ${error}`),
+    }
+    match legacy_outcome {
+        Ok(text) => {
+            legacy_ok = true;
+            let prefix = mc_version + "-";
+            for version in xml_versions(text)? {
+                if !version.starts_with(prefix.clone()) {
+                    continue;
+                }
+                let stable = neoforge_version_stable(version.clone());
+                if stable_only && !stable {
+                    continue;
+                }
+                entries.push(#{
+                    "loader": "NeoForge",
+                    "version": version,
+                    "stable": stable,
+                    "minecraft_version": mc_version,
+                    "source": "forge",
+                });
+            }
+        }
+        Err(error) => log::warn(`NeoForge legacy metadata unavailable: ${error}`),
+    }
+    if !modern_ok && !legacy_ok {
+        return Err("unable to fetch NeoForge version metadata");
+    }
+    sort_versions_descending(entries)
+}
+
+pub async fn list_versions(env, config, loader_name, mc_version, stable_only) {
+    let loader = canonical_loader(loader_name)?;
+    util::validate_id(mc_version.clone(), "Minecraft version id")?;
+    if loader == "Vanilla" {
+        return Ok([#{ "loader": "Vanilla", "version": mc_version, "stable": true, "minecraft_version": mc_version, "source": "vanilla" }]);
+    }
+    if loader == "Fabric" {
+        return list_fabric_versions(config, mc_version, stable_only).await;
+    }
+    if loader == "Quilt" {
+        return list_quilt_versions(config, mc_version, stable_only).await;
+    }
+    if loader == "Forge" {
+        return list_forge_versions(config, mc_version, stable_only).await;
+    }
+    list_neoforge_versions(config, mc_version, stable_only).await
+}
+
+fn choose_loader_version(entries, requested) {
+    if entries.len() == 0 {
+        return Err("no compatible loader versions are available for this Minecraft version");
+    }
+    if requested == "" {
+        for entry in entries {
+            if entry["stable"] == true {
+                return Ok(entry["version"]);
+            }
+        }
+        return Ok(entries[0]["version"]);
+    }
+    validate_loader_version(requested.clone())?;
+    for entry in entries {
+        if entry["version"] == requested {
+            return Ok(requested);
+        }
+    }
+    Err(`loader version '${requested}' is not compatible with this Minecraft version`)
+}
+
+fn validate_sidecar_digest(sidecar) {
+    if !(sidecar is Object) {
+        return Err("invalid checksum sidecar");
+    }
+    let algorithm = util::req_str(sidecar.clone(), "algorithm")?;
+    let digest = util::req_str(sidecar, "digest")?;
+    let valid = if algorithm == "sha256" {
+        is_hex_digits(digest, 64)
+    } else if algorithm == "sha1" {
+        is_hex_digits(digest, 40)
+    } else {
+        false
+    };
+    if !valid {
+        return Err("invalid checksum sidecar digest");
+    }
+    Ok(sidecar)
+}
+
+async fn download_installer(jar_url, destination, config) {
+    validate_http_url(jar_url.clone(), "loader installer URL")?;
+    let sidecar = validate_sidecar_digest(fetch_strong_sidecar(jar_url.clone(), config.clone()).await?)?;
+    let max_bytes = 256 * 1024 * 1024;
+    bounded_download(jar_url, destination, sidecar["algorithm"], sidecar["digest"], max_bytes, config.clone()).await
+}
+
+fn installer_url(loader, version, mc_version, config) {
+    if loader == "Forge" {
+        let base = url_ending_slash(config["forge_maven_url"]);
+        return Ok(base + "net/minecraftforge/forge/" + version + "/forge-" + version + "-installer.jar");
+    }
+    if loader == "NeoForge" {
+        let base = url_ending_slash(config["neoforge_maven_url"]);
+        if version.starts_with(mc_version + "-") {
+            return Ok(base + "net/neoforged/forge/" + version + "/forge-" + version + "-installer.jar");
+        }
+        return Ok(base + "net/neoforged/neoforge/" + version + "/neoforge-" + version + "-installer.jar");
+    }
+    Err(`loader '${loader}' does not use an installer jar`)
+}
+
+fn read_json_file(path, label) {
+    if !fs::is_file(path.clone()) {
+        return Err(`${label} is missing`);
+    }
+    let text = fs::read_to_string(path.clone())?;
+    match json::from_string(text) {
+        Ok(value) => Ok(value),
+        Err(error) => Err(`invalid ${label} JSON: ${error}`),
+    }
+}
+
+fn strip_leading_slash(path) {
+    let value = path;
+    while value.starts_with("/") {
+        value = value[1..];
+    }
+    Ok(value)
+}
+
+async fn install_metadata_loader(env, config, loader, mc_version, loader_version, data_dir, paths) {
+    let timeout = util::req_i64(config.clone(), "http_timeout_secs")?;
+    let retries = util::req_i64(config.clone(), "download_retries")?;
+    let base = if loader == "Fabric" {
+        url_ending_slash(config["fabric_meta_url"])
+    } else {
+        url_ending_slash(config["quilt_meta_url"])
+    };
+    let profile_url = if loader == "Fabric" {
+        base + "versions/loader/" + mc_version + "/" + loader_version + "/profile/json"
+    } else {
+        base + "versions/loader/" + mc_version + "/" + loader_version + "/profile/json"
+    };
+    ui::status(`Fetching ${loader} ${loader_version} profile for Minecraft ${mc_version}`);
+    let text = remote::fetch_text(profile_url, timeout, retries).await?;
+    let raw = match json::from_string(text) {
+        Ok(value) => value,
+        Err(error) => return Err(`invalid ${loader} profile JSON: ${error}`),
+    };
+    if !(raw is Object) {
+        return Err(`${loader} profile must be a JSON object`);
+    }
+    let loader_id = util::req_str(raw.clone(), "id")?;
+    util::validate_id(loader_id.clone(), "loader profile id")?;
+    let inherits = util::req_str(raw.clone(), "inheritsFrom")?;
+    if inherits != mc_version {
+        return Err(`${loader} profile inherits from '${inherits}', expected '${mc_version}'`);
+    }
+    let main_class = validate_main_class(util::req_str(raw.clone(), "mainClass")?)?;
+    let profile = #{
+        "id": loader_id,
+        "inheritsFrom": mc_version,
+        "mainClass": main_class,
+        "type": match util::opt_str(raw.clone(), "type") { Some(value) => value, None => "release" },
+        "releaseTime": match util::opt_str(raw.clone(), "releaseTime") { Some(value) => value, None => "" },
+        "time": match util::opt_str(raw.clone(), "time") { Some(value) => value, None => "" },
+    };
+    if let Some(arguments_value) = raw.get("arguments") {
+        validate_arguments_value(arguments_value)?;
+        profile["arguments"] = arguments_value;
+    }
+    if let Some(legacy_args) = raw.get("minecraftArguments") {
+        profile["minecraftArguments"] = legacy_args;
+    }
+    let libraries = util::req_vec(raw, "libraries")?;
+    let normalized = normalize_libraries(libraries, config["libraries_url"], config.clone(), "", paths["libraries"]).await?;
+    profile["libraries"] = normalized["libraries"];
+    let counts = download::download_all(normalized["downloads"], config.clone()).await?;
+    log::info(`${loader} ${loader_version} libraries ready: ${counts["total"]} file(s), ${counts["downloaded"]} downloaded`);
+    Ok(#{ "profile": profile, "outputs": [], "downloaded": counts["downloaded"] })
+}
+
+fn replace_library_downloads(libraries, coordinate_name, coordinate, url, sha1, size) {
+    let updated = [];
+    let replaced = false;
+    for library in libraries {
+        if library is Object {
+            let name = match util::opt_str(library.clone(), "name") {
+                Some(value) => value,
+                None => "",
+            };
+            if name == coordinate_name {
+                let copy = library.clone();
+                copy["downloads"] = #{
+                    "artifact": #{
+                        "path": coordinate["path"],
+                        "url": url,
+                        "sha1": sha1,
+                        "size": size,
+                    }
+                };
+                updated.push(copy);
+                replaced = true;
+                continue;
+            }
+        }
+        updated.push(library);
+    }
+    if !replaced {
+        updated.push(#{
+            "name": coordinate_name,
+            "downloads": #{
+                "artifact": #{
+                    "path": coordinate["path"],
+                    "url": url,
+                    "sha1": sha1,
+                    "size": size,
+                }
+            }
+        });
+    }
+    Ok(updated)
+}
+
+async fn inject_legacy_universal(install_obj, version_json, extracted_root, config) {
+    let file_path = util::req_str(install_obj.clone(), "filePath")?;
+    let relative = util::safe_relative_path(file_path)?;
+    let source = fs::join_path(extracted_root, relative);
+    if fs::is_symlink(source.clone()) || !fs::is_file(source.clone()) {
+        return Err("legacy Forge installer is missing the embedded universal jar");
+    }
+    let install_path = util::req_str(install_obj, "path")?;
+    let coordinate = metadata::maven_coordinate(install_path.clone())?;
+    let sha1 = crypto::sha1_file(source.clone())?;
+    let size = fs::file_size(source.clone())?;
+    let remote = universal_url_for(coordinate.clone(), config.clone())?;
+    validate_http_url(remote.clone(), "Forge universal artifact URL")?;
+    verify_remote_sidecar_matches(remote.clone(), source, config).await?;
+    let libraries = util::req_vec(version_json.clone(), "libraries")?;
+    version_json["libraries"] = replace_library_downloads(libraries, install_path, coordinate, remote, sha1, size)?;
+    Ok(true)
+}
+
+fn normalize_profile_from_version(version_json, loader_id, mc_version) {
+    if !(version_json is Object) {
+        return Err("loader version JSON must be an object");
+    }
+    if util::req_str(version_json.clone(), "id")? != loader_id {
+        return Err("loader version JSON id mismatch");
+    }
+    let inherits = util::req_str(version_json.clone(), "inheritsFrom")?;
+    if inherits != mc_version {
+        return Err(`loader version JSON inherits from '${inherits}', expected '${mc_version}'`);
+    }
+    let main_class = validate_main_class(util::req_str(version_json.clone(), "mainClass")?)?;
+    let profile = #{
+        "id": loader_id,
+        "inheritsFrom": mc_version,
+        "mainClass": main_class,
+        "libraries": util::req_vec(version_json.clone(), "libraries")?,
+    };
+    for key in ["type", "releaseTime", "time"] {
+        if let Some(value) = util::opt_str(version_json.clone(), key) {
+            profile[key] = value;
+        }
+    }
+    if let Some(arguments_value) = version_json.get("arguments") {
+        validate_arguments_value(arguments_value)?;
+        profile["arguments"] = arguments_value;
+    }
+    if let Some(legacy_args) = version_json.get("minecraftArguments") {
+        if !(legacy_args is String) {
+            return Err("loader minecraftArguments must be a string");
+        }
+        profile["minecraftArguments"] = legacy_args;
+    }
+    if let Some(logging_value) = version_json.get("logging") {
+        if logging_value is Object {
+            profile["logging"] = logging_value;
+        }
+    }
+    if let Some(jar_value) = version_json.get("jar") {
+        if jar_value is String && jar_value != "" {
+            util::validate_id(jar_value, "loader jar version")?;
+            profile["jar"] = jar_value;
+        }
+    }
+    validate_profile(profile.clone(), mc_version, loader_id)?;
+    Ok(profile)
+}
+
+fn token_key(text) {
+    if !(text is String) || text.len() < 3 || !text.starts_with("{") || !text.ends_with("}") {
+        return Err(`invalid processor token '${text}'`);
+    }
+    let key = text[1..text.len() - 1];
+    let valid = glyph::util::regex_is_match("^[A-Z0-9_]+$", key)?;
+    if !valid {
+        return Err(`invalid processor token '${text}'`);
+    }
+    Ok(key)
+}
+
+fn resolve_data_value(raw, side, libraries_root, extracted_root) {
+    if !(raw is String) || raw.len() == 0 || raw.len() > 4096 {
+        return Err("processor data value must be a non-empty string");
+    }
+    if raw.contains("\n") || raw.contains("\r") || raw.contains("\0") {
+        return Err("processor data value contains control characters");
+    }
+    if raw.starts_with("[") && raw.ends_with("]") {
+        let coordinate = metadata::maven_coordinate(raw[1..raw.len() - 1]);
+        let coord = coordinate?;
+        return Ok(fs::join_path(libraries_root, coord["path"]));
+    }
+    if raw.starts_with("'") && raw.ends_with("'") && raw.len() >= 2 {
+        return Ok(raw[1..raw.len() - 1]);
+    }
+    if raw.starts_with("/data/") {
+        let relative = util::safe_relative_path(raw[1..])?;
+        let path = fs::join_path(extracted_root, relative);
+        if !fs::is_file(path.clone()) {
+            return Err(`processor installer data file is missing: '${path}'`);
+        }
+        return Ok(path);
+    }
+    Err(`unsupported processor data value '${raw}' for side '${side}'`)
+}
+
+fn build_processor_tokens(profile, mc_version, side, libraries_root, extracted_root, installer_path, minecraft_jar, game_dir) {
+    let tokens = #{
+        "SIDE": side,
+        "INSTALLER": installer_path,
+        "MINECRAFT_JAR": minecraft_jar,
+        "ROOT": game_dir,
+        "LIBRARY_DIR": libraries_root,
+        "MINECRAFT_VERSION": mc_version,
+    };
+    if let Some(data_value) = profile.get("data") {
+        if !(data_value is Object) {
+            return Err("installer profile data must be an object");
+        }
+        for entry in data_value {
+            let key = entry.0;
+            let valid = glyph::util::regex_is_match("^[A-Z0-9_]+$", key)?;
+            if !valid {
+                return Err(`invalid processor data key '${key}'`);
+            }
+            let sides = entry.1;
+            if !(sides is Object) {
+                return Err(`processor data '${key}' must be an object`);
+            }
+            let raw_value = match sides.get(side) {
+                Some(value) => value,
+                None => match sides.get("client") {
+                    Some(value) => value,
+                    None => match sides.get("server") {
+                        Some(value) => value,
+                        None => return Err(`processor data '${key}' has no value for side '${side}'`),
+                    },
+                },
+            };
+            let resolved = resolve_data_value(raw_value, side, libraries_root.clone(), extracted_root.clone())?;
+            tokens[key] = resolved;
+        }
+    }
+    Ok(tokens)
+}
+
+fn resolve_processor_arg(arg, tokens, libraries_root) {
+    if !(arg is String) || arg.len() > 16384 {
+        return Err("processor argument must be a short string");
+    }
+    if arg.starts_with("[") && arg.ends_with("]") {
+        let coordinate = metadata::maven_coordinate(arg[1..arg.len() - 1])?;
+        return Ok(fs::join_path(libraries_root, coordinate["path"]));
+    }
+    let result = arg;
+    for entry in tokens {
+        let needle = "{" + entry.0 + "}";
+        result = result.replace(needle, entry.1);
+    }
+    let unresolved = glyph::util::regex_is_match("\\{[A-Za-z0-9_]+\\}", result)?;
+    if unresolved {
+        return Err(`unresolved processor placeholder in argument '${arg}'`);
+    }
+    Ok(result)
+}
+
+fn processor_side_matches(processor, side) {
+    if let Some(sides) = processor.get("sides") {
+        if !(sides is Vec) {
+            return Err("processor sides must be an array");
+        }
+        for item in sides {
+            if item == side {
+                return Ok(true);
+            }
+        }
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+fn processor_jar_path(coordinate_name, libraries_root) {
+    let coordinate = metadata::maven_coordinate(coordinate_name)?;
+    let path = fs::join_path(libraries_root, coordinate["path"]);
+    if fs::is_symlink(path.clone()) || !fs::is_file(path.clone()) {
+        return Err(`processor artifact is missing or unsafe: '${coordinate_name}'`);
+    }
+    Ok(path)
+}
+
+fn manifest_main_class(manifest_text) {
+    let logical = [];
+    let current = "";
+    for raw_line in manifest_text.split("\n") {
+        let line = raw_line.replace("\r", "");
+        if line.starts_with(" ") {
+            if current != "" {
+                current += line[1..];
+            }
+        } else {
+            if current != "" {
+                logical.push(current);
+            }
+            current = line;
+        }
+    }
+    if current != "" {
+        logical.push(current);
+    }
+    for line in logical {
+        if line.starts_with("Main-Class:") {
+            let value = line[11..].trim();
+            validate_main_class(value.clone())?;
+            return Ok(value);
+        }
+    }
+    Err("processor jar manifest has no Main-Class")
+}
+
+fn read_processor_main_class(jar_path) {
+    let text = match archive::read_zip_text(jar_path.clone(), "META-INF/MANIFEST.MF", 65536) {
+        Ok(value) => value,
+        Err(error) => return Err(`cannot read processor manifest: ${error}`),
+    };
+    manifest_main_class(text)
+}
+
+fn file_sha1(path) {
+    match crypto::sha1_file(path.clone()) {
+        Ok(value) => Ok(value),
+        Err(error) => Err(`cannot hash '${path}': ${error}`),
+    }
+}
+
+fn resolve_output_relative(path, libraries_root) {
+    let root = libraries_root;
+    while root.ends_with("/") || root.ends_with("\\") {
+        root = root[0..root.len() - 1];
+    }
+    let prefix_unix = root + "/";
+    let prefix_win = root + "\\";
+    if path.starts_with(prefix_unix.clone()) {
+        let relative = path[prefix_unix.len()..];
+        util::safe_relative_path(relative.clone())?;
+        return Ok(relative);
+    }
+    if path.starts_with(prefix_win.clone()) {
+        let relative = path[prefix_win.len()..];
+        util::safe_relative_path(relative.replace("\\", "/"))?;
+        return Ok(relative.replace("\\", "/"));
+    }
+    Err(`processor output path is outside shared libraries: '${path}'`)
+}
+
+fn verify_expected_sha1(path, expected, label) {
+    if !is_hex_digits(expected, 40) {
+        return Err(`invalid expected SHA-1 for ${label}`);
+    }
+    if fs::is_symlink(path.clone()) || !fs::is_file(path.clone()) {
+        return Err(`${label} is missing: '${path}'`);
+    }
+    let actual = file_sha1(path.clone())?;
+    if actual != expected.to_lowercase() {
+        return Err(`${label} checksum mismatch: expected ${expected}, got ${actual}`);
+    }
+    Ok(true)
+}
+
+fn backup_processor_targets(tokens, libraries_root) {
+    let backup_id = platform::random_uuid_v4()?;
+    let prefixes = [];
+    let root_unix = libraries_root;
+    while root_unix.ends_with("/") || root_unix.ends_with("\\") {
+        root_unix = root_unix[0..root_unix.len() - 1];
+    }
+    prefixes.push(root_unix.clone() + "/");
+    prefixes.push(root_unix.clone() + "\\");
+    let candidates = [];
+    for entry in tokens {
+        let path = entry.1;
+        for prefix in prefixes.clone() {
+            if path.starts_with(prefix.clone()) {
+                if !util::contains_string(candidates, path.clone()) {
+                    candidates.push(path);
+                }
+            }
+        }
+    }
+    let backups = [];
+    for path in candidates {
+        let backup_path = path + ".glyph-old-" + backup_id;
+        let existed = fs::exists(path.clone());
+        if existed {
+            if fs::is_symlink(path.clone()) {
+                for entry in backups {
+                    let old = entry["path"];
+                    let saved = entry["backup"];
+                    if entry["existed"] == true {
+                        let _ = fs::rename(saved, old);
+                    }
+                }
+                return Err(`refusing to overwrite symlinked processor target '${path}'`);
+            }
+            match fs::rename(path.clone(), backup_path.clone()) {
+                Ok(_) => {}
+                Err(error) => {
+                    for entry in backups {
+                        let old = entry["path"];
+                        let saved = entry["backup"];
+                        if entry["existed"] == true {
+                            let _ = fs::rename(saved, old);
+                        }
+                    }
+                    return Err(`cannot back up processor target '${path}': ${error}`);
+                }
+            }
+        }
+        backups.push(#{
+            "path": path,
+            "backup": backup_path,
+            "existed": existed,
+        });
+    }
+    Ok(backups)
+}
+
+fn rollback_processor_targets(backups) {
+    for entry in backups {
+        let path = entry["path"];
+        let backup_path = entry["backup"];
+        if fs::is_symlink(path.clone()) {
+            let _ = fs::remove_file(path.clone());
+        } else if fs::is_file(path.clone()) {
+            let _ = fs::remove_file(path.clone());
+        }
+        if entry["existed"] == true && fs::exists(backup_path.clone()) {
+            let _ = fs::rename(backup_path, path);
+        }
+    }
+    Ok(true)
+}
+
+fn commit_processor_targets(backups) {
+    for entry in backups {
+        let backup_path = entry["backup"];
+        if fs::is_file(backup_path.clone()) {
+            let _ = fs::remove_file(backup_path);
+        }
+    }
+    Ok(true)
+}
+
+fn add_output_record(outputs, relative_path, sha1) {
+    for entry in outputs {
+        if entry["path"] == relative_path {
+            return Ok(outputs);
+        }
+    }
+    outputs.push(#{ "path": relative_path, "sha1": sha1.to_lowercase() });
+    Ok(outputs)
+}
+
+fn client_produced_tokens(profile) {
+    let produced = [];
+    let processors = match profile.get("processors") {
+        Some(value) => {
+            if value is Vec {
+                value
+            } else {
+                return Err("installer processors must be an array");
+            }
+        }
+        None => [],
+    };
+    for processor in processors {
+        if !(processor is Object) {
+            return Err("processor entry must be an object");
+        }
+        if !processor_side_matches(processor.clone(), "client")? {
+            continue;
+        }
+        if let Some(outputs_value) = processor.get("outputs") {
+            if outputs_value is Object {
+                for entry in outputs_value {
+                    let key = token_key(entry.0)?;
+                    util::push_unique(produced, key);
+                }
+            }
+        }
+        if let Some(args) = processor.get("args") {
+            if args is Vec {
+                let index = 0;
+                while index + 1 < args.len() {
+                    if args[index] == "--output" {
+                        let next_arg = args[index + 1];
+                        if next_arg is String && next_arg.starts_with("{") && next_arg.ends_with("}") {
+                            let key = token_key(next_arg)?;
+                            util::push_unique(produced, key);
+                        }
+                    }
+                    index += 1;
+                }
+            }
+        }
+    }
+    Ok(produced)
+}
+
+fn collect_data_outputs(produced_keys, tokens, libraries_root) {
+    let outputs = [];
+    for key in produced_keys {
+        let sha_key = key + "_SHA";
+        if tokens.contains_key(key.clone()) && tokens.contains_key(sha_key.clone()) {
+            let path = tokens[key];
+            let expected = tokens[sha_key];
+            if is_hex_digits(expected, 40) {
+                let relative = resolve_output_relative(path, libraries_root.clone())?;
+                add_output_record(outputs, relative, expected)?;
+            }
+        }
+    }
+    Ok(outputs)
+}
+
+fn verify_processor_outputs(processor, tokens, libraries_root) {
+    if let Some(outputs_value) = processor.get("outputs") {
+        if !(outputs_value is Object) {
+            return Err("processor outputs must be an object");
+        }
+        for entry in outputs_value {
+            let path_key = token_key(entry.0)?;
+            let sha_key = token_key(entry.1)?;
+            if !tokens.contains_key(path_key) {
+                return Err(`processor output token '${path_key}' is not defined`);
+            }
+            if !tokens.contains_key(sha_key) {
+                return Err(`processor output checksum token '${sha_key}' is not defined`);
+            }
+            let path = tokens[path_key];
+            let expected = tokens[sha_key];
+            verify_expected_sha1(path.clone(), expected.clone(), `processor output '${path_key}'`)?;
+            let relative = resolve_output_relative(path, libraries_root)?;
+            if relative == "" {
+                return Err("processor output path is empty");
+            }
+        }
+    }
+    Ok(true)
+}
+
+async fn run_processors(profile, mc_version, extracted_root, installer_path, minecraft_jar, libraries_root, game_dir, java_path, work_dir, config) {
+    let processors = match profile.get("processors") {
+        Some(value) => {
+            if !(value is Vec) {
+                return Err("installer profile processors must be an array");
+            }
+            if value.len() > 256 {
+                return Err("installer profile contains too many processors");
+            }
+            value
+        }
+        None => [],
+    };
+    let tokens = build_processor_tokens(profile.clone(), mc_version, "client", libraries_root.clone(), extracted_root.clone(), installer_path.clone(), minecraft_jar.clone(), game_dir.clone())?;
+    let backups = backup_processor_targets(tokens.clone(), libraries_root.clone())?;
+    let outputs = [];
+    let index = 0;
+    while index < processors.len() {
+        util::check_cancelled()?;
+        let processor = processors[index];
+        if !(processor is Object) {
+            rollback_processor_targets(backups)?;
+            return Err("processor entry must be an object");
+        }
+        let matches = processor_side_matches(processor.clone(), "client")?;
+        if !matches {
+            index += 1;
+            continue;
+        }
+        let jar_name = util::req_str(processor.clone(), "jar")?;
+        let jar_path = processor_jar_path(jar_name.clone(), libraries_root.clone())?;
+        let main_class = match read_processor_main_class(jar_path.clone()) {
+            Ok(value) => value,
+            Err(error) => {
+                rollback_processor_targets(backups)?;
+                return Err(error);
+            }
+        };
+        let classpath_items = [];
+        util::push_unique(classpath_items, jar_path.clone());
+        if let Some(classpath_value) = processor.get("classpath") {
+            if !(classpath_value is Vec) {
+                rollback_processor_targets(backups)?;
+                return Err("processor classpath must be an array");
+            }
+            for item in classpath_value {
+                if !(item is String) {
+                    rollback_processor_targets(backups)?;
+                    return Err("processor classpath entries must be strings");
+                }
+                let path = processor_jar_path(item, libraries_root.clone())?;
+                util::push_unique(classpath_items, path);
+            }
+        }
+        let separator = platform::path_separator();
+        let classpath = util::join_with_separator(classpath_items, separator);
+        let command_args = ["-cp", classpath, main_class.clone()];
+        let raw_args = match processor.get("args") {
+            Some(value) => {
+                if !(value is Vec) || value.len() > 256 {
+                    rollback_processor_targets(backups)?;
+                    return Err("processor args must be an array");
+                }
+                value
+            }
+            None => [],
+        };
+        for raw_arg in raw_args {
+            let resolved = resolve_processor_arg(raw_arg, tokens.clone(), libraries_root.clone());
+            match resolved {
+                Ok(value) => command_args.push(value),
+                Err(error) => {
+                    rollback_processor_targets(backups)?;
+                    return Err(error);
+                }
+            }
+        }
+        ui::status(`Running ${profile["profile"]} processor ${index + 1}/${processors.len()} (${main_class})`);
+        let log_path = fs::join_path(work_dir.clone(), `processor-${index + 1}.log`);
+        let options = ["log=" + log_path.clone(), "timeout_secs=600"];
+        let outcome = process::run_streaming(java_path.clone(), command_args, Some(game_dir.clone()), [], options).await;
+        let succeeded = false;
+        let exit_code = -1;
+        let preview = "";
+        match outcome {
+            Ok(code) => {
+                exit_code = code;
+                if code == 0 {
+                    succeeded = true;
+                } else {
+                    preview = match fs::read_tail(log_path.clone(), 4096) {
+                        Ok(value) => value.trim(),
+                        Err(_) => "",
+                    };
+                }
+            }
+            Err(error) => {
+                let message = `${error}`;
+                rollback_processor_targets(backups)?;
+                return Err(`processor '${main_class}' could not run: ${message}`);
+            }
+        }
+        if succeeded != true {
+            rollback_processor_targets(backups)?;
+            return Err(`processor '${main_class}' failed with exit code ${exit_code}: ${preview}`);
+        }
+        match verify_processor_outputs(processor.clone(), tokens.clone(), libraries_root.clone()) {
+            Ok(_) => {}
+            Err(error) => {
+                rollback_processor_targets(backups)?;
+                return Err(error);
+            }
+        }
+        index += 1;
+    }
+    let produced_keys = match client_produced_tokens(profile.clone()) {
+        Ok(value) => value,
+        Err(error) => {
+            rollback_processor_targets(backups)?;
+            return Err(error);
+        }
+    };
+    for key in produced_keys.clone() {
+        if tokens.contains_key(key.clone()) {
+            let path = tokens[key];
+            match resolve_output_relative(path.clone(), libraries_root.clone()) {
+                Ok(_) => {
+                    if !fs::is_file(path.clone()) {
+                        rollback_processor_targets(backups)?;
+                        return Err(`processor output '${key}' is missing: '${path}'`);
+                    }
+                }
+                Err(_) => {}
+            }
+        }
+    }
+    let data_outputs = match collect_data_outputs(produced_keys, tokens.clone(), libraries_root.clone()) {
+        Ok(value) => value,
+        Err(error) => {
+            rollback_processor_targets(backups)?;
+            return Err(error);
+        }
+    };
+    for output in data_outputs {
+        let path = fs::join_path(libraries_root.clone(), output["path"]);
+        match verify_expected_sha1(path, output["sha1"], `processor output '${output["path"]}'`) {
+            Ok(_) => {}
+            Err(error) => {
+                rollback_processor_targets(backups)?;
+                return Err(error);
+            }
+        }
+        add_output_record(outputs, output["path"], output["sha1"])?;
+    }
+    commit_processor_targets(backups)?;
+    Ok(#{"outputs": outputs})
+}
+
+fn cleanup_stale_loader_work(root) {
+    if !fs::is_dir(root.clone()) {
+        return Ok(0);
+    }
+    for entry in fs::list_dir(root.clone())? {
+        let name = match fs::file_name(entry.clone()) {
+            Some(value) => value,
+            None => "",
+        };
+        if name.starts_with(".work-") {
+            let stale = match fs::modified_unix(entry.clone()) {
+                Ok(modified) => platform::now_unix() - modified > 3600,
+                Err(_) => false,
+            };
+            if stale {
+                let _ = fs::remove_dir_all(entry);
+            }
+        }
+    }
+    Ok(true)
+}
+
+fn verify_generated_libraries(version_json, libraries_root, outputs) {
+    let libraries = util::req_vec(version_json.clone(), "libraries")?;
+    for library in libraries {
+        let downloads = util::req_obj(library.clone(), "downloads")?;
+        let artifact = util::req_obj(downloads, "artifact")?;
+        let url = match util::opt_str(artifact.clone(), "url") {
+            Some(value) => value,
+            None => "",
+        };
+        if url == "" {
+            let relative = util::req_str(artifact.clone(), "path")?;
+            let path = fs::join_path(libraries_root.clone(), relative.clone());
+            let sha1 = util::req_str(artifact.clone(), "sha1")?;
+            let expected_size = util::req_i64(artifact, "size")?;
+            verify_expected_sha1(path.clone(), sha1.clone(), `generated library '${relative}'`)?;
+            if fs::file_size(path.clone())? != expected_size {
+                return Err(`generated library '${relative}' size mismatch`);
+            }
+            add_output_record(outputs, relative, sha1)?;
+        }
+    }
+    Ok(outputs)
+}
+
+async fn install_forge_work(env, config, loader, mc_version, loader_version, paths, instance_layout, base_plan, java_override, jar_url, work_dir) {
+    let jar_path = fs::join_path(work_dir.clone(), "installer.jar");
+    ui::status(`Downloading ${loader} ${loader_version} installer`);
+    download_installer(jar_url, jar_path.clone(), config.clone()).await?;
+    util::check_cancelled()?;
+    let extracted_root = fs::join_path(work_dir.clone(), "extracted");
+    fs::create_dir_all(extracted_root.clone())?;
+    ui::status(`Extracting ${loader} ${loader_version} installer`);
+    match archive::extract_zip(jar_path.clone(), extracted_root.clone(), []) {
+        Ok(_) => {}
+        Err(error) => return Err(`cannot extract ${loader} installer: ${error}`),
+    }
+    let install_profile_path = fs::join_path(extracted_root.clone(), "install_profile.json");
+    let profile = read_json_file(install_profile_path, "installer install_profile.json")?;
+    if !(profile is Object) {
+        return Err("installer install_profile.json must be an object");
+    }
+    let profile_minecraft = match util::opt_str(profile.clone(), "minecraft") {
+        Some(value) => value,
+        None => "",
+    };
+    if profile_minecraft != "" && profile_minecraft != mc_version {
+        return Err(`installer targets Minecraft '${profile_minecraft}', expected '${mc_version}'`);
+    }
+    let has_legacy = profile.contains_key("versionInfo");
+    if has_legacy {
+        let version_json = profile["versionInfo"];
+        if !(version_json is Object) {
+            return Err("legacy installer versionInfo must be an object");
+        }
+        let install_obj = util::req_obj(profile.clone(), "install")?;
+        let install_mc = match util::opt_str(install_obj.clone(), "minecraft") {
+            Some(value) => value,
+            None => mc_version,
+        };
+        if install_mc != mc_version {
+            return Err(`legacy installer targets Minecraft '${install_mc}', expected '${mc_version}'`);
+        }
+        inject_legacy_universal(install_obj, version_json, extracted_root.clone(), config.clone()).await?;
+        let loader_id = util::req_str(version_json.clone(), "id")?;
+        util::validate_id(loader_id.clone(), "loader profile id")?;
+        let normalized = normalize_libraries(util::req_vec(version_json.clone(), "libraries")?, config["libraries_url"], config.clone(), extracted_root.clone(), paths["libraries"]).await?;
+        version_json["libraries"] = normalized["libraries"];
+        let counts = download::download_all(normalized["downloads"], config.clone()).await?;
+        let profile_json = normalize_profile_from_version(version_json, loader_id, mc_version)?;
+        return Ok(#{ "profile": profile_json, "outputs": [], "downloaded": counts["downloaded"] });
+    }
+    let version_json_path = if let Some(json_value) = profile.get("json") {
+        if !(json_value is String) {
+            return Err("installer 'json' field must be a string");
+        }
+        let relative = util::safe_relative_path(strip_leading_slash(json_value)?)?;
+        fs::join_path(extracted_root.clone(), relative)
+    } else {
+        fs::join_path(extracted_root.clone(), "version.json")
+    };
+    let version_json = read_json_file(version_json_path, "installer version.json")?;
+    if !(version_json is Object) {
+        return Err("installer version.json must be an object");
+    }
+    let loader_id = util::req_str(version_json.clone(), "id")?;
+    util::validate_id(loader_id.clone(), "loader profile id")?;
+    let profile_version = match util::opt_str(profile.clone(), "version") {
+        Some(value) => value,
+        None => "",
+    };
+    if profile_version != "" && profile_version != loader_id {
+        return Err(`installer profile version '${profile_version}' does not match version JSON id '${loader_id}'`);
+    }
+    let inherits = util::req_str(version_json.clone(), "inheritsFrom")?;
+    if inherits != mc_version {
+        return Err(`installer version JSON inherits from '${inherits}', expected '${mc_version}'`);
+    }
+    let normalized_version = normalize_libraries(util::req_vec(version_json.clone(), "libraries")?, config["libraries_url"], config.clone(), extracted_root.clone(), paths["libraries"]).await?;
+    version_json["libraries"] = normalized_version["libraries"];
+    let downloads = [];
+    for item in normalized_version["downloads"] {
+        downloads.push(item);
+    }
+    let profile_libraries = [];
+    if profile.contains_key("libraries") {
+        if !(profile["libraries"] is Vec) {
+            return Err("installer profile libraries must be an array");
+        }
+        profile_libraries = profile["libraries"];
+    }
+    if profile_libraries.len() > 0 {
+        let default_repo = if loader == "Forge" {
+            config["forge_maven_url"]
+        } else {
+            config["neoforge_maven_url"]
+        };
+        let normalized_profile = normalize_libraries(profile_libraries, default_repo, config.clone(), extracted_root.clone(), paths["libraries"]).await?;
+        for item in normalized_profile["downloads"] {
+            downloads.push(item);
+        }
+    }
+    ui::status(`Downloading ${loader} ${loader_version} libraries`);
+    let counts = download::download_all(downloads, config.clone()).await?;
+    let processors = match profile.get("processors") {
+        Some(value) => {
+            if !(value is Vec) {
+                return Err("installer processors must be an array");
+            }
+            value
+        }
+        None => [],
+    };
+    let outputs = [];
+    if processors.len() > 0 {
+        let required_java = base_plan["java_major"];
+        ui::status(`Selecting Java runtime for ${loader} installer processors`);
+        let java_info = java::resolve_for(required_java, java_override, config.clone(), env.clone()).await?;
+        let result = run_processors(
+            profile.clone(),
+            mc_version.clone(),
+            extracted_root.clone(),
+            jar_path.clone(),
+            base_plan["client_jar"],
+            paths["libraries"],
+            instance_layout["game_dir"],
+            java_info["path"],
+            work_dir.clone(),
+            config.clone(),
+        ).await?;
+        outputs = result["outputs"];
+    }
+    outputs = verify_generated_libraries(version_json.clone(), paths["libraries"], outputs)?;
+    let profile_json = normalize_profile_from_version(version_json, loader_id, mc_version)?;
+    Ok(#{ "profile": profile_json, "outputs": outputs, "downloaded": counts["downloaded"] })
+}
+
+async fn install_forge_loader(env, config, loader, mc_version, loader_version, data_dir, paths, instance_layout, base_plan, java_override) {
+    let jar_url = installer_url(loader.clone(), loader_version.clone(), mc_version.clone(), config.clone())?;
+    let loaders_root = fs::join_path(fs::join_path(data_dir.clone(), "cache"), "loaders");
+    fs::create_dir_all(loaders_root.clone())?;
+    cleanup_stale_loader_work(loaders_root.clone())?;
+    let id = platform::random_uuid_v4()?;
+    let work_dir = fs::join_path(loaders_root, `.work-${id}`);
+    fs::create_dir_all(work_dir.clone())?;
+    let outcome = install_forge_work(env, config, loader, mc_version, loader_version, paths, instance_layout, base_plan, java_override, jar_url, work_dir.clone()).await;
+    if fs::is_dir(work_dir.clone()) {
+        let _ = fs::remove_dir_all(work_dir);
+    }
+    outcome
+}
+
+pub async fn install_loader_locked(env, config, data_dir, instance_name, loader_name, requested_version, java_override, refresh) {
+    let loader = canonical_loader(loader_name)?;
+    if loader == "Vanilla" {
+        return Err("use 'glyph loader remove' to return an instance to Vanilla");
+    }
+    let info = instance::load(data_dir.clone(), instance_name.clone())?;
+    let mc_version = util::req_str(info.clone(), "version_id")?;
+    util::validate_id(mc_version.clone(), "Minecraft version id")?;
+    let entries = list_versions(env.clone(), config.clone(), loader.clone(), mc_version.clone(), false).await?;
+    let loader_version = choose_loader_version(entries, requested_version)?;
+    validate_loader_version(loader_version.clone())?;
+    let paths = metadata::data_paths(data_dir.clone());
+    let layout = instance::paths(data_dir.clone(), instance_name.clone())?;
+    let base_version = manifest::load_version_for_instance(config.clone(), mc_version.clone()).await?;
+    let base_plan = metadata::build_base_plan(base_version.clone(), paths.clone(), util::platform_context(env.clone()))?;
+    let outcome = if loader == "Fabric" || loader == "Quilt" {
+        install_metadata_loader(env.clone(), config.clone(), loader.clone(), mc_version.clone(), loader_version.clone(), data_dir.clone(), paths.clone()).await?
+    } else {
+        install_forge_loader(env.clone(), config.clone(), loader.clone(), mc_version.clone(), loader_version.clone(), data_dir.clone(), paths.clone(), layout.clone(), base_plan.clone(), java_override).await?
+    };
+    let profile_json = outcome["profile"];
+    let loader_id = util::req_str(profile_json.clone(), "id")?;
+    util::validate_id(loader_id.clone(), "loader profile id")?;
+    let profile_written = write_profile(data_dir.clone(), mc_version.clone(), loader_id.clone(), profile_json)?;
+    let base_main_class = match util::opt_str(info.clone(), "base_main_class") {
+        Some(value) => {
+            if value != "" {
+                value
+            } else {
+                util::req_str(base_version.clone(), "mainClass")?
+            }
+        }
+        None => util::req_str(base_version.clone(), "mainClass")?,
+    };
+    let outputs = outcome["outputs"];
+    info["loader"] = loader.clone();
+    info["loader_version"] = loader_version.clone();
+    info["loader_id"] = loader_id.clone();
+    info["loader_profile_sha256"] = profile_written["sha256"];
+    info["base_main_class"] = base_main_class;
+    info["main_class"] = util::req_str(profile_json, "mainClass")?;
+    info["loader_outputs"] = outputs;
+    instance::save(data_dir.clone(), instance_name.clone(), info.clone())?;
+    Ok(#{
+        "loader": loader,
+        "loader_version": loader_version,
+        "loader_id": loader_id,
+        "profile_sha256": profile_written["sha256"],
+        "outputs": outputs,
+        "downloaded": outcome["downloaded"],
+        "message": `Installed ${loader} ${loader_version} for Minecraft ${mc_version}`,
+    })
+}
+
+pub async fn install_loader(env, config, instance_name, loader_name, loader_version, java_override, refresh) {
+    let data_dir = config::prepare_data_dir(env["data_dir"])?;
+    instance::validate_name(instance_name.clone())?;
+    let lock = instance::acquire_lock(data_dir.clone(), instance_name.clone())?;
+    let outcome = install_loader_locked(env, config, data_dir, instance_name, loader_name, loader_version, java_override, refresh).await;
+    let _ = instance::release_lock(lock);
+    outcome
+}
+
+fn loader_outputs(data_dir, info) {
+    let outputs = [];
+    if let Some(value) = info.get("loader_outputs") {
+        if value is Vec {
+            for item in value {
+                outputs.push(item);
+            }
+        }
+    }
+    let libraries = metadata::data_paths(data_dir)["libraries"];
+    let checked = [];
+    let verified = 0;
+    let missing = [];
+    let mismatched = [];
+    for item in outputs {
+        let relative = util::req_str(item.clone(), "path")?;
+        let expected = util::req_str(item, "sha1")?;
+        let path = fs::join_path(libraries.clone(), relative);
+        if !fs::is_file(path.clone()) {
+            missing.push(path);
+            continue;
+        }
+        let actual = file_sha1(path.clone())?;
+        if actual == expected.to_lowercase() {
+            verified += 1;
+        } else {
+            mismatched.push(path);
+        }
+    }
+    Ok(#{
+        "total": outputs.len(),
+        "verified": verified,
+        "missing": missing,
+        "mismatched": mismatched,
+    })
+}
+
+pub fn verify_loader(data_dir, info) {
+    let loader = instance::loader_name(info.clone())?;
+    if loader == "Vanilla" {
+        return Ok(#{ "total": 0, "verified": 0, "missing": [], "mismatched": [] });
+    }
+    let mc_version = util::req_str(info.clone(), "version_id")?;
+    let loader_id = util::req_str(info.clone(), "loader_id")?;
+    let expected_sha = util::req_str(info.clone(), "loader_profile_sha256")?;
+    let path = profile_path(data_dir.clone(), mc_version, loader_id)?;
+    let profile_ok = match crypto::sha256_file(path.clone()) {
+        Ok(actual) => fs::is_file(path.clone()) && actual == expected_sha.to_lowercase(),
+        Err(_) => false,
+    };
+    let outputs = loader_outputs(data_dir, info)?;
+    let total = outputs["total"] + 1;
+    let verified = outputs["verified"] + (if profile_ok { 1 } else { 0 });
+    let missing = outputs["missing"];
+    let mismatched = outputs["mismatched"];
+    if !profile_ok {
+        if fs::is_file(path.clone()) {
+            mismatched.push(path);
+        } else {
+            missing.push(path);
+        }
+    }
+    Ok(#{ "total": total, "verified": verified, "missing": missing, "mismatched": mismatched })
+}
+
+async fn remove_loader_locked(env, config, data_dir, instance_name) {
+    let info = instance::load(data_dir.clone(), instance_name.clone())?;
+    let loader = instance::loader_name(info.clone())?;
+    if loader == "Vanilla" {
+        return Err(`instance '${instance_name}' has no loader installed`);
+    }
+    let mc_version = util::req_str(info.clone(), "version_id")?;
+    let base_main_class = match util::opt_str(info.clone(), "base_main_class") {
+        Some(value) => {
+            if value != "" {
+                value
+            } else {
+                let base = manifest::load_version_for_instance(config.clone(), mc_version.clone()).await?;
+                util::req_str(base, "mainClass")?
+            }
+        }
+        None => {
+            let base = manifest::load_version_for_instance(config.clone(), mc_version).await?;
+            util::req_str(base, "mainClass")?
+        }
+    };
+    info["loader"] = "Vanilla";
+    info["loader_version"] = "";
+    info["loader_id"] = "";
+    info["loader_profile_sha256"] = "";
+    info["loader_outputs"] = [];
+    info["base_main_class"] = "";
+    info["main_class"] = base_main_class;
+    instance::save(data_dir, instance_name.clone(), info.clone())?;
+    Ok(#{
+        "removed": loader,
+        "message": `Removed ${loader} from '${instance_name}'; preserved instance data`,
+    })
+}
+
+pub async fn remove_loader(env, config, instance_name) {
+    let data_dir = config::prepare_data_dir(env["data_dir"])?;
+    instance::validate_name(instance_name.clone())?;
+    let lock = instance::acquire_lock(data_dir.clone(), instance_name.clone())?;
+    let outcome = remove_loader_locked(env, config, data_dir, instance_name).await;
+    let _ = instance::release_lock(lock);
+    outcome
+}
+
+pub async fn repair_loader(env, config, instance_name, java_override, refresh) {
+    let data_dir = config::prepare_data_dir(env["data_dir"])?;
+    instance::validate_name(instance_name.clone())?;
+    let lock = instance::acquire_lock(data_dir.clone(), instance_name.clone())?;
+    let outcome = repair_loader_locked(env, config, data_dir, instance_name, java_override, refresh).await;
+    let _ = instance::release_lock(lock);
+    outcome
+}
+
+async fn repair_loader_locked(env, config, data_dir, instance_name, java_override, refresh) {
+    let info = instance::load(data_dir.clone(), instance_name.clone())?;
+    let loader = instance::loader_name(info.clone())?;
+    if loader == "Vanilla" {
+        return Err(`instance '${instance_name}' has no loader installed`);
+    }
+    let loader_version = util::req_str(info.clone(), "loader_version")?;
+    let outcome = install_loader_locked(env, config, data_dir, instance_name.clone(), loader.clone(), loader_version, java_override, true).await?;
+    Ok(#{
+        "repaired": true,
+        "loader": loader,
+        "loader_version": outcome["loader_version"],
+        "message": `Repaired ${loader} ${outcome["loader_version"]} in '${instance_name}'`,
+    })
+}

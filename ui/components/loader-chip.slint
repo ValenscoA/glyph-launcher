@@ -1,0 +1,49 @@
+// Selectable loader chip used by the Create dialog and Version editor. GPL-3.0-only.
+import { Theme } from "../theme.slint";
+
+export component LoaderChip inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected: false;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: 34px;
+    border-radius: Theme.radius-sm;
+    border-width: 1px;
+    border-color: root.selected ? Theme.accent.with-alpha(0.85)
+        : touch.has_hover ? Theme.border-strong
+        : Theme.border;
+    background: !root.enabled ? Theme.bg-elevated.with-alpha(0.35)
+        : root.selected ? Theme.accent.with-alpha(0.16)
+        : touch.has_hover ? Theme.bg-elevated-hover
+        : Theme.bg-elevated;
+    opacity: root.enabled ? 1.0 : 0.55;
+
+    accessible-role: button;
+    accessible-label: "Select loader " + root.label;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.clicked();
+        }
+    }
+
+    Text {
+        text: root.label;
+        color: root.selected ? Theme.accent : Theme.text;
+        font-size: Theme.font-size-body;
+        font-weight: root.selected ? 600 : 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    touch := TouchArea {
+        width: 100%;
+        height: 100%;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            if (root.enabled) {
+                root.clicked();
+            }
+        }
+    }
+}

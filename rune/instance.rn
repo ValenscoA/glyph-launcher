@@ -123,6 +123,66 @@ fn validate_metadata_fields(data) {
         if !valid {
             return Err("instance 'loader' contains an invalid value");
         }
+        if loader != "Vanilla" && loader != "Fabric" && loader != "Quilt" && loader != "Forge" && loader != "NeoForge" {
+            return Err(`unsupported instance loader '${loader}'`);
+        }
+    }
+    if let Some(loader_version) = util::opt_str(data.clone(), "loader_version") {
+        if loader_version != "" {
+            let valid = glyph::util::regex_is_match("^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$", loader_version)?;
+            if !valid {
+                return Err("instance 'loader_version' contains an invalid value");
+            }
+        }
+    }
+    if let Some(loader_id) = util::opt_str(data.clone(), "loader_id") {
+        if loader_id != "" {
+            util::validate_id(loader_id, "loader id")?;
+        }
+    }
+    if let Some(profile_sha) = util::opt_str(data.clone(), "loader_profile_sha256") {
+        if profile_sha != "" {
+            let valid = glyph::util::regex_is_match("^[0-9a-fA-F]{64}$", profile_sha)?;
+            if !valid {
+                return Err("instance 'loader_profile_sha256' must be a 64-hex SHA-256 digest");
+            }
+        }
+    }
+    if let Some(main_class) = util::opt_str(data.clone(), "base_main_class") {
+        if main_class.len() > 256 || main_class.contains("\n") || main_class.contains("\r") || main_class.contains("\0") {
+            return Err("instance 'base_main_class' is invalid");
+        }
+    }
+    if let Some(outputs) = data.get("loader_outputs") {
+        if !(outputs is Vec) || outputs.len() > 512 {
+            return Err("instance 'loader_outputs' must be an array of at most 512 entries");
+        }
+        for output in outputs {
+            if !(output is Object) {
+                return Err("each instance loader output must be an object");
+            }
+            let path = util::req_str(output.clone(), "path")?;
+            util::safe_relative_path(path)?;
+            let sha1 = util::req_str(output, "sha1")?;
+            if !glyph::util::regex_is_match("^[0-9a-fA-F]{40}$", sha1)? {
+                return Err("instance loader output has an invalid SHA-1");
+            }
+        }
+    }
+    let loader_name = match util::opt_str(data.clone(), "loader") {
+        Some(value) => value,
+        None => "Vanilla",
+    };
+    if loader_name != "Vanilla" {
+        if util::opt_str(data.clone(), "loader_version") == None
+            || util::req_str(data.clone(), "loader_version")? == ""
+            || util::opt_str(data.clone(), "loader_id") == None
+            || util::req_str(data.clone(), "loader_id")? == ""
+            || util::opt_str(data.clone(), "loader_profile_sha256") == None
+            || util::req_str(data, "loader_profile_sha256")? == ""
+        {
+            return Err("non-vanilla instance metadata must include loader_version, loader_id, and loader_profile_sha256");
+        }
     }
     if let Some(value) = util::opt_i64(data.clone(), "last_played_unix") {
         if value < 0 {
@@ -140,6 +200,33 @@ fn validate_metadata_fields(data) {
         }
     }
     Ok(true)
+}
+
+pub fn loader_name(info) {
+    match util::opt_str(info, "loader") {
+        Some(value) => {
+            if value == "" {
+                Ok("Vanilla")
+            } else {
+                Ok(value)
+            }
+        }
+        None => Ok("Vanilla"),
+    }
+}
+
+pub fn loader_version(info) {
+    match util::opt_str(info, "loader_version") {
+        Some(value) => value,
+        None => "",
+    }
+}
+
+pub fn loader_id(info) {
+    match util::opt_str(info, "loader_id") {
+        Some(value) => value,
+        None => "",
+    }
 }
 
 pub fn settings_effective(info) {
@@ -232,6 +319,14 @@ pub fn save(data_dir, name, data) {
 }
 
 pub fn set_settings(data_dir, name, java_path, java_major, jvm_args, width, height, icon) {
+    validate_name(name)?;
+    let lock = acquire_lock(data_dir.clone(), name)?;
+    let outcome = set_settings_locked(data_dir, name, java_path, java_major, jvm_args, width, height, icon);
+    let _ = release_lock(lock);
+    outcome
+}
+
+fn set_settings_locked(data_dir, name, java_path, java_major, jvm_args, width, height, icon) {
     validate_settings_values(jvm_args, width, height)?;
     validate_icon(icon)?;
     if java_path != "" {
@@ -290,6 +385,45 @@ pub fn list(data_dir) {
 pub fn instance_exists(data_dir, name) {
     let layout = paths(data_dir, name)?;
     Ok(fs::is_file(layout["metadata_path"]))
+}
+
+pub fn lock_root(data_dir) {
+    let instances_root = fs::join_path(data_dir, "instances");
+    fs::join_path(instances_root, ".locks")
+}
+
+pub fn acquire_lock(data_dir, name) {
+    validate_name(name)?;
+    let root = lock_root(data_dir);
+    fs::create_dir_all(root.clone())?;
+    let lock_path = fs::join_path(root, `${name}.lock`);
+    let attempt = 0;
+    while attempt < 2 {
+        match fs::create_dir(lock_path.clone()) {
+            Ok(_) => return Ok(lock_path),
+            Err(error) => {
+                let detail = `${error}`;
+                let stale = match fs::modified_unix(lock_path.clone()) {
+                    Ok(modified) => platform::now_unix() - modified > 3600,
+                    Err(_) => false,
+                };
+                if stale {
+                    let _ = fs::remove_dir_all(lock_path.clone());
+                } else {
+                    return Err(`instance '${name}' is locked by another Glyph operation (${detail}); retry shortly`);
+                }
+            }
+        }
+        attempt += 1;
+    }
+    Err(`could not acquire instance lock for '${name}'`)
+}
+
+pub fn release_lock(lock_path) {
+    if fs::is_dir(lock_path.clone()) {
+        let _ = fs::remove_dir_all(lock_path);
+    }
+    Ok(true)
 }
 
 pub fn latest_log_path(data_dir, name) {
@@ -398,8 +532,15 @@ pub fn copy(data_dir, source_name, target_name) {
     if source_name == target_name {
         return Err("source and target instance names must differ");
     }
-    let source_layout = paths(data_dir, source_name)?;
-    let _source = load(data_dir, source_name)?;
+    let lock = acquire_lock(data_dir.clone(), target_name.clone())?;
+    let outcome = copy_locked(data_dir, source_name, target_name);
+    let _ = release_lock(lock);
+    outcome
+}
+
+fn copy_locked(data_dir, source_name, target_name) {
+    let source_layout = paths(data_dir.clone(), source_name)?;
+    let _source = load(data_dir.clone(), source_name)?;
     if fs::is_symlink(source_layout["instance_dir"]) {
         return Err("refusing to copy a symlinked instance directory");
     }
@@ -411,16 +552,31 @@ pub fn import(data_dir, target_name, source_dir) {
     if source_dir == "" {
         return Err("import source path must not be empty");
     }
-    if fs::is_symlink(source_dir) || !fs::is_dir(source_dir) {
+    if fs::is_symlink(source_dir.clone()) || !fs::is_dir(source_dir.clone()) {
         return Err(`import source is not a directory: '${source_dir}'`);
     }
+    let lock = acquire_lock(data_dir.clone(), target_name.clone())?;
+    let outcome = import_locked(data_dir, target_name, source_dir);
+    let _ = release_lock(lock);
+    outcome
+}
+
+fn import_locked(data_dir, target_name, source_dir) {
     let source_metadata_path = fs::join_path(source_dir.clone(), "instance.json");
     let _source_metadata = read_metadata_from_path(source_metadata_path)?;
     copy_instance_dir(data_dir, target_name, source_dir)
 }
 
 pub fn delete(data_dir, name) {
-    let layout = paths(data_dir, name)?;
+    validate_name(name)?;
+    let lock = acquire_lock(data_dir.clone(), name.clone())?;
+    let outcome = delete_locked(data_dir, name);
+    let _ = release_lock(lock);
+    outcome
+}
+
+fn delete_locked(data_dir, name) {
+    let layout = paths(data_dir.clone(), name.clone())?;
     let _info = load(data_dir, name)?;
     if fs::is_symlink(layout["instance_dir"]) {
         return Err("refusing to delete a symlinked instance directory");
@@ -464,7 +620,14 @@ pub fn export(data_dir, name, destination) {
     if destination.contains("\n") || destination.contains("\r") || destination.contains("\0") {
         return Err("export destination must not contain control characters");
     }
-    let layout = paths(data_dir.clone(), name)?;
+    let lock = acquire_lock(data_dir.clone(), name.clone())?;
+    let outcome = export_locked(data_dir, name, destination);
+    let _ = release_lock(lock);
+    outcome
+}
+
+fn export_locked(data_dir, name, destination) {
+    let layout = paths(data_dir.clone(), name.clone())?;
     let _info = load(data_dir, name)?;
     if fs::is_symlink(layout["instance_dir"]) {
         return Err("refusing to export a symlinked instance directory");
@@ -507,6 +670,13 @@ pub fn create_shortcut(data_dir, name, destination, executable, os) {
             return Err("shortcut paths must not contain control characters");
         }
     }
+    let lock = acquire_lock(data_dir.clone(), name.clone())?;
+    let outcome = create_shortcut_locked(data_dir, name, destination, executable, os);
+    let _ = release_lock(lock);
+    outcome
+}
+
+fn create_shortcut_locked(data_dir, name, destination, executable, os) {
     let target = if destination == "" {
         fs::join_path(fs::join_path(data_dir.clone(), "shortcuts"), `${name}.${shortcut_extension(os)}`)
     } else {

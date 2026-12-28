@@ -29,6 +29,7 @@ struct InstanceRecord {
     version_type: String,
     group: String,
     loader: String,
+    loader_version: String,
     main_class: String,
     assets_index_id: String,
     java_required: i32,
@@ -579,6 +580,9 @@ fn handle_response(
 }
 
 fn finish_error(ui: &MainWindow, state: &Rc<RefCell<AppState>>, action: &str, error: &str) {
+    if action == "loader_versions" {
+        ui.set_loader_versions_loading(false);
+    }
     ui.set_status_text(format!("{action} failed: {error}").into());
     if action == "account_login" {
         ui.set_login_dialog_open(false);
@@ -605,6 +609,21 @@ fn handle_action_success(
     message: Option<String>,
 ) {
     match action {
+        "loader_versions" => {
+            apply_loader_versions(ui, value);
+            ui.set_status_text(
+                message
+                    .unwrap_or_else(|| "Loader versions loaded".into())
+                    .into(),
+            );
+        }
+        "instance_loader_install" | "instance_loader_remove" | "instance_loader_repair" => {
+            if let Some(record) = selected_record(state) {
+                ui.set_editor_loader_choice(record.loader.clone().into());
+                ui.set_editor_loader_version_choice(record.loader_version.clone().into());
+            }
+            ui.set_status_text(message.unwrap_or_else(|| "Loader updated".into()).into());
+        }
         "java_probe" => {
             if let Some(result) = value.get("result") {
                 if let Some(path) = result.get("path").and_then(Value::as_str) {
@@ -640,6 +659,9 @@ fn handle_action_success(
                 .map(ToString::to_string);
             ui.set_create_dialog_open(false);
             ui.set_new_instance_name("".into());
+            ui.set_create_loader("Vanilla".into());
+            ui.set_create_loader_version("".into());
+            ui.set_loader_versions(ModelRc::new(VecModel::from(Vec::new())));
             if let Some(name) = created {
                 select_instance_by_name(ui, state, &name, false);
             }
@@ -1008,6 +1030,7 @@ fn instance_item(record: &InstanceRecord, selected: bool) -> InstanceItem {
         version_type: record.version_type.clone().into(),
         group: record.group.clone().into(),
         loader: record.loader.clone().into(),
+        loader_version: record.loader_version.clone().into(),
         main_class: record.main_class.clone().into(),
         java_required: record.java_required,
         java_path: record.java_path.clone().into(),
@@ -1069,6 +1092,7 @@ fn apply_selected_instance(
             ui.set_selected_version(record.version_id.clone().into());
             ui.set_selected_type(display_version_type(&record.version_type).into());
             ui.set_selected_loader(record.loader.clone().into());
+            ui.set_selected_loader_version(record.loader_version.clone().into());
             ui.set_selected_main_class(record.main_class.clone().into());
             ui.set_selected_assets_index_id(record.assets_index_id.clone().into());
             ui.set_selected_java_required(record.java_required);
@@ -1161,6 +1185,7 @@ fn apply_state(ui: &MainWindow, state: &Rc<RefCell<AppState>>, value: &Value) {
                     version_type,
                     group,
                     loader,
+                    loader_version: value_string(item, "loader_version"),
                     main_class: value_string(item, "main_class"),
                     assets_index_id: value_string(item, "assets_index_id"),
                     java_required: value_i32(item, "java_required"),
@@ -1452,6 +1477,115 @@ fn select_instance_by_name(
 
 fn selected_name(state: &Rc<RefCell<AppState>>) -> Option<String> {
     state.borrow().selected_instance.clone()
+}
+
+fn selected_record(state: &Rc<RefCell<AppState>>) -> Option<InstanceRecord> {
+    let st = state.borrow();
+    let name = st.selected_instance.as_deref()?;
+    st.instances
+        .iter()
+        .find(|record| record.name == name)
+        .cloned()
+}
+
+fn request_loader_versions(
+    ui: &MainWindow,
+    shared: &Arc<Shared>,
+    mc_version: &str,
+    loader: &str,
+    stable: bool,
+) {
+    if mc_version.is_empty() || loader.is_empty() || loader == "Vanilla" {
+        ui.set_loader_versions(ModelRc::new(VecModel::from(Vec::new())));
+        ui.set_loader_versions_loading(false);
+        return;
+    }
+    ui.set_loader_versions_loading(true);
+    let sent = send_action(
+        ui,
+        shared,
+        json!({
+            "action": "loader_versions",
+            "loader": loader,
+            "minecraft_version": mc_version,
+            "stable": stable,
+        }),
+        "loader_versions",
+    );
+    if !sent {
+        ui.set_loader_versions_loading(false);
+    }
+}
+
+fn refresh_active_loader_versions(
+    ui: &MainWindow,
+    state: &Rc<RefCell<AppState>>,
+    shared: &Arc<Shared>,
+) {
+    let stable = ui.get_loader_stable_only();
+    if ui.get_create_dialog_open() {
+        let mc_version = ui.get_create_version().to_string();
+        let loader = ui.get_create_loader().to_string();
+        request_loader_versions(ui, shared, &mc_version, &loader, stable);
+        return;
+    }
+    if ui.get_editor_section().as_str() == "version" {
+        if let Some(record) = selected_record(state) {
+            let loader = ui.get_editor_loader_choice().to_string();
+            request_loader_versions(ui, shared, &record.version_id, &loader, stable);
+        }
+    }
+}
+
+fn apply_loader_versions(ui: &MainWindow, value: &Value) {
+    let versions = value
+        .get("result")
+        .and_then(|result| result.get("versions"))
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let version = value_string(item, "version");
+                    if version.is_empty() {
+                        return None;
+                    }
+                    Some(LoaderVersionItem {
+                        version: version.into(),
+                        stable: item.get("stable").and_then(Value::as_bool).unwrap_or(false),
+                        loader: value_string(item, "loader").into(),
+                    })
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let chosen = versions
+        .iter()
+        .find(|item| item.stable)
+        .or_else(|| versions.first())
+        .map(|item| item.version.to_string())
+        .unwrap_or_default();
+    let create_open = ui.get_create_dialog_open();
+    if create_open {
+        let current = ui.get_create_loader_version().to_string();
+        let exists = versions.iter().any(|item| item.version.as_str() == current);
+        if !exists {
+            ui.set_create_loader_version(chosen.into());
+        }
+    } else {
+        let current = ui.get_editor_loader_version_choice().to_string();
+        let exists = versions.iter().any(|item| item.version.as_str() == current);
+        if current.is_empty()
+            || (!exists
+                && !versions.is_empty()
+                && !current.is_empty()
+                && current != ui.get_selected_loader_version().as_str())
+        {
+            ui.set_editor_loader_version_choice(chosen.into());
+        }
+    }
+    ui.set_loader_versions(ModelRc::new(VecModel::from(versions)));
+    ui.set_loader_versions_loading(false);
 }
 
 fn parse_lines(text: &str) -> Vec<String> {
@@ -1791,9 +1925,72 @@ fn wire_callbacks(ui: &MainWindow, state: &Rc<RefCell<AppState>>, shared: &Arc<S
     }
     {
         let weak = ui.as_weak();
+        let shared = shared.clone();
         ui.on_select_version(move |id| {
             if let Some(ui) = weak.upgrade() {
                 ui.set_create_version(id);
+                ui.set_create_loader_version("".into());
+                if ui.get_create_dialog_open() {
+                    let loader = ui.get_create_loader().to_string();
+                    if loader != "Vanilla" {
+                        let mc_version = ui.get_create_version().to_string();
+                        let stable = ui.get_loader_stable_only();
+                        request_loader_versions(&ui, &shared, &mc_version, &loader, stable);
+                    }
+                }
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        ui.on_select_loader(move |name| {
+            if let Some(ui) = weak.upgrade() {
+                let name = name.to_string();
+                ui.set_create_loader(name.clone().into());
+                ui.set_create_loader_version("".into());
+                let mc_version = ui.get_create_version().to_string();
+                let stable = ui.get_loader_stable_only();
+                request_loader_versions(&ui, &shared, &mc_version, &name, stable);
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_select_loader_version(move |version| {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_create_loader_version(version);
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        let shared = shared.clone();
+        ui.on_loader_stable_only_changed(move |value| {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_loader_stable_only(value);
+                refresh_active_loader_versions(&ui, &state, &shared);
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        let shared = shared.clone();
+        ui.on_create_dialog_opened(move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_create_loader_version("".into());
+                let loader = ui.get_create_loader().to_string();
+                if loader != "Vanilla" {
+                    let mc_version = ui.get_create_version().to_string();
+                    let stable = ui.get_loader_stable_only();
+                    request_loader_versions(&ui, &shared, &mc_version, &loader, stable);
+                } else {
+                    ui.set_loader_versions(ModelRc::new(VecModel::from(Vec::new())));
+                    ui.set_loader_versions_loading(false);
+                }
+                let _ = &state;
             }
         });
     }
@@ -1825,8 +2022,14 @@ fn wire_callbacks(ui: &MainWindow, state: &Rc<RefCell<AppState>>, shared: &Arc<S
                 let name = ui.get_new_instance_name().trim().to_string();
                 let version = ui.get_create_version().trim().to_string();
                 let java = ui.get_create_java_path().trim().to_string();
+                let loader = ui.get_create_loader().to_string();
+                let loader_version = ui.get_create_loader_version().trim().to_string();
                 if name.is_empty() || version.is_empty() {
                     ui.set_status_text("Enter an instance name and select a version.".into());
+                    return;
+                }
+                if loader != "Vanilla" && loader_version.is_empty() {
+                    ui.set_status_text("Select a compatible loader version.".into());
                     return;
                 }
                 send_action(
@@ -1837,6 +2040,8 @@ fn wire_callbacks(ui: &MainWindow, state: &Rc<RefCell<AppState>>, shared: &Arc<S
                         "name": name,
                         "version_id": version,
                         "java_path": java,
+                        "loader": loader,
+                        "loader_version": loader_version,
                     }),
                     "instance_create",
                 );
@@ -2206,6 +2411,131 @@ fn wire_callbacks(ui: &MainWindow, state: &Rc<RefCell<AppState>>, shared: &Arc<S
                 if section == "log" && !ui.get_launching() && selected_name(&state).is_some() {
                     load_logs_for_selected(&ui, &state, &shared);
                 }
+                if section == "version" {
+                    if let Some(record) = selected_record(&state) {
+                        ui.set_editor_loader_choice(record.loader.clone().into());
+                        ui.set_editor_loader_version_choice(record.loader_version.clone().into());
+                        if record.loader != "Vanilla" {
+                            let stable = ui.get_loader_stable_only();
+                            request_loader_versions(
+                                &ui,
+                                &shared,
+                                &record.version_id,
+                                &record.loader,
+                                stable,
+                            );
+                        } else {
+                            ui.set_loader_versions(ModelRc::new(VecModel::from(Vec::new())));
+                            ui.set_loader_versions_loading(false);
+                        }
+                    }
+                }
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        let shared = shared.clone();
+        ui.on_editor_loader_changed(move |name| {
+            if let Some(ui) = weak.upgrade() {
+                let name = name.to_string();
+                ui.set_editor_loader_choice(name.clone().into());
+                ui.set_editor_loader_version_choice("".into());
+                if let Some(record) = selected_record(&state) {
+                    let stable = ui.get_loader_stable_only();
+                    request_loader_versions(&ui, &shared, &record.version_id, &name, stable);
+                }
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_editor_loader_version_changed(move |version| {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_editor_loader_version_choice(version);
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        let shared = shared.clone();
+        ui.on_editor_loader_install(move || {
+            if let Some(ui) = weak.upgrade() {
+                let Some(record) = selected_record(&state) else {
+                    ui.set_status_text("Select an instance first.".into());
+                    return;
+                };
+                let loader = ui.get_editor_loader_choice().to_string();
+                let version = ui.get_editor_loader_version_choice().trim().to_string();
+                if loader == "Vanilla" || version.is_empty() {
+                    ui.set_status_text("Select a loader and compatible version.".into());
+                    return;
+                }
+                send_action(
+                    &ui,
+                    &shared,
+                    json!({
+                        "action": "instance_loader_install",
+                        "name": record.name,
+                        "loader": loader,
+                        "version": version,
+                        "java_path": record.java_path,
+                    }),
+                    "instance_loader_install",
+                );
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        let shared = shared.clone();
+        ui.on_editor_loader_remove(move || {
+            if let Some(ui) = weak.upgrade() {
+                let Some(record) = selected_record(&state) else {
+                    ui.set_status_text("Select an instance first.".into());
+                    return;
+                };
+                if record.loader == "Vanilla" {
+                    ui.set_status_text("This instance has no loader installed.".into());
+                    return;
+                }
+                send_action(
+                    &ui,
+                    &shared,
+                    json!({"action": "instance_loader_remove", "name": record.name}),
+                    "instance_loader_remove",
+                );
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        let shared = shared.clone();
+        ui.on_editor_loader_repair(move || {
+            if let Some(ui) = weak.upgrade() {
+                let Some(record) = selected_record(&state) else {
+                    ui.set_status_text("Select an instance first.".into());
+                    return;
+                };
+                if record.loader == "Vanilla" {
+                    ui.set_status_text("This instance has no loader installed.".into());
+                    return;
+                }
+                send_action(
+                    &ui,
+                    &shared,
+                    json!({
+                        "action": "instance_loader_repair",
+                        "name": record.name,
+                        "java_path": record.java_path,
+                        "refresh": true,
+                    }),
+                    "instance_loader_repair",
+                );
             }
         });
     }
@@ -2483,7 +2813,18 @@ mod tests {
         let data_dir = temp.0.join("data");
         fs::create_dir_all(data_dir.join("meta/versions")).unwrap();
         fs::create_dir_all(data_dir.join("assets/indexes")).unwrap();
-        fs::write(data_dir.join("config.toml"), "verify_on_launch = false\n").unwrap();
+        fs::write(
+            data_dir.join("config.toml"),
+            "verify_on_launch = false\n\
+             download_retries = 0\n\
+             http_timeout_secs = 1\n\
+             fabric_meta_url = \"http://127.0.0.1:1/fabric/v2\"\n\
+             quilt_meta_url = \"http://127.0.0.1:1/quilt/v3\"\n\
+             forge_maven_url = \"http://127.0.0.1:1/forge\"\n\
+             neoforge_maven_url = \"http://127.0.0.1:1/neoforge\"\n\
+             libraries_url = \"http://127.0.0.1:1/minecraft\"\n",
+        )
+        .unwrap();
         let asset_index = b"{\"objects\":{}}".to_vec();
         fs::write(
             data_dir.join("assets/indexes/test-assets.json"),
@@ -3026,6 +3367,72 @@ mod tests {
         click_accessible(&app.ui, "Account menu, active account Beta");
         assert!(app.ui.get_account_menu_open());
         app.ui.set_account_menu_open(false);
+
+        // Loader UI: create dialog chips, editor Version section, and loader removal.
+        let loader_id = "fabric-loader-0.16.10-test-release";
+        let loader_profile = format!(
+            "{{\"id\":\"{loader_id}\",\"inheritsFrom\":\"test-release\",\"mainClass\":\"net.fabricmc.loader.impl.launch.knot.KnotClient\",\"libraries\":[]}}"
+        );
+        let profile_path = data_dir
+            .join("meta/loaders/test-release")
+            .join(format!("{loader_id}.json"));
+        fs::create_dir_all(profile_path.parent().unwrap()).unwrap();
+        fs::write(&profile_path, &loader_profile).unwrap();
+        let instance_meta_path = data_dir.join("instances/Demo/instance.json");
+        let mut instance_meta: Value =
+            serde_json::from_slice(&fs::read(&instance_meta_path).unwrap()).unwrap();
+        instance_meta["loader"] = json!("Fabric");
+        instance_meta["loader_version"] = json!("0.16.10");
+        instance_meta["loader_id"] = json!(loader_id);
+        instance_meta["loader_profile_sha256"] = json!(sha256_hex(loader_profile.as_bytes()));
+        instance_meta["base_main_class"] = json!("com.example.Main");
+        instance_meta["main_class"] = json!("net.fabricmc.loader.impl.launch.knot.KnotClient");
+        instance_meta["loader_outputs"] = json!([]);
+        fs::write(
+            &instance_meta_path,
+            serde_json::to_vec(&instance_meta).unwrap(),
+        )
+        .unwrap();
+        let keep_file = data_dir.join("instances/Demo/minecraft/keep-loader-data.txt");
+        fs::create_dir_all(keep_file.parent().unwrap()).unwrap();
+        fs::write(&keep_file, b"keep").unwrap();
+        app.ui.invoke_refresh_state();
+        wait_for_idle(&app);
+        assert_eq!(app.ui.get_selected_loader(), "Fabric");
+        assert_eq!(app.ui.get_selected_loader_version(), "0.16.10");
+
+        app.ui.set_create_dialog_open(true);
+        app.ui.invoke_create_dialog_opened();
+        for label in [
+            "Select loader Vanilla",
+            "Select loader Fabric",
+            "Select loader Quilt",
+            "Select loader Forge",
+            "Select loader NeoForge",
+        ] {
+            assert!(
+                i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app.ui, label)
+                    .next()
+                    .is_some(),
+                "missing loader chip {label}"
+            );
+        }
+        app.ui.set_create_dialog_open(false);
+
+        click_accessible(&app.ui, "Edit Instance");
+        click_accessible(&app.ui, "Version");
+        wait_for_idle(&app);
+        assert_eq!(app.ui.get_editor_loader_choice(), "Fabric");
+        assert_eq!(app.ui.get_editor_loader_version_choice(), "0.16.10");
+        click_accessible(&app.ui, "Remove Loader");
+        wait_for_idle(&app);
+        assert_eq!(app.ui.get_selected_loader(), "Vanilla");
+        assert_eq!(app.ui.get_selected_loader_version(), "");
+        let removed_meta: Value =
+            serde_json::from_slice(&fs::read(&instance_meta_path).unwrap()).unwrap();
+        assert_eq!(removed_meta["loader"], json!("Vanilla"));
+        assert_eq!(fs::read(&keep_file).unwrap(), b"keep");
+        assert!(!data_dir.join("instances/.locks/Demo.lock").exists());
 
         app.ui.invoke_cancel_task();
         assert!(app.ui.get_status_text().contains("Cancelling"));

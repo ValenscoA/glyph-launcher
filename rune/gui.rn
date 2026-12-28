@@ -5,6 +5,7 @@ use crate::instance;
 use crate::installer;
 use crate::java;
 use crate::launch_flow;
+use crate::loader;
 use crate::manifest;
 use crate::util;
 use glyph::fs;
@@ -129,6 +130,9 @@ fn instance_summary(info) {
         Some(value) => value,
         None => "",
     };
+    let loader_name = instance::loader_name(info.clone())?;
+    let loader_version = instance::loader_version(info.clone());
+    let loader_id = instance::loader_id(info.clone());
     let group = if version_type == "release" {
         "Release"
     } else if version_type == "snapshot" {
@@ -141,7 +145,9 @@ fn instance_summary(info) {
         "version_id": util::req_str(info, "version_id")?,
         "version_type": version_type,
         "group": group,
-        "loader": "Vanilla",
+        "loader": loader_name,
+        "loader_version": loader_version,
+        "loader_id": loader_id,
         "assets_index_id": assets_index,
         "main_class": main_class,
         "java_required": java_required,
@@ -363,9 +369,17 @@ async fn action_instance_create(env, request) {
         Some(value) => value,
         None => "",
     };
-    let refresh = match util::opt_bool(request, "refresh") {
+    let refresh = match util::opt_bool(request.clone(), "refresh") {
         Some(value) => value,
         None => false,
+    };
+    let loader_name = match util::opt_str(request.clone(), "loader") {
+        Some(value) => value,
+        None => "Vanilla",
+    };
+    let loader_version = match util::opt_str(request, "loader_version") {
+        Some(value) => value,
+        None => "",
     };
     let data_dir = config::prepare_data_dir(env["data_dir"])?;
     let cfg = config::load(data_dir.clone())?;
@@ -373,12 +387,88 @@ async fn action_instance_create(env, request) {
     if instance::instance_exists(data_dir.clone(), name)? {
         return Err(`instance '${name}' already exists`);
     }
-    let result = installer::install_instance(data_dir, cfg, version_id, name, java_path, refresh, env.clone()).await?;
+    let result = installer::install_instance(data_dir, cfg, version_id, name, java_path, loader_name, loader_version, refresh, env.clone()).await?;
     let state = build_state(env).await?;
     Ok(#{
         "state": state,
         "result": result,
         "message": `Installed '${name}' (Minecraft ${result["version_id"]})`,
+    })
+}
+
+async fn action_loader_versions(env, request) {
+    let loader_name = util::req_str(request.clone(), "loader")?;
+    let mc_version = util::req_str(request.clone(), "minecraft_version")?;
+    let stable_only = match util::opt_bool(request, "stable") {
+        Some(value) => value,
+        None => false,
+    };
+    let data_dir = config::prepare_data_dir(env["data_dir"])?;
+    let cfg = config::load(data_dir)?;
+    let entries = loader::list_versions(env, cfg, loader_name, mc_version, stable_only).await?;
+    Ok(#{
+        "result": #{ "versions": entries },
+        "message": "Loader versions loaded",
+    })
+}
+
+async fn action_instance_loader_install(env, request) {
+    let name = util::req_str(request.clone(), "name")?;
+    let loader_name = util::req_str(request.clone(), "loader")?;
+    let loader_version = match util::opt_str(request.clone(), "version") {
+        Some(value) => value,
+        None => "",
+    };
+    let java_path = match util::opt_str(request.clone(), "java_path") {
+        Some(value) => value,
+        None => "",
+    };
+    let refresh = match util::opt_bool(request, "refresh") {
+        Some(value) => value,
+        None => false,
+    };
+    let data_dir = config::prepare_data_dir(env["data_dir"])?;
+    let cfg = config::load(data_dir)?;
+    let result = loader::install_loader(env.clone(), cfg, name, loader_name, loader_version, java_path, refresh).await?;
+    let state = build_state(env).await?;
+    Ok(#{
+        "state": state,
+        "result": result,
+        "message": result["message"],
+    })
+}
+
+async fn action_instance_loader_remove(env, request) {
+    let name = util::req_str(request, "name")?;
+    let data_dir = config::prepare_data_dir(env["data_dir"])?;
+    let cfg = config::load(data_dir)?;
+    let result = loader::remove_loader(env.clone(), cfg, name).await?;
+    let state = build_state(env).await?;
+    Ok(#{
+        "state": state,
+        "result": result,
+        "message": result["message"],
+    })
+}
+
+async fn action_instance_loader_repair(env, request) {
+    let name = util::req_str(request.clone(), "name")?;
+    let java_path = match util::opt_str(request.clone(), "java_path") {
+        Some(value) => value,
+        None => "",
+    };
+    let refresh = match util::opt_bool(request, "refresh") {
+        Some(value) => value,
+        None => false,
+    };
+    let data_dir = config::prepare_data_dir(env["data_dir"])?;
+    let cfg = config::load(data_dir)?;
+    let result = loader::repair_loader(env.clone(), cfg, name, java_path, refresh).await?;
+    let state = build_state(env).await?;
+    Ok(#{
+        "state": state,
+        "result": result,
+        "message": result["message"],
     })
 }
 
@@ -788,6 +878,10 @@ pub async fn dispatch(data_dir_arg, launcher_version, launcher_name, mc_os, mc_a
         "java_repair" => action_java_repair(env.clone(), request.clone()).await,
         "java_remove" => action_java_remove(env.clone(), request.clone()).await,
         "instance_create" => action_instance_create(env.clone(), request.clone()).await,
+        "loader_versions" => action_loader_versions(env.clone(), request.clone()).await,
+        "instance_loader_install" => action_instance_loader_install(env.clone(), request.clone()).await,
+        "instance_loader_remove" => action_instance_loader_remove(env.clone(), request.clone()).await,
+        "instance_loader_repair" => action_instance_loader_repair(env.clone(), request.clone()).await,
         "instance_import" => action_instance_import(env.clone(), request.clone()).await,
         "instance_copy" => action_instance_copy(env.clone(), request.clone()).await,
         "instance_delete" => action_instance_delete(env.clone(), request.clone()).await,

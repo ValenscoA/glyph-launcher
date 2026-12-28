@@ -31,6 +31,7 @@ export component LauncherView inherits Rectangle {
     in property <string> selected-version: "";
     in property <string> selected-type: "";
     in property <string> selected-loader: "Vanilla";
+    in property <string> selected-loader-version: "";
     in property <string> selected-status-text: "";
     in property <string> selected-last-played-text: "";
     in property <string> selected-playtime-text: "";
@@ -509,7 +510,7 @@ export component LauncherView inherits Rectangle {
                         }
 
                         Text {
-                            text: "Minecraft " + root.selected-version + " · " + root.selected-loader + " · " + root.selected-type;
+                            text: "Minecraft " + root.selected-version + " · " + (root.selected-loader-version == "" ? root.selected-loader : root.selected-loader + " " + root.selected-loader-version) + " · " + root.selected-type;
                             color: Theme.text-muted;
                             font-size: Theme.font-size-caption;
                             horizontal-alignment: center;

@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
-use std::io;
+use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 
 use flate2::read::GzDecoder;
@@ -15,6 +15,7 @@ pub fn module() -> Result<Module, ContextError> {
     let mut m = Module::with_crate_item("glyph", ["archive"])?;
     m.function("extract_zip", extract_zip).build()?;
     m.function("extract_tar_gz", extract_tar_gz).build()?;
+    m.function("read_zip_text", read_zip_text).build()?;
     Ok(m)
 }
 
@@ -118,6 +119,62 @@ fn extract_zip(
     }
 
     Ok(extracted)
+}
+
+fn read_zip_text(archive_path: &str, entry_name: &str, max_bytes: i64) -> io::Result<String> {
+    if !(1..=1024 * 1024).contains(&max_bytes) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "text entry size limit must be between 1 and 1048576 bytes",
+        ));
+    }
+    let safe = safe_relative_path(entry_name).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "archive entry name must be a safe relative path",
+        )
+    })?;
+    let file = File::open(archive_path)?;
+    let mut archive = ZipArchive::new(file)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
+    if archive.len() > MAX_ENTRIES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("archive has too many entries: {}", archive.len()),
+        ));
+    }
+    let mut entry = archive
+        .by_name(&safe.to_string_lossy())
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
+    if entry.is_symlink() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "archive text entry must not be a symlink",
+        ));
+    }
+    if entry.size() > max_bytes as u64 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("archive text entry exceeds the {max_bytes}-byte limit"),
+        ));
+    }
+    let mut bytes = Vec::new();
+    entry
+        .by_ref()
+        .take(max_bytes as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > max_bytes as u64 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("archive text entry exceeds the {max_bytes}-byte limit"),
+        ));
+    }
+    String::from_utf8(bytes).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "archive text entry is not valid UTF-8",
+        )
+    })
 }
 
 fn extract_tar_gz(
@@ -793,6 +850,32 @@ mod tests {
             Vec::new(),
         )
         .expect_err("escaping symlink must be rejected");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn reads_bounded_zip_text_entries() {
+        let root = std::env::temp_dir().join(format!("glyph-archive-text-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let archive_path = root.join("text.zip");
+        let bytes = build_zip(&[
+            (
+                "META-INF/MANIFEST.MF",
+                b"Manifest-Version: 1.0\nMain-Class: a.b.Main\n",
+            ),
+            ("large.txt", &[b'x'; 128]),
+        ]);
+        fs::write(&archive_path, bytes).unwrap();
+        let archive_text = archive_path.to_string_lossy().into_owned();
+        let manifest = read_zip_text(&archive_text, "META-INF/MANIFEST.MF", 1024).unwrap();
+        assert!(manifest.contains("Main-Class: a.b.Main"));
+        let error = read_zip_text(&archive_text, "large.txt", 64).expect_err("size limit");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        let error = read_zip_text(&archive_text, "../escape", 1024).expect_err("traversal");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        let error = read_zip_text(&archive_text, "missing.txt", 1024).expect_err("missing");
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
         fs::remove_dir_all(&root).unwrap();
     }

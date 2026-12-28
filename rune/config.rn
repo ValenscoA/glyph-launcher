@@ -13,6 +13,11 @@ pub fn defaults(data_dir) {
         "java_path": "",
         "adoptium_api_url": "https://api.adoptium.net/v3",
         "java_auto_install": true,
+        "fabric_meta_url": "https://meta.fabricmc.net/v2",
+        "quilt_meta_url": "https://meta.quiltmc.org/v3",
+        "forge_maven_url": "https://maven.minecraftforge.net",
+        "neoforge_maven_url": "https://maven.neoforged.net/releases",
+        "libraries_url": "https://libraries.minecraft.net",
         "microsoft_client_id": "",
         "jvm_args": [],
         "verify_on_launch": true,
@@ -92,6 +97,11 @@ pub fn load(data_dir) {
             return Err("config field 'java_auto_install' must be a boolean");
         }
         config["java_auto_install"] = value;
+    }
+    for key in ["fabric_meta_url", "quilt_meta_url", "forge_maven_url", "neoforge_maven_url", "libraries_url"] {
+        if parsed.contains_key(key) {
+            config[key] = util::req_str(parsed, key)?;
+        }
     }
     if parsed.contains_key("microsoft_client_id") {
         config["microsoft_client_id"] = util::req_str(parsed, "microsoft_client_id")?;
@@ -193,6 +203,19 @@ pub fn validate(config) {
     if !(java_auto_install is bool) {
         return Err("config field 'java_auto_install' must be a boolean");
     }
+    for key in ["fabric_meta_url", "quilt_meta_url", "forge_maven_url", "neoforge_maven_url", "libraries_url"] {
+        let value = util::req_str(config, key)?;
+        if value == ""
+            || value.len() > 2048
+            || !(value.starts_with("https://") || value.starts_with("http://"))
+            || value.contains("\n")
+            || value.contains("\r")
+            || value.contains("\0")
+            || value.contains(" ")
+        {
+            return Err(`config field '${key}' must be an HTTP(S) URL without spaces or control characters`);
+        }
+    }
     let jvm_args = util::req_vec(config, "jvm_args")?;
     if jvm_args.len() > 256 {
         return Err("config field 'jvm_args' must contain at most 256 entries");
@@ -256,6 +279,11 @@ pub fn save(data_dir, config) {
         "java_path": config["java_path"],
         "adoptium_api_url": config["adoptium_api_url"],
         "java_auto_install": config["java_auto_install"],
+        "fabric_meta_url": config["fabric_meta_url"],
+        "quilt_meta_url": config["quilt_meta_url"],
+        "forge_maven_url": config["forge_maven_url"],
+        "neoforge_maven_url": config["neoforge_maven_url"],
+        "libraries_url": config["libraries_url"],
         "microsoft_client_id": config["microsoft_client_id"],
         "jvm_args": config["jvm_args"],
         "verify_on_launch": config["verify_on_launch"],
@@ -285,6 +313,11 @@ fn update_key_allowed(key) {
         "java_path" => true,
         "adoptium_api_url" => true,
         "java_auto_install" => true,
+        "fabric_meta_url" => true,
+        "quilt_meta_url" => true,
+        "forge_maven_url" => true,
+        "neoforge_maven_url" => true,
+        "libraries_url" => true,
         "microsoft_client_id" => true,
         "jvm_args" => true,
         "verify_on_launch" => true,

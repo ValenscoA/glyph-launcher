@@ -3,7 +3,7 @@ use crate::download;
 use crate::instance;
 use crate::java;
 use crate::launch;
-use crate::manifest;
+use crate::loader;
 use crate::metadata;
 use crate::util;
 use glyph::fs;
@@ -69,8 +69,8 @@ pub async fn prepare(data_dir, cfg, env, instance_name, options) {
     util::check_cancelled()?;
     let info = instance::load(data_dir.clone(), instance_name)?;
     let settings = instance::settings_effective(info.clone())?;
-    let version_id = util::req_str(info, "version_id")?;
-    let version_json = manifest::load_version_for_instance(cfg.clone(), version_id.clone()).await?;
+    let version_id = util::req_str(info.clone(), "version_id")?;
+    let version_json = loader::load_effective_version(cfg.clone(), data_dir.clone(), info.clone()).await?;
     util::check_cancelled()?;
     let paths = metadata::data_paths(data_dir.clone());
     let plans = metadata::build_full_plans(version_json.clone(), paths.clone(), util::platform_context(env.clone()), cfg.clone())?;
@@ -86,10 +86,18 @@ pub async fn prepare(data_dir, cfg, env, instance_name, options) {
     if should_verify {
         ui::status("Verifying managed files");
         let summary = download::verify_downloads(plans["downloads"])?;
-        verify_summary = summary;
+        let loader_summary = loader::verify_loader(data_dir.clone(), info.clone())?;
+        let combined = #{ "total": 0, "verified": 0, "missing": [], "mismatched": [] };
+        combined["total"] = summary["total"] + loader_summary["total"];
+        combined["verified"] = summary["verified"] + loader_summary["verified"];
+        for item in summary["missing"] { combined["missing"].push(item); }
+        for item in loader_summary["missing"] { combined["missing"].push(item); }
+        for item in summary["mismatched"] { combined["mismatched"].push(item); }
+        for item in loader_summary["mismatched"] { combined["mismatched"].push(item); }
+        verify_summary = combined;
         did_verify = true;
         if verify_summary["verified"] != verify_summary["total"] {
-            return Err(`instance '${instance_name}' has missing or mismatched files (${verify_summary["verified"]}/${verify_summary["total"]} verified); run 'glyph install ${version_id} --instance ${instance_name}'`);
+            return Err(`instance '${instance_name}' has missing or mismatched files (${verify_summary["verified"]}/${verify_summary["total"]} verified); run 'glyph verify ${instance_name}' or repair the loader`);
         }
     }
     util::check_cancelled()?;
