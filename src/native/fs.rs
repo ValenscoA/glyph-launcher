@@ -129,22 +129,58 @@ fn unique_backup_sibling(path: &Path) -> io::Result<PathBuf> {
     ))
 }
 
+fn rename_with_retry(from: &Path, to: &Path) -> io::Result<()> {
+    let mut last_error = None;
+    for attempt in 0..4 {
+        match fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(error) => {
+                let retryable = cfg!(target_os = "windows")
+                    && matches!(
+                        error.kind(),
+                        io::ErrorKind::PermissionDenied | io::ErrorKind::WouldBlock
+                    );
+                if !retryable || attempt == 3 {
+                    return Err(error);
+                }
+                last_error = Some(error);
+                std::thread::sleep(std::time::Duration::from_millis(25 * (attempt + 1) as u64));
+            }
+        }
+    }
+    Err(last_error.unwrap_or_else(|| io::Error::other("file replacement retry exhausted")))
+}
+
+fn clear_readonly_before_replace(path: &Path) {
+    #[cfg(target_os = "windows")]
+    if let Ok(metadata) = fs::metadata(path) {
+        if metadata.permissions().readonly() {
+            let mut permissions = metadata.permissions();
+            permissions.set_readonly(false);
+            let _ = fs::set_permissions(path, permissions);
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = path;
+}
+
 fn replace_file(tmp: &Path, path: &Path) -> io::Result<()> {
-    match fs::rename(tmp, path) {
+    match rename_with_retry(tmp, path) {
         Ok(()) => Ok(()),
         Err(rename_error) => {
             if fs::symlink_metadata(path).is_err() {
                 return Err(rename_error);
             }
+            clear_readonly_before_replace(path);
             let backup = unique_backup_sibling(path)?;
-            fs::rename(path, &backup)?;
-            match fs::rename(tmp, path) {
+            rename_with_retry(path, &backup)?;
+            match rename_with_retry(tmp, path) {
                 Ok(()) => {
                     let _ = fs::remove_file(&backup);
                     Ok(())
                 }
                 Err(replace_error) => {
-                    let restored = fs::rename(&backup, path);
+                    let restored = rename_with_retry(&backup, path);
                     if restored.is_err() {
                         return Err(io::Error::new(
                             replace_error.kind(),

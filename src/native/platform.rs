@@ -13,6 +13,11 @@ pub fn module() -> Result<Module, ContextError> {
     let mut m = Module::with_crate_item("sigilnest", ["platform"])?;
     m.function("java_candidates", java_candidates).build()?;
     m.function("path_separator", path_separator).build()?;
+    m.function("os_name", os_name).build()?;
+    m.function("process_arch", process_arch).build()?;
+    m.function("native_arch", native_arch).build()?;
+    m.function("exe_suffix", exe_suffix).build()?;
+    m.function("standard_dir", standard_dir).build()?;
     m.function("now_unix", now_unix).build()?;
     m.function("random_uuid_v4", random_uuid_v4).build()?;
     m.function("env_var", env_var).build()?;
@@ -30,13 +35,154 @@ pub fn normalize_mc_os(os: &str) -> String {
 }
 
 pub fn normalize_mc_arch(arch: &str) -> String {
-    match arch {
+    match arch.to_ascii_lowercase().as_str() {
         "x86_64" | "amd64" | "x64" => "x86_64".to_string(),
         "x86" | "i386" | "i586" | "i686" => "x86".to_string(),
         "aarch64" | "arm64" => "arm64".to_string(),
         "arm" | "armv7" | "armv7l" => "arm32".to_string(),
         other => other.to_string(),
     }
+}
+
+pub fn os_name() -> String {
+    env::consts::OS.to_string()
+}
+
+pub fn process_arch() -> String {
+    normalize_mc_arch(env::consts::ARCH)
+}
+
+pub(crate) fn native_arch() -> String {
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(output) = Command::new("sysctl")
+            .args(["-in", "hw.optional.arm64"])
+            .output()
+        {
+            if output.status.success() && String::from_utf8_lossy(&output.stdout).trim() == "1" {
+                return "arm64".to_string();
+            }
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        for key in ["PROCESSOR_ARCHITEW6432", "PROCESSOR_ARCHITECTURE"] {
+            if let Ok(value) = env::var(key) {
+                let normalized = normalize_mc_arch(value.trim());
+                if !normalized.is_empty() {
+                    return normalized;
+                }
+            }
+        }
+    }
+    process_arch()
+}
+
+pub fn exe_suffix() -> String {
+    if cfg!(target_os = "windows") {
+        ".exe".to_string()
+    } else {
+        String::new()
+    }
+}
+
+fn non_empty_env_path(name: &str) -> Option<PathBuf> {
+    env::var_os(name)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
+fn home_dir() -> Option<PathBuf> {
+    non_empty_env_path("HOME").or_else(|| non_empty_env_path("USERPROFILE"))
+}
+
+fn os_config_base() -> Option<PathBuf> {
+    if cfg!(target_os = "windows") {
+        non_empty_env_path("APPDATA")
+            .or_else(|| home_dir().map(|home| home.join("AppData").join("Roaming")))
+    } else if cfg!(target_os = "macos") {
+        home_dir().map(|home| home.join("Library").join("Application Support"))
+    } else {
+        non_empty_env_path("XDG_CONFIG_HOME")
+            .or_else(|| home_dir().map(|home| home.join(".config")))
+    }
+}
+
+fn os_cache_base() -> Option<PathBuf> {
+    if cfg!(target_os = "windows") {
+        non_empty_env_path("LOCALAPPDATA")
+            .or_else(|| home_dir().map(|home| home.join("AppData").join("Local")))
+    } else if cfg!(target_os = "macos") {
+        home_dir().map(|home| home.join("Library").join("Caches"))
+    } else {
+        non_empty_env_path("XDG_CACHE_HOME").or_else(|| home_dir().map(|home| home.join(".cache")))
+    }
+}
+
+fn app_dir_name() -> &'static str {
+    if cfg!(target_os = "windows") || cfg!(target_os = "macos") {
+        "SigilNest"
+    } else {
+        "sigilnest"
+    }
+}
+
+pub(crate) fn default_data_dirs() -> (PathBuf, PathBuf) {
+    let (new_name, legacy_name) = if cfg!(target_os = "windows") || cfg!(target_os = "macos") {
+        ("SigilNest", "Glyph")
+    } else {
+        ("sigilnest", "glyph")
+    };
+    let base = if cfg!(target_os = "windows") {
+        non_empty_env_path("APPDATA")
+            .or_else(|| home_dir().map(|home| home.join("AppData").join("Roaming")))
+    } else if cfg!(target_os = "macos") {
+        home_dir().map(|home| home.join("Library").join("Application Support"))
+    } else {
+        non_empty_env_path("XDG_DATA_HOME")
+            .or_else(|| home_dir().map(|home| home.join(".local").join("share")))
+    };
+    if let Some(base) = base {
+        return (base.join(new_name), base.join(legacy_name));
+    }
+    let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    (
+        cwd.join(format!("{}-data", new_name)),
+        cwd.join(format!("{}-data", legacy_name)),
+    )
+}
+
+pub fn standard_dir(kind: &str) -> std::io::Result<String> {
+    let path = match kind {
+        "data" => default_data_dirs().0,
+        "legacy_data" => default_data_dirs().1,
+        "config" => match os_config_base() {
+            Some(base) => base.join(app_dir_name()),
+            None => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "could not determine the platform configuration directory",
+                ))
+            }
+        },
+        "cache" => match os_cache_base() {
+            Some(base) => base.join(app_dir_name()),
+            None => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "could not determine the platform cache directory",
+                ))
+            }
+        },
+        "temp" => env::temp_dir(),
+        _ => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "standard directory kind must be data, legacy_data, config, cache, or temp",
+            ))
+        }
+    };
+    Ok(path.to_string_lossy().into_owned())
 }
 
 pub fn detect_os_version() -> String {
@@ -59,10 +205,14 @@ pub fn detect_os_version() -> String {
     }
 
     if cfg!(target_os = "windows") {
-        if let Ok(output) = std::process::Command::new("cmd")
-            .args(["/C", "ver"])
-            .output()
+        let mut command = std::process::Command::new("cmd");
+        command.args(["/C", "ver"]);
+        #[cfg(target_os = "windows")]
         {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x08000000);
+        }
+        if let Ok(output) = command.output() {
             let text = String::from_utf8_lossy(&output.stdout);
             let mut version = String::new();
             let mut started = false;
@@ -117,7 +267,7 @@ fn java_candidates() -> Vec<String> {
 }
 
 fn platform_java_roots() -> Vec<PathBuf> {
-    let home = env::var_os("HOME").map(PathBuf::from);
+    let home = home_dir();
     let mut roots = Vec::new();
 
     if cfg!(target_os = "linux") {
@@ -153,6 +303,10 @@ fn platform_java_roots() -> Vec<PathBuf> {
                 home.join(".jdks"),
             ]);
         }
+        #[cfg(target_os = "macos")]
+        {
+            roots.extend(macos_java_home_roots());
+        }
     } else if cfg!(target_os = "windows") {
         for env_name in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"] {
             if let Some(base) = env::var_os(env_name) {
@@ -177,8 +331,69 @@ fn platform_java_roots() -> Vec<PathBuf> {
                 home.join("scoop/apps"),
             ]);
         }
+        #[cfg(target_os = "windows")]
+        {
+            roots.extend(windows_registry_java_roots());
+        }
     }
 
+    roots
+}
+
+#[cfg(target_os = "macos")]
+fn macos_java_home_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Ok(output) = Command::new("/usr/libexec/java_home").arg("-V").output() {
+        let combined = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        for token in combined.split_whitespace() {
+            if token.starts_with('/') {
+                let path = PathBuf::from(token);
+                if path.is_dir() && !roots.contains(&path) {
+                    roots.push(path);
+                }
+            }
+        }
+    }
+    roots
+}
+
+#[cfg(target_os = "windows")]
+fn windows_registry_java_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    let keys = [
+        r"HKLM\SOFTWARE\JavaSoft\JDK",
+        r"HKLM\SOFTWARE\JavaSoft\Java Development Kit",
+        r"HKLM\SOFTWARE\JavaSoft\Java Runtime Environment",
+        r"HKLM\SOFTWARE\Eclipse Adoptium\JDK",
+        r"HKLM\SOFTWARE\Eclipse Foundation\JDK",
+    ];
+    for key in keys {
+        let mut command = Command::new("reg");
+        command.args(["query", key, "/s", "/v", "JavaHome"]);
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+        let Ok(output) = command.output() else {
+            continue;
+        };
+        if !output.status.success() {
+            continue;
+        }
+        for line in String::from_utf8_lossy(&output.stdout).lines() {
+            if let Some(index) = line.find("REG_SZ") {
+                let value = line[index + "REG_SZ".len()..].trim();
+                if !value.is_empty() {
+                    let path = PathBuf::from(value);
+                    if path.is_dir() && !roots.contains(&path) {
+                        roots.push(path);
+                    }
+                }
+            }
+        }
+    }
     roots
 }
 
@@ -278,6 +493,25 @@ fn executable_path() -> std::io::Result<String> {
     env::current_exe().map(|path| path.to_string_lossy().into_owned())
 }
 
+fn spawn_opener(program: &str, args: &[&str]) -> std::io::Result<()> {
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
+    let mut child = command.spawn()?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
 pub(crate) fn open_http_url(url: &str) -> std::io::Result<()> {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return Err(std::io::Error::new(
@@ -291,6 +525,9 @@ pub(crate) fn open_http_url(url: &str) -> std::io::Result<()> {
             "open URL must contain no control characters",
         ));
     }
+    if cfg!(target_os = "windows") {
+        return spawn_opener("rundll32", &["url.dll,FileProtocolHandler", url]);
+    }
     open_path(url)
 }
 
@@ -301,23 +538,14 @@ fn open_path(path: &str) -> std::io::Result<()> {
             "open path must be non-empty and contain no control characters",
         ));
     }
-    let (program, arg) = if cfg!(target_os = "macos") {
-        ("open", path)
+    let program = if cfg!(target_os = "macos") {
+        "open"
     } else if cfg!(target_os = "windows") {
-        ("explorer", path)
+        "explorer"
     } else {
-        ("xdg-open", path)
+        "xdg-open"
     };
-    let mut child = Command::new(program)
-        .arg(arg)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
-    std::thread::spawn(move || {
-        let _ = child.wait();
-    });
-    Ok(())
+    spawn_opener(program, &[path])
 }
 
 #[cfg(test)]
@@ -329,8 +557,26 @@ mod tests {
         assert_eq!(normalize_mc_os("macos"), "osx");
         assert_eq!(normalize_mc_os("linux"), "linux");
         assert_eq!(normalize_mc_arch("aarch64"), "arm64");
+        assert_eq!(normalize_mc_arch("ARM64"), "arm64");
+        assert_eq!(normalize_mc_arch("AMD64"), "x86_64");
         assert_eq!(normalize_mc_arch("x86_64"), "x86_64");
         assert_eq!(normalize_mc_arch("x86"), "x86");
+        assert_eq!(os_name(), env::consts::OS);
+        assert!(["x86_64", "arm64", "x86", "arm32"].contains(&process_arch().as_str()));
+        assert!(["x86_64", "arm64", "x86", "arm32"].contains(&native_arch().as_str()));
+        assert_eq!(exe_suffix(), if cfg!(windows) { ".exe" } else { "" });
+    }
+
+    #[test]
+    fn standard_directories_are_non_empty_and_kind_validated() {
+        for kind in ["data", "legacy_data", "config", "cache", "temp"] {
+            let value = standard_dir(kind).unwrap_or_else(|error| {
+                panic!("standard_dir({kind}) failed: {error}");
+            });
+            assert!(!value.is_empty());
+        }
+        let error = standard_dir("unknown").unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
     }
 
     #[test]

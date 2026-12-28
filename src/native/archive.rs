@@ -39,6 +39,7 @@ fn extract_zip(
     fs::create_dir_all(&destination)?;
     let mut extracted: i64 = 0;
     let mut total_size: u64 = 0;
+    let mut seen_fold: HashSet<String> = HashSet::new();
 
     for index in 0..archive.len() {
         let mut entry = archive
@@ -63,6 +64,12 @@ fn extract_zip(
 
         if clean.as_os_str().is_empty() {
             continue;
+        }
+        if !seen_fold.insert(portable_collision_key(&clean)) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("duplicate or case-colliding path in archive: {raw_name}"),
+            ));
         }
 
         let normalized = clean.to_string_lossy().replace('\\', "/");
@@ -143,8 +150,9 @@ fn read_zip_text(archive_path: &str, entry_name: &str, max_bytes: i64) -> io::Re
             format!("archive has too many entries: {}", archive.len()),
         ));
     }
+    let normalized = safe.to_string_lossy().replace('\\', "/");
     let mut entry = archive
-        .by_name(&safe.to_string_lossy())
+        .by_name(&normalized)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
     if entry.is_symlink() {
         return Err(io::Error::new(
@@ -193,7 +201,7 @@ fn extract_tar_gz(
     let mut extracted: i64 = 0;
     let mut total_size: u64 = 0;
     let mut entry_count: usize = 0;
-    let mut seen: HashSet<PathBuf> = HashSet::new();
+    let mut seen: HashSet<String> = HashSet::new();
     let mut pending_links: Vec<(PathBuf, String)> = Vec::new();
 
     for next in entries {
@@ -224,10 +232,10 @@ fn extract_tar_gz(
         if clean.as_os_str().is_empty() {
             continue;
         }
-        if !seen.insert(clean.clone()) {
+        if !seen.insert(portable_collision_key(&clean)) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                format!("duplicate path in archive: {raw_name}"),
+                format!("duplicate or case-colliding path in archive: {raw_name}"),
             ));
         }
 
@@ -488,11 +496,17 @@ fn is_windows_unsafe_component(component: &str) -> bool {
         .next()
         .unwrap_or(component)
         .to_ascii_uppercase();
-    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || (stem.len() == 4
-            && (stem.starts_with("COM") || stem.starts_with("LPT"))
-            && stem.as_bytes()[3].is_ascii_digit()
-            && stem.as_bytes()[3] != b'0')
+    matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$" | "CLOCK$"
+    ) || (stem.len() == 4
+        && (stem.starts_with("COM") || stem.starts_with("LPT"))
+        && stem.as_bytes()[3].is_ascii_digit()
+        && stem.as_bytes()[3] != b'0')
+}
+
+fn portable_collision_key(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/").to_lowercase()
 }
 
 #[cfg(test)]
@@ -530,8 +544,36 @@ mod tests {
         assert!(safe_relative_path("a/b\0c").is_none());
         assert!(safe_relative_path("CON").is_none());
         assert!(safe_relative_path("nested/aux.txt").is_none());
+        assert!(safe_relative_path("CONIN$").is_none());
         assert!(safe_relative_path("trailing.").is_none());
         assert!(safe_relative_path("trailing ").is_none());
+        assert_eq!(
+            portable_collision_key(Path::new("Textures/Stone.png")),
+            portable_collision_key(Path::new("textures/stone.PNG"))
+        );
+    }
+
+    #[test]
+    fn rejects_case_colliding_entries() {
+        let root =
+            std::env::temp_dir().join(format!("sigilnest-archive-case-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let archive_path = root.join("case.zip");
+        fs::write(
+            &archive_path,
+            build_zip(&[("Textures/stone.png", b"a"), ("textures/STONE.PNG", b"b")]),
+        )
+        .unwrap();
+        let out = root.join("out");
+        let error = extract_zip(
+            &archive_path.to_string_lossy(),
+            &out.to_string_lossy(),
+            Vec::new(),
+        )
+        .expect_err("case-colliding entries must be rejected");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

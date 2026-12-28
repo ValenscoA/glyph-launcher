@@ -26,56 +26,9 @@ fn non_empty_env(name: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-fn fallback_default_dirs() -> (PathBuf, PathBuf) {
-    let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    (cwd.join("sigilnest-data"), cwd.join("glyph-data"))
-}
-
-fn platform_default_dirs() -> (PathBuf, PathBuf) {
-    if cfg!(target_os = "windows") {
-        let base = env::var_os("APPDATA")
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
-            .or_else(|| {
-                env::var_os("USERPROFILE")
-                    .filter(|value| !value.is_empty())
-                    .map(|home| PathBuf::from(home).join("AppData").join("Roaming"))
-            });
-        return match base {
-            Some(base) => (base.join("SigilNest"), base.join("Glyph")),
-            None => fallback_default_dirs(),
-        };
-    }
-    if cfg!(target_os = "macos") {
-        let base = env::var_os("HOME")
-            .filter(|value| !value.is_empty())
-            .map(|home| {
-                PathBuf::from(home)
-                    .join("Library")
-                    .join("Application Support")
-            });
-        return match base {
-            Some(base) => (base.join("SigilNest"), base.join("Glyph")),
-            None => fallback_default_dirs(),
-        };
-    }
-    let base = env::var_os("XDG_DATA_HOME")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            env::var_os("HOME")
-                .filter(|value| !value.is_empty())
-                .map(|home| PathBuf::from(home).join(".local").join("share"))
-        });
-    match base {
-        Some(base) => (base.join("sigilnest"), base.join("glyph")),
-        None => fallback_default_dirs(),
-    }
-}
-
 /// New default data directory without env overrides or migration side effects.
 pub(crate) fn default_new_data_dir() -> PathBuf {
-    platform_default_dirs().0
+    crate::native::platform::default_data_dirs().0
 }
 
 /// Resolves the default data directory, migrating the known legacy default
@@ -88,7 +41,7 @@ pub(crate) fn resolve_default_data_dir() -> Result<PathBuf> {
     if let Some(path) = non_empty_env("GLYPH_DATA_DIR") {
         return Ok(path);
     }
-    let (new_dir, legacy_dir) = platform_default_dirs();
+    let (new_dir, legacy_dir) = crate::native::platform::default_data_dirs();
     if fs::symlink_metadata(&new_dir).is_ok() {
         return Ok(new_dir);
     }

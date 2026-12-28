@@ -25,9 +25,16 @@ fn build_command(
     args: Vec<String>,
     cwd: Option<String>,
     env: Vec<String>,
+    hide_window: bool,
 ) -> io::Result<tokio::process::Command> {
     let mut command = tokio::process::Command::new(program);
     command.args(args);
+    #[cfg(target_os = "windows")]
+    if hide_window {
+        command.creation_flags(0x08000000);
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = hide_window;
     if let Some(cwd) = cwd {
         if !cwd.is_empty() {
             command.current_dir(cwd);
@@ -87,7 +94,7 @@ async fn run_captured(
     env: Vec<String>,
     timeout_secs: i64,
 ) -> io::Result<(i64, bool, String, String)> {
-    let mut command = build_command(program, args, cwd, env)?;
+    let mut command = build_command(program, args, cwd, env, true)?;
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -317,7 +324,7 @@ where
         ))),
         None => None,
     };
-    let mut command = build_command(program, args, cwd, env)?;
+    let mut command = build_command(program, args, cwd, env, true)?;
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -381,7 +388,7 @@ async fn run_inherited(
     cwd: Option<String>,
     env: Vec<String>,
 ) -> io::Result<i64> {
-    let mut command = build_command(program, args, cwd, env)?;
+    let mut command = build_command(program, args, cwd, env, false)?;
     command
         .stdin(Stdio::inherit())
         .stdout(Stdio::inherit())
@@ -395,17 +402,21 @@ async fn run_inherited(
 mod tests {
     use super::*;
 
+    fn helper() -> String {
+        env!("SIGILNEST_TEST_HELPER").to_string()
+    }
+
     #[tokio::test]
     async fn captures_output_and_exit_code() {
         let (code, success, stdout, _stderr) = run_captured(
-            "sh".to_string(),
-            vec!["-c".to_string(), "printf sigilnest".to_string()],
-            None,
+            helper(),
             Vec::new(),
+            None,
+            vec!["SIGILNEST_TEST_STDOUT=sigilnest".to_string()],
             10,
         )
         .await
-        .expect("spawn sh");
+        .expect("spawn portable helper");
         assert_eq!(code, 0);
         assert!(success);
         assert_eq!(stdout, "sigilnest");
@@ -414,8 +425,8 @@ mod tests {
     #[tokio::test]
     async fn rejects_malformed_environment_entries() {
         let error = run_captured(
-            "sh".to_string(),
-            vec!["-c".to_string(), "true".to_string()],
+            helper(),
+            Vec::new(),
             None,
             vec!["NOT_A_PAIR".to_string()],
             10,
@@ -429,10 +440,10 @@ mod tests {
     async fn times_out_long_running_processes() {
         let started = std::time::Instant::now();
         let error = run_captured(
-            "sh".to_string(),
-            vec!["-c".to_string(), "sleep 5".to_string()],
-            None,
+            helper(),
             Vec::new(),
+            None,
+            vec!["SIGILNEST_TEST_SLEEP_MS=5000".to_string()],
             1,
         )
         .await
@@ -445,10 +456,10 @@ mod tests {
     async fn stream_timeout_option_terminates_process() {
         let started = std::time::Instant::now();
         let error = run_streaming(
-            "sh".to_string(),
-            vec!["-c".to_string(), "sleep 5".to_string()],
-            None,
+            helper(),
             Vec::new(),
+            None,
+            vec!["SIGILNEST_TEST_SLEEP_MS=5000".to_string()],
             vec!["timeout_secs=1".to_string()],
         )
         .await
@@ -465,13 +476,13 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let log_path = root.join("latest.log");
         let code = run_streaming(
-            "sh".to_string(),
-            vec![
-                "-c".to_string(),
-                "printf 'hello secret-token\\n'; printf 'oops secret-token\\n' >&2".to_string(),
-            ],
-            None,
+            helper(),
             Vec::new(),
+            None,
+            vec![
+                "SIGILNEST_TEST_STDOUT=hello secret-token\n".to_string(),
+                "SIGILNEST_TEST_STDERR=oops secret-token\n".to_string(),
+            ],
             vec![
                 format!("log={}", log_path.display()),
                 "redact=secret-token".to_string(),
@@ -500,10 +511,10 @@ mod tests {
         });
         let started = Instant::now();
         let error = run_streaming_with_cancel(
-            "sh".to_string(),
-            vec!["-c".to_string(), "sleep 10".to_string()],
-            None,
+            helper(),
             Vec::new(),
+            None,
+            vec!["SIGILNEST_TEST_SLEEP_MS=10000".to_string()],
             Vec::new(),
             move || cancelled.load(Ordering::SeqCst),
         )
@@ -517,7 +528,7 @@ mod tests {
     #[tokio::test]
     async fn rejects_invalid_stream_options() {
         let error = run_streaming(
-            "sh".to_string(),
+            helper(),
             Vec::new(),
             None,
             Vec::new(),
@@ -531,13 +542,10 @@ mod tests {
     #[tokio::test]
     async fn rejects_oversized_captured_output() {
         let error = run_captured(
-            "sh".to_string(),
-            vec![
-                "-c".to_string(),
-                "head -c 200000 /dev/zero | tr '\\0' x".to_string(),
-            ],
-            None,
+            helper(),
             Vec::new(),
+            None,
+            vec!["SIGILNEST_TEST_STDOUT_BYTES=200000".to_string()],
             10,
         )
         .await

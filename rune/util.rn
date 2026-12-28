@@ -100,12 +100,18 @@ pub fn push_unique(items, value) {
 }
 
 pub fn validate_id(value, label) {
-    if value == "" || value == "." || value == ".." {
+    if value == "" || value == "." || value == ".." || value.ends_with(".") {
         return Err(`invalid ${label} '${value}'`);
     }
     let valid = sigilnest::util::regex_is_match("^[A-Za-z0-9._-]+$", value)?;
     if !valid {
         return Err(`invalid ${label} '${value}'`);
+    }
+    let parts = value.split(".").collect::<Vec>();
+    let stem = parts[0].to_uppercase();
+    let reserved = sigilnest::util::regex_is_match("^(CON|PRN|AUX|NUL|CONIN\\$|CONOUT\\$|CLOCK\\$|COM[1-9]|LPT[1-9])$", stem)?;
+    if reserved {
+        return Err(`invalid ${label} '${value}': reserved on Windows`);
     }
     Ok(value)
 }
