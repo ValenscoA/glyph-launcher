@@ -286,6 +286,40 @@ Decision: Slint `1.19.1` is implemented as the M3 native GUI (`ui/main.slint`, `
 - **Network boundary design:** offline mode is enforced by a shared native guard (`sigilnest::net::{set_offline_mode,offline_mode}`, checked before client/temp-file creation in request/download/cache paths) plus Rune workflow guards with actionable messages. Cached manifest/version metadata, SHA-256-verified loader profiles, local Java discovery, and cached avatar files remain usable. Scope excludes OS-level isolation of Minecraft, mods, and third-party loader processors.
 - **Limitations confirmed:** live Microsoft authentication/authenticated startup remain pending M2; Windows/macOS offline paths, local custom skins, and OS-level network isolation are unverified/not claimed.
 
+## 7.9 M4.3.1 offline gameplay verification findings (2026-12-28)
+
+- **NeoForge client jar module resolution:** inspected live NeoForge `21.1.269`
+  profile JVM argument `-DignoreList=client-extra,${version_name}.jar` and its
+  failure `ResolutionException: Modules client and minecraft export package
+  com.mojang.blaze3d.systems to module mixinextras.neoforge`. SigilNest stores
+  Mojang's client jar as `versions/<id>/client.jar`, while the profile's
+  ignoreList names `${version_name}.jar`; the unignored `client.jar` became the
+  duplicate `client` module. `rune/launch.rn::ensure_client_jar_ignored`
+  appends the actual client jar basename to any `-DignoreList` JVM argument;
+  live NeoForge launch was retested to its main menu. No client jar layout
+  migration was needed, preserving existing installed data.
+- **Actual offline Minecraft startup:** a local account (`Steve`, deterministic
+  UUID `5627dd98e6be3c21b8a8e92344183641`) launched Vanilla 1.7.10/1.12.2/
+  1.20.4/1.21.1/26.4.1 and Fabric/Quilt/Forge/NeoForge 1.21.1 to the main
+  menu with official files. Legacy 1.7.10/1.12.2 and modern 1.20.4/1.21.1
+  accepted `--userType offline`; official metadata for these versions does not
+  consume `${auth_session}`. Vanilla 26.4.1 completed create/load/save/clean
+  exit/reopen/save/clean exit in isolated single-player worlds.
+- **Headless display finding:** Minecraft 26.4.1 crashed in Vulkan swapchain
+  format negotiation under headless Sway with the pixman renderer
+  (`Could not find compatible swapchain format`); the same isolated compositor
+  with the Vulkan renderer and Xwayland rendered the game and completed the
+  world lifecycle. This is a test-display limitation, not a launch-plan defect.
+- **Offline network boundary observation:** actual game/loader processes made
+  their own network requests during startup (Minecraft user attributes/Realms
+  checks, Forge version check). SigilNest launcher offline plan/readiness/launch
+  and fixture-server tests initiate no network; offline mode does not claim
+  OS-level isolation of game/mod sockets.
+- **Account regressions:** removing a non-active account previously reassigned
+  active incorrectly; fixed in `rune/accounts.rn`. Offline account
+  normalization strips forged ownership/xuid/client-id fields; local metadata
+  remains non-secret, operator-writable data and never authenticates online.
+
 ## 8. Primary sources
 
 - Rune repository at tag `0.14.2` (commit `971350fde49f3ee8ee05f0e8f4416919f298738c`):

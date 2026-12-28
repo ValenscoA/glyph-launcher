@@ -277,19 +277,146 @@ headless Slint tests added with M4.3:
   runtime; live Hyprland desktop untouched; headless Sway exposes no input
   devices, so dialog actions are covered by the headless Slint smoke test).
 
-Still unverified/blocked after M4.3 implementation:
+## M4.3.1 verification and reliability (2026-12-28, Linux x86_64)
+
+M4.3.1 verified the implemented M4.3 behavior rather than assuming launch
+planning implied startup. Verification used isolated data under `/tmp`
+(`/tmp/m431-live`), official Mojang/loader metadata, legitimate installed game
+files, and an isolated headless Sway compositor with Xwayland. No
+`.minecraft`/PrismLauncher files or worlds were modified, no user credentials
+were read or used, and no game authentication library was modified.
+
+### Account verification
+
+Automated Rune/CLI tests and live isolated CLI runs checked:
+
+- Multiple local accounts created sequentially, selected by name, stable
+  `account_id`, and player UUID, and persisted across separate process starts.
+- Rename updates the deterministic player UUID while preserving `account_id`,
+  active selection, and existing world files; remove does not delete worlds.
+- Legacy schema-1 accounts migrate on save to schema 2 with Microsoft type and
+  stable id, while local accounts remain typed `offline` and keyring-free.
+- With `SIGILNEST_KEYRING_TEST_DIR` pointed at a non-directory file, local
+  account create/select/rename/remove/list/info all succeed without touching
+  the keyring; Microsoft removal fails cleanly and preserves both metadata and
+  the blocker when credential cleanup is unavailable.
+- Removing a non-active local account preserves the active account
+  (**regression fixed**: previously removal could reassign active to the first
+  remaining account; covered by a Rune self-test and CLI regression).
+- Offline records cannot store forged ownership/identity fields: normalization
+  forces `owned_minecraft=false`, empty `xuid`/`client_id`, `user_type=offline`,
+  and rejects UUID/stable-id mismatch. Local metadata remains operator-writable
+  non-secret data and never authenticates online connections or grants server
+  authorization.
+
+### Network verification
+
+- Fixture servers with request counters confirmed zero requests for local
+  account operations, account selection, offline plan/launch, cached Microsoft
+  offline launch (also zero auth refresh calls), and blocked commands under
+  `offline_mode=true` (`manifest --refresh`, `versions --refresh`, `login`,
+  `java install`, `loader list`, `install`).
+- A Linux network-namespace regression (`unshare -Urn`) ran offline account
+  creation/list, readiness, offline plan, offline launch with a fake JDK, and
+  `prepare-offline` from existing cached fixture resources successfully with
+  no network interface. Live `instance offline-ready` checks for all nine
+  targets below also passed inside `unshare -Urn`.
+- Actual Minecraft/loader processes performed their own network activity
+  (user-properties 401, Realms availability, Forge version check) while the
+  launcher had initiated no network traffic. That is game/mod traffic, outside
+  SigilNest's launcher network boundary; offline mode does not sandbox game or
+  mod sockets.
+
+### Compatibility matrix
+
+Status values distinguish implementation, fixture coverage, live execution,
+failed→fixed regressions, and unverified behavior. All live installs below
+were isolated `/tmp/m431-live` data using official Mojang/loader metadata;
+Java 8/17 were managed installations in that isolated data dir, Java 21/25 were
+system runtimes.
+
+| Target | Installed / verified | Offline plan + readiness | Actual startup / main menu | World lifecycle | Status |
+| --- | --- | --- | --- | --- | --- |
+| Vanilla 1.7.10 | Live install: 34 base files, 674 assets | Live plan/readiness; Java 8 | Window + main menu reached; `--userType offline` accepted; log shows session `token:0:<uuid>` | World not run | Live-tested startup; legacy flags compatible |
+| Vanilla 1.12.2 | Live install: 37 base files, 1,290 assets | Live plan/readiness; Java 8 | Window + main menu reached with `--userType offline` | World not run | Live-tested startup |
+| Vanilla 1.20.4 | Live install: 55 base files, 3,790 assets | Live plan/readiness; Java 17 | Window + main menu reached with `--userType offline` | World not run | Live-tested startup |
+| Vanilla 1.21.1 | Live install: 59 base files, 3,890 assets | Live plan/readiness; Java 21 | Window + main menu reached with `--userType offline` | World not run | Live-tested startup |
+| Vanilla 26.4.1 | Live install: 70 base files, 5,404 assets | Live plan/readiness; Java 25 | Window + main menu reached (no `--userType` placeholder in 26.4.1 metadata) | **Full lifecycle:** created/loaded isolated New World, saved chunks, clean Quit (exit 0, `Stopping!`), reopened in a new process, saved/quit exit 0 again | Live-tested full gameplay; headless environment required Vulkan Sway + Xwayland (default pixman headless failed Vulkan swapchain format before main menu; normal desktop display not implicated) |
+| Fabric 0.20.1 on 1.21.1 | Live install; `verify` 3,958/3,958 | Live plan/readiness; Java 21 | Window + main menu (`1.21.1/Fabric (Modded)`) | World not run | Live-tested startup |
+| Quilt 0.30.2 on 1.21.1 | Live install; `verify` 3,961/3,961 | Live plan/readiness; Java 21 | Window + main menu (`Quilt Loader 0.30.2 (Modded)`) | World not run | Live-tested startup |
+| Forge 1.21.1-52.1.22 | Live install; `verify` 3,990/3,990 | Live plan/readiness; Java 21 | Window + main menu (`Forge 52.1.22 (2 mods loaded)`) | World not run | Live-tested startup |
+| NeoForge 21.1.269 on 1.21.1 | Live install; `verify` 3,986/3,986 | Live plan/readiness; Java 21 | **Failed→fixed:** initial launch failed module resolution (`Modules client and minecraft export package com.mojang.blaze3d.systems to module mixinextras.neoforge`) because NeoForge's `-DignoreList=client-extra,${version_name}.jar` did not match SigilNest's `client.jar`; after fix, retested to main menu (`NeoForge 21.1.269 (2 mods)`) | World not run | **Regression fixed and live retested** |
+
+Actual game evidence for 26.4.1 (redacted detached logs in `/tmp/m431-live`,
+screenshots under `/tmp/sigilnest-m431-game-shots/`):
+
+1. Launch plan generated (offline mode, redacted token, local account).
+2. Java 25 process started.
+3. Minecraft 26.4.1 window created via Sway-managed Xwayland.
+4. Main menu reached (`26.4.1-main-menu.png`).
+5. Isolated single-player world created and loaded; server log
+   `Steve joined the game` (`26.4.1-world-loaded.png`).
+6. Save and Quit saved chunks/level data (`26.4.1-saved-to-title.png`,
+   `level.dat` updated).
+7. Quit Game cleanly exited (`Stopping!`, SigilNest reported
+   `Minecraft process exited with code 0`).
+8. Relaunched game, world listed with saved timestamp, selected and played
+   (`Steve logged in`, `26.4.1-world-reopened.png`); saved and exited cleanly
+   again.
+
+The 26.4.1 test exposed an environment requirement in headless Sway: the
+default pixman renderer yielded a Vulkan swapchain-format crash during client
+init; switching the isolated compositor to its Vulkan renderer and Xwayland
+made the client render and complete the full lifecycle. This is an
+environment/compositor limitation, not a SigilNest launch-argument failure.
+
+### Regression fixes
+
+- `rune/accounts.rn::remove_account`: only reassign `active` when the active
+  account was removed or is no longer present; removing a non-active account
+  now preserves the active account. Regression tests in Rune self-tests and
+  `tests/cli.rs`.
+- `rune/launch.rn::ensure_client_jar_ignored`: appends SigilNest's actual
+  client jar filename to any loader-provided `-DignoreList` JVM argument (if
+  absent), preserving loader argument policy while matching the installed
+  `versions/<id>/client.jar` layout. Regression tests in Rune self-tests; live
+  NeoForge startup retested.
+- Offline account normalization now explicitly strips forged ownership/xuid/
+  client-id metadata; regression covered in Rune self-tests.
+- No authentication bypass, modified game auth library, or new Microsoft
+  credential path was introduced.
+
+### M4.3.1 quality gates and measurement
+
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
+  `cargo test`, `cargo check --release`, `cargo build --release`,
+  `cargo run -- self-test`: pass.
+- Test counts: **59 Rust unit tests**, **29 CLI integration tests**, **213
+  Rune self-test checks**.
+- Production code measurement (same M4.2.1 methodology: `rune/*.rn` excluding
+  `rune/selftest.rn`; `src/*.rs` + `src/native/*.rs` excluding
+  `#[cfg(test)]`-gated items/modules): raw **12,439 Rune** vs **6,492 Rust**
+  (ratio **1.92 : 1**, Rune 65.7%, Rust 34.3%); nonblank/noncomment **11,876
+  Rune** vs **6,099 Rust** (ratio **1.95 : 1**, Rune 66.1%, Rust 33.9%).
+  Test-only raw: 769 Rune self-test, 2,435 Rust unit-test, 5,589 CLI
+  integration.
+
+Remaining unverified/blocked after M4.3.1:
 
 - Live Microsoft authentication and real authenticated Minecraft startup
   remain M2-gated manual checks (no live credentials were used); offline tests
-  use local fixtures and mock auth servers.
+  use local fixtures, mock auth servers, and local offline accounts.
 - Windows/macOS managed Java/loader offline paths and real OS keyring migration
   remain unverified (Linux x86_64 fixture/target only).
-- Minecraft's own behavior with `--userType offline` for all game versions,
-  online-mode server rejection, and Realms behavior were not live-tested;
-  upstream PrismLauncher behavior and Java UUID vectors were verified from
-  source/tools, and SigilNest launch arguments were fixture-tested.
+- Minecraft's own online-mode server rejection and Realms behavior were not
+  live-tested; local single-player world create/load/save/reopen was live-tested
+  on 26.4.1, and main menus were reached on all nine compatibility targets.
+  The isolated headless verification did not exercise online multiplayer.
+- World lifecycle beyond main menu was not run for 1.7.10/1.12.2/1.20.4/1.21.1
+  or the four loader targets; only 26.4.1 completed create/load/save/quit/reopen.
 - Local custom skin/avatar selection and local capes are not implemented;
   local accounts use original fallback avatar art.
 - OS-level network isolation is not claimed; launcher-controlled network
   operations are blocked at the shared native boundary and Rune workflow
-  guards.
+  guards. Actual Minecraft/loader network traffic observed during live startup
+  is separate from launcher traffic.
