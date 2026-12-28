@@ -640,9 +640,10 @@ fn export_locked(data_dir, name, destination) {
 }
 
 fn shortcut_extension(os) {
-    if os == "windows" {
+    let platform = shortcut_platform(os);
+    if platform == "windows" {
         "bat"
-    } else if os == "macos" {
+    } else if platform == "macos" {
         "command"
     } else {
         "desktop"
@@ -657,9 +658,17 @@ fn desktop_exec_arg(value) {
     quote_posix(value).replace("%", "%%")
 }
 
+fn shortcut_platform(os) {
+    if os == "osx" || os == "macos" {
+        return "macos";
+    }
+    os
+}
+
 pub fn create_shortcut(data_dir, name, destination, executable, os) {
     validate_name(name)?;
-    if os != "linux" && os != "macos" && os != "windows" {
+    let platform = shortcut_platform(os);
+    if platform != "linux" && platform != "macos" && platform != "windows" {
         return Err(`unsupported shortcut platform '${os}'`);
     }
     if executable == "" {
@@ -671,7 +680,7 @@ pub fn create_shortcut(data_dir, name, destination, executable, os) {
         }
     }
     let lock = acquire_lock(data_dir.clone(), name.clone())?;
-    let outcome = create_shortcut_locked(data_dir, name, destination, executable, os);
+    let outcome = create_shortcut_locked(data_dir, name, destination, executable, platform);
     let _ = release_lock(lock);
     outcome
 }

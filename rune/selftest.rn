@@ -641,6 +641,10 @@ pub fn run(data_dir) {
     check(counter, shortcut_text.contains("[Desktop Entry]") && shortcut_text.contains(" --data-dir "), "Linux shortcut desktop entry content")?;
     check(counter, is_err(instance::create_shortcut(root.clone(), "beta", shortcut_path.clone(), "/usr/bin/sigilnest-test", "linux")), "shortcut refuses existing destination")?;
     check(counter, is_err(instance::create_shortcut(root.clone(), "beta", "", "/usr/bin/sigilnest-test", "plan9")), "unsupported shortcut platform rejected")?;
+    let osx_shortcut_path = fs::join_path(root.clone(), "beta-osx.command");
+    let osx_shortcut = instance::create_shortcut(root.clone(), "beta", osx_shortcut_path.clone(), "/usr/bin/sigilnest-test", "osx")?;
+    let osx_shortcut_text = fs::read_to_string(osx_shortcut.clone())?;
+    check(counter, osx_shortcut == osx_shortcut_path && osx_shortcut_text.starts_with("#!/bin/sh") && osx_shortcut_text.contains(" --data-dir "), "macOS osx shortcut generated")?;
 
     // M2 authentication protocol parsing and error mapping
     check(counter, auth::form_body([("a", "b c")]) == "a=b%20c", "form body encoding")?;
