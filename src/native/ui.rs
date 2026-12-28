@@ -118,7 +118,9 @@ mod tests {
 
     #[test]
     fn reports_sink_activity() {
-        let _guard = UI_TEST_LOCK.lock().unwrap();
+        let _guard = UI_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let (tx, rx) = mpsc::channel();
         set_sink(tx);
         assert!(active());

@@ -447,7 +447,7 @@ mod tests {
     #[test]
     fn writes_and_overwrites_atomically() {
         let root = temp_root("write");
-        let target = root.join("nested/config.toml");
+        let target = root.join("nested").join("config.toml");
         write_string(&target.to_string_lossy(), "first").unwrap();
         assert_eq!(read_to_string(&target.to_string_lossy()).unwrap(), "first");
         assert_eq!(file_size(&target.to_string_lossy()).unwrap(), 5);

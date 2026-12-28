@@ -616,7 +616,7 @@ mod tests {
         } else {
             "java"
         };
-        let jdk = root.join("vendor/jdk-25");
+        let jdk = root.join("vendor").join("jdk-25");
         fs::create_dir_all(jdk.join("bin")).unwrap();
         fs::write(jdk.join("bin").join(exe), b"").unwrap();
         fs::create_dir_all(root.join("not-a-jdk")).unwrap();

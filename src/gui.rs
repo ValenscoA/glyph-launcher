@@ -3080,7 +3080,9 @@ mod tests {
 
     #[test]
     fn headless_gui_smoke_test() {
-        let _ui_guard = crate::native::ui::UI_TEST_LOCK.lock().unwrap();
+        let _ui_guard = crate::native::ui::UI_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         i_slint_backend_testing::init_no_event_loop();
         let temp = TestDir::new("smoke");
         let data_dir = temp.0.join("data");
@@ -3356,7 +3358,13 @@ mod tests {
         click_accessible(&app.ui, "Save Shortcut");
         wait_for_idle(&app);
         let shortcut_text = fs::read_to_string(&shortcut_path).unwrap();
-        assert!(shortcut_text.contains("[Desktop Entry]"));
+        if cfg!(windows) {
+            assert!(shortcut_text.contains("@echo off"), "{shortcut_text}");
+        } else if cfg!(target_os = "macos") {
+            assert!(shortcut_text.starts_with("#!/bin/sh"), "{shortcut_text}");
+        } else {
+            assert!(shortcut_text.contains("[Desktop Entry]"), "{shortcut_text}");
+        }
         assert!(!app.ui.get_shortcut_dialog_open());
 
         // Import the exported directory through the toolbar menu and dialog.
@@ -3510,7 +3518,8 @@ mod tests {
         click_accessible(&app.ui, "Use Global");
         wait_for_idle(&app);
         let config_text = fs::read_to_string(data_dir.join("config.toml")).unwrap();
-        assert!(config_text.contains(&fake_java_canonical.to_string_lossy().to_string()));
+        let fake_java_path = fake_java_canonical.to_string_lossy().to_string();
+        assert!(config_text.contains(&fake_java_path.replace('\\', "\\\\")));
 
         click_accessible(&app.ui, "Select Java 21 managed for global default");
         click_accessible(&app.ui, "Use Global");
@@ -3521,7 +3530,7 @@ mod tests {
             .into_owned();
         let config_text = fs::read_to_string(data_dir.join("config.toml")).unwrap();
         assert!(
-            config_text.contains(&managed_java_path),
+            config_text.contains(&managed_java_path.replace('\\', "\\\\")),
             "config: {config_text}"
         );
         click_accessible(&app.ui, "Repair Selected");
