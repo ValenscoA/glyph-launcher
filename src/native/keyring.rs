@@ -109,8 +109,22 @@ fn test_path(dir: &Path, service: &str, account: &str) -> PathBuf {
     dir.join(format!("{}.secret", hex_encode(&hasher.finalize())))
 }
 
+fn test_dir_ready(dir: &Path) -> io::Result<bool> {
+    match fs::metadata(dir) {
+        Ok(metadata) if metadata.is_dir() => Ok(true),
+        Ok(_) => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "keyring test directory is not a directory",
+        )),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 fn test_set(dir: &Path, service: &str, account: &str, secret: &str) -> io::Result<()> {
-    fs::create_dir_all(dir)?;
+    if !test_dir_ready(dir)? {
+        fs::create_dir_all(dir)?;
+    }
     let path = test_path(dir, service, account);
     fs::write(&path, secret.as_bytes())?;
     #[cfg(unix)]
@@ -124,6 +138,9 @@ fn test_set(dir: &Path, service: &str, account: &str, secret: &str) -> io::Resul
 }
 
 fn test_get(dir: &Path, service: &str, account: &str) -> io::Result<Option<String>> {
+    if !test_dir_ready(dir)? {
+        return Ok(None);
+    }
     let path = test_path(dir, service, account);
     match fs::read_to_string(path) {
         Ok(secret) => Ok(Some(secret)),
@@ -133,6 +150,9 @@ fn test_get(dir: &Path, service: &str, account: &str) -> io::Result<Option<Strin
 }
 
 fn test_delete(dir: &Path, service: &str, account: &str) -> io::Result<bool> {
+    if !test_dir_ready(dir)? {
+        return Ok(false);
+    }
     let path = test_path(dir, service, account);
     match fs::remove_file(path) {
         Ok(()) => Ok(true),
@@ -215,8 +235,21 @@ mod tests {
             assert_eq!(get_secret("sigilnest-test", "account:test")?, None);
             Ok(())
         })();
+        let blocked = std::env::temp_dir().join(format!(
+            "sigilnest-keyring-blocked-{}-{nonce}",
+            std::process::id()
+        ));
+        fs::write(&blocked, b"not a directory").unwrap();
+        env::set_var("SIGILNEST_KEYRING_TEST_DIR", &blocked);
+        let get_blocked = get_secret("sigilnest-test", "account:test");
+        let set_blocked = set_secret("sigilnest-test", "account:test", "secret");
+        let delete_blocked = delete_secret("sigilnest-test", "account:test");
         env::remove_var("SIGILNEST_KEYRING_TEST_DIR");
+        let _ = fs::remove_file(&blocked);
         let _ = fs::remove_dir_all(&dir);
         result.unwrap();
+        assert!(get_blocked.is_err());
+        assert!(set_blocked.is_err());
+        assert!(delete_blocked.is_err());
     }
 }

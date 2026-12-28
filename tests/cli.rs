@@ -105,6 +105,7 @@ impl Drop for FixtureServer {
 }
 
 fn handle_connection(mut stream: TcpStream, routes: &Arc<Mutex<HashMap<String, Vec<u8>>>>) {
+    let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let mut buffer = [0u8; 4096];
     let mut request = Vec::new();
@@ -1310,6 +1311,7 @@ fn handle_auth_connection(
     state: &Arc<Mutex<AuthMockState>>,
     base_url: &str,
 ) {
+    let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let mut request = Vec::new();
     let mut buffer = [0u8; 4096];
@@ -3630,8 +3632,8 @@ fn managed_java_runtime_install_repair_remove_and_auto_selection() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     let base = format!("http://{addr}");
-    let (mut routes, _) = build_fixture_with_java(&base, None, 27);
-    add_adoptium_fixture(&mut routes, &base, 27, false);
+    let (mut routes, _) = build_fixture_with_java(&base, None, 99);
+    add_adoptium_fixture(&mut routes, &base, 99, false);
     add_adoptium_fixture(&mut routes, &base, 22, false);
     add_adoptium_fixture(&mut routes, &base, 23, true);
     add_adoptium_fixture(&mut routes, &base, 24, false);
@@ -3645,43 +3647,43 @@ fn managed_java_runtime_install_repair_remove_and_auto_selection() {
         "bin/java"
     };
 
-    // No local/system runtime satisfies Java 27, so instance creation auto-installs Temurin 27.
+    // No local/system runtime satisfies Java 99, so instance creation auto-installs Temurin 99.
     let create = run_sigilnest(
         &data_dir,
         &jdk,
-        &["instance", "create", "auto27", "--version", "test-release"],
+        &["instance", "create", "auto99", "--version", "test-release"],
         &[],
     );
     assert_success(&create, "instance create with auto Java install");
-    let metadata_path = data_dir.join("instances/auto27/instance.json");
+    let metadata_path = data_dir.join("instances/auto99/instance.json");
     let metadata: Value =
         serde_json::from_str(&fs::read_to_string(&metadata_path).unwrap()).unwrap();
-    assert_eq!(metadata["java_major"], json!(27));
-    let managed_27_exe = data_dir.join("java/27").join(java_exe);
-    assert!(managed_27_exe.is_file());
-    let managed_27_canonical = fs::canonicalize(&managed_27_exe)
+    assert_eq!(metadata["java_major"], json!(99));
+    let managed_99_exe = data_dir.join("java/99").join(java_exe);
+    assert!(managed_99_exe.is_file());
+    let managed_99_canonical = fs::canonicalize(&managed_99_exe)
         .unwrap()
         .to_string_lossy()
         .into_owned();
-    assert_eq!(metadata["java_path"], json!(managed_27_canonical));
-    assert!(data_dir.join("java/27/.sigilnest-java.json").is_file());
-    assert!(data_dir.join("java/27/release").is_file());
+    assert_eq!(metadata["java_path"], json!(managed_99_canonical));
+    assert!(data_dir.join("java/99/.sigilnest-java.json").is_file());
+    assert!(data_dir.join("java/99/release").is_file());
 
     let list = run_sigilnest(&data_dir, &jdk, &["java"], &[]);
     assert_success(&list, "java list after auto install");
     let list_out = String::from_utf8_lossy(&list.stdout);
-    assert!(list_out.contains("Java 27"), "list: {list_out}");
+    assert!(list_out.contains("Java 99"), "list: {list_out}");
     assert!(list_out.contains("[managed]"), "list: {list_out}");
     fs::rename(
-        data_dir.join("java/27/.sigilnest-java.json"),
-        data_dir.join("java/27/.glyph-java.json"),
+        data_dir.join("java/99/.sigilnest-java.json"),
+        data_dir.join("java/99/.glyph-java.json"),
     )
     .unwrap();
     let legacy_list = run_sigilnest(&data_dir, &jdk, &["java"], &[]);
     assert_success(&legacy_list, "java list with legacy marker");
     let legacy_out = String::from_utf8_lossy(&legacy_list.stdout);
     assert!(
-        legacy_out.contains("Java 27") && legacy_out.contains("[managed]"),
+        legacy_out.contains("Java 99") && legacy_out.contains("[managed]"),
         "legacy marker should remain managed: {legacy_out}"
     );
     assert!(
@@ -3748,12 +3750,12 @@ fn managed_java_runtime_install_repair_remove_and_auto_selection() {
         "config: {config_text}"
     );
 
-    let remove_27 = run_sigilnest(&data_dir, &jdk, &["java", "remove", "27"], &[]);
-    assert_success(&remove_27, "java remove auto-installed runtime");
-    let remove_27_out = String::from_utf8_lossy(&remove_27.stdout);
+    let remove_99 = run_sigilnest(&data_dir, &jdk, &["java", "remove", "99"], &[]);
+    assert_success(&remove_99, "java remove auto-installed runtime");
+    let remove_99_out = String::from_utf8_lossy(&remove_99.stdout);
     assert!(
-        remove_27_out.contains("Cleared Java selection for 1 instance"),
-        "remove 27: {remove_27_out}"
+        remove_99_out.contains("Cleared Java selection for 1 instance"),
+        "remove 99: {remove_99_out}"
     );
     let metadata_after: Value =
         serde_json::from_str(&fs::read_to_string(&metadata_path).unwrap()).unwrap();
@@ -3805,12 +3807,16 @@ fn managed_java_runtime_install_repair_remove_and_auto_selection() {
     assert_eq!(gui_install_json["result"]["major"], json!(24));
     let managed_24_exe = data_dir.join("java/24").join(java_exe);
     assert!(managed_24_exe.is_file());
+    let managed_24_canonical = fs::canonicalize(&managed_24_exe)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
     let gui_remove = run_sigilnest(
         &data_dir,
         &jdk,
         &[
             "gui-dispatch",
-            &json!({"action": "java_remove", "path": managed_24_exe.to_string_lossy()}).to_string(),
+            &json!({"action": "java_remove", "path": managed_24_canonical}).to_string(),
         ],
         &[],
     );
@@ -3873,7 +3879,7 @@ fn managed_java_runtime_install_repair_remove_and_auto_selection() {
         "error: {failed_err}"
     );
     assert!(!no_auto_dir.join("instances/no-auto/instance.json").exists());
-    assert!(!no_auto_dir.join("java/27").exists());
+    assert!(!no_auto_dir.join("java/99").exists());
 }
 
 #[test]
@@ -4136,7 +4142,9 @@ fn mod_loader_fixtures_install_update_repair_remove_and_legacy() {
         "log: {processor_log}"
     );
     assert!(
-        processor_log.contains("data/client.bin"),
+        processor_log
+            .replace('\\', "/")
+            .contains("extracted/data/client.bin"),
         "log: {processor_log}"
     );
     assert!(
