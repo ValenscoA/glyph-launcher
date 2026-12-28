@@ -116,6 +116,48 @@ fn quoted_version(text) {
     None
 }
 
+fn property_value(text, key) {
+    let prefix = key + " =";
+    for line in text.split("\n") {
+        let trimmed = line.trim();
+        if trimmed.starts_with(prefix) {
+            return Some(trimmed[prefix.len()..].trim());
+        }
+    }
+    None
+}
+
+pub fn normalize_runtime_arch(arch) {
+    let lower = arch.trim().to_lowercase();
+    if lower == "x86_64" || lower == "amd64" || lower == "x64" {
+        return "x86_64";
+    }
+    if lower == "aarch64" || lower == "arm64" {
+        return "arm64";
+    }
+    if lower == "x86" || lower == "i386" || lower == "i586" || lower == "i686" {
+        return "x86";
+    }
+    if lower == "arm" || lower == "armv7" || lower == "armv7l" {
+        return "arm32";
+    }
+    lower
+}
+
+pub fn launch_executable(java_path, prefer_gui, os) {
+    if !prefer_gui || os != "windows" {
+        return Ok(java_path);
+    }
+    if java_path.to_lowercase().ends_with("java.exe") {
+        let bin_dir = fs::parent_dir(java_path.clone())?;
+        let candidate = fs::join_path(bin_dir, "javaw.exe");
+        if fs::is_file(candidate.clone()) {
+            return Ok(candidate);
+        }
+    }
+    Ok(java_path)
+}
+
 pub async fn probe(java_path) {
     let canonical = match fs::canonicalize(java_path) {
         Ok(value) => value,
@@ -155,8 +197,8 @@ pub async fn probe(java_path) {
         }
     }
 
-    if major <= 0 {
-        let output = match process::run_captured(canonical.clone(), ["-version"], None, [], 10).await {
+    if major <= 0 || arch == "" {
+        let output = match process::run_captured(canonical.clone(), ["-XshowSettings:properties", "-version"], None, [], 10).await {
             Ok(value) => value,
             Err(error) => return Err(`cannot execute '${canonical}': ${error}`),
         };
@@ -164,12 +206,19 @@ pub async fn probe(java_path) {
             return Err(`'${canonical} -version' exited with an unsuccessful status`);
         }
         let combined = output.2 + "\n" + output.3;
-        let discovered = match quoted_version(combined) {
-            Some(value) => value,
-            None => return Err(`cannot parse output of '${canonical} -version'`),
-        };
-        version_text = discovered;
-        major = parse_major(version_text)?;
+        if major <= 0 {
+            let discovered = match quoted_version(combined.clone()) {
+                Some(value) => value,
+                None => return Err(`cannot parse output of '${canonical} -version'`),
+            };
+            version_text = discovered;
+            major = parse_major(version_text)?;
+        }
+        if arch == "" {
+            if let Some(value) = property_value(combined, "os.arch") {
+                arch = value;
+            }
+        }
     }
 
     Ok(#{
@@ -177,7 +226,7 @@ pub async fn probe(java_path) {
         "home": home,
         "major": major,
         "version": version_text,
-        "arch": arch,
+        "arch": normalize_runtime_arch(arch),
         "vendor": vendor,
     })
 }
@@ -1052,6 +1101,11 @@ async fn install_runtime_work(env, config, major, data_dir, target, work_dir) {
     if probed["major"] != major {
         return Err(`downloaded JDK reports Java ${probed["major"]}, expected Java ${major}`);
     }
+    let expected_runtime_arch = normalize_runtime_arch(env["arch"]);
+    let probed_runtime_arch = normalize_runtime_arch(probed["arch"]);
+    if probed_runtime_arch != "" && probed_runtime_arch != expected_runtime_arch {
+        return Err(`downloaded JDK reports architecture '${probed_runtime_arch}', expected '${expected_runtime_arch}' for this host; refusing to install an incompatible runtime`);
+    }
     let release_path = fs::join_path(jdk_home.clone(), "release");
     if !fs::is_file(release_path.clone()) {
         return Err("downloaded JDK is missing its release metadata file");
@@ -1218,7 +1272,10 @@ fn remove_runtime_locked(env, major, major_text, data_dir, target) {
         }
         None => return Err(`refusing to remove unmanaged path '${target}'`),
     }
-    fs::remove_dir_all(canonical_target)?;
+    match fs::remove_dir_all(canonical_target.clone()) {
+        Ok(_) => {}
+        Err(error) => return Err(`cannot remove managed Java ${major} runtime at '${canonical_target}': ${error}; close any process using this runtime and retry`),
+    }
 
     let cfg = config::load(data_dir.clone())?;
     let cleared_global = false;

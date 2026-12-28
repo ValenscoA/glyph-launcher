@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
@@ -13,7 +13,7 @@ use rune::Unit;
 use serde_json::{json, Value};
 use slint::{ComponentHandle, ModelRc, Timer, TimerMode, VecModel};
 
-use crate::host::{self, HostInfo};
+use crate::host::{self, HostInfo, RuneSource};
 use crate::native::ui::{self as native_ui, UiEvent};
 
 slint::include_modules!();
@@ -230,7 +230,7 @@ impl AppState {
 }
 
 struct WorkerConfig {
-    rune_dir: PathBuf,
+    rune_source: RuneSource,
     data_dir: String,
     launcher_version: String,
     launcher_name: String,
@@ -266,12 +266,12 @@ pub(crate) struct GuiApp {
 }
 
 impl GuiApp {
-    pub(crate) fn new(rune_dir: PathBuf, host: HostInfo) -> Result<Self> {
+    pub(crate) fn new(rune_source: RuneSource, host: HostInfo) -> Result<Self> {
         let (ui_tx, ui_rx) = mpsc::channel();
         let (result_tx, result_rx) = mpsc::channel();
         let (command_tx, command_rx) = mpsc::channel();
         let config = WorkerConfig {
-            rune_dir,
+            rune_source,
             data_dir: host.data_dir.clone(),
             launcher_version: host.launcher_version.clone(),
             launcher_name: host.launcher_name.clone(),
@@ -344,8 +344,8 @@ impl GuiApp {
     }
 }
 
-pub(crate) fn run_gui(rune_dir: PathBuf, host: HostInfo) -> Result<()> {
-    let app = GuiApp::new(rune_dir, host)?;
+pub(crate) fn run_gui(rune_source: RuneSource, host: HostInfo) -> Result<()> {
+    let app = GuiApp::new(rune_source, host)?;
     let timer = Timer::default();
     let ui_weak = app.ui.as_weak();
     let state = app.state.clone();
@@ -383,7 +383,7 @@ fn worker_main(
             return;
         }
     };
-    let compiled = host::compile_launcher(&config.rune_dir);
+    let compiled = host::compile_launcher(&config.rune_source);
     for command in command_rx {
         let result = match &compiled {
             Ok((runtime, unit)) => {
@@ -2938,6 +2938,7 @@ mod tests {
     use super::*;
     use slint::Model;
     use std::fs;
+    use std::path::PathBuf;
     use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
     fn sha256_hex(bytes: &[u8]) -> String {
@@ -3218,9 +3219,8 @@ mod tests {
         )
         .unwrap();
 
-        let rune_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("rune");
         let host = HostInfo::detect(Some(data_dir.clone())).expect("detect host info");
-        let app = GuiApp::new(rune_dir, host).expect("create GUI app");
+        let app = GuiApp::new(RuneSource::Embedded, host).expect("create GUI app");
         app.ui
             .window()
             .set_size(slint::LogicalSize::new(1000.0, 900.0));

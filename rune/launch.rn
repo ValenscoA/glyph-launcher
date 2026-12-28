@@ -206,6 +206,78 @@ fn context_with_features(platform_info, features) {
     }
 }
 
+pub fn argument_file_line(arg) {
+    if arg.contains("\n") || arg.contains("\r") || arg.contains("\0") {
+        return Err("launch argument cannot be written to a Java argument file");
+    }
+    let escaped = arg.replace("\\", "\\\\").replace("\"", "\\\"");
+    Ok("\"" + escaped + "\"")
+}
+
+pub fn should_use_argument_file(os, java_major, command_args) {
+    if os != "windows" || java_major < 9 {
+        return Ok(false);
+    }
+    let total = 0;
+    for arg in command_args {
+        total += arg.len() + 3;
+    }
+    Ok(total > 28000)
+}
+
+pub fn argument_file_segments(command_args, protected_values) {
+    let segments = [];
+    let file_args = [];
+    let index = 0;
+    while index < command_args.len() {
+        let arg = command_args[index];
+        if arg.starts_with("--accessToken=") || arg.starts_with("--session=") {
+            if file_args.len() > 0 {
+                segments.push(#{"direct": false, "args": file_args});
+                file_args = [];
+            }
+            segments.push(#{"direct": true, "args": [arg]});
+            index += 1;
+            continue;
+        }
+        let secret = arg == "--accessToken" || arg == "--session";
+        if secret {
+            if file_args.len() > 0 {
+                segments.push(#{"direct": false, "args": file_args});
+                file_args = [];
+            }
+            let pair = [arg];
+            if index + 1 < command_args.len() {
+                pair.push(command_args[index + 1]);
+                index += 1;
+            }
+            segments.push(#{"direct": true, "args": pair});
+            index += 1;
+            continue;
+        }
+        let contains_secret = false;
+        for value in protected_values {
+            if value != "" && arg.contains(value) {
+                contains_secret = true;
+            }
+        }
+        if contains_secret {
+            if file_args.len() > 0 {
+                segments.push(#{"direct": false, "args": file_args});
+                file_args = [];
+            }
+            segments.push(#{"direct": true, "args": [arg]});
+        } else {
+            file_args.push(arg);
+        }
+        index += 1;
+    }
+    if file_args.len() > 0 {
+        segments.push(#{"direct": false, "args": file_args});
+    }
+    segments
+}
+
 pub fn ensure_client_jar_ignored(jvm_args, client_jar) {
     let client_name = match fs::file_name(client_jar) {
         Some(value) => value,

@@ -127,6 +127,54 @@ pub async fn prepare(data_dir, cfg, env, instance_name, options) {
     };
     let base = plans["base"];
     let required_java = base["java_major"];
+    let dry_run = option_bool(options, "dry_run");
+
+    let java_override = option_string(options, "java_path");
+    if java_override == "" {
+        let stored = settings["java_path"];
+        if stored != "" && fs::is_file(stored) {
+            java_override = stored;
+        }
+    }
+    if java_override == "" {
+        java_override = cfg["java_path"];
+    }
+    let java_info = if effective_offline {
+        java::resolve_offline_for(required_java, java_override, cfg.clone(), env.clone()).await?
+    } else {
+        java::resolve_for(required_java, java_override, cfg.clone(), env.clone()).await?
+    };
+    let java_description = java::describe(java_info.clone());
+
+    // Native libraries and per-library rules must match the selected Java
+    // runtime architecture, not merely the launcher process architecture
+    // (for example Rosetta or emulated Java on ARM64 Windows/macOS).
+    let normalized_java_arch = java::normalize_runtime_arch(java_info["arch"]);
+    let runtime_arch = if normalized_java_arch != "" {
+        normalized_java_arch
+    } else {
+        env["arch"]
+    };
+    if runtime_arch != env["arch"] {
+        let runtime_context = util::platform_context(env.clone());
+        runtime_context["arch"] = runtime_arch.clone();
+        let runtime_plans = match metadata::build_full_plans(version_json.clone(), paths.clone(), runtime_context, cfg.clone()) {
+            Ok(value) => value,
+            Err(error) => {
+                if effective_offline {
+                    return Err(`offline launch files are unavailable for '${instance_name}' on Java architecture '${runtime_arch}': ${error}; run 'sigilnest instance prepare-offline ${instance_name}' while online`);
+                }
+                return Err(error);
+            }
+        };
+        plans = runtime_plans;
+        base = plans["base"];
+        let final_required_java = base["java_major"];
+        if final_required_java > 0 && java_info["major"] < final_required_java {
+            return Err(`Java at '${java_info["path"]}' is major ${java_info["major"]}, but version metadata requires Java ${final_required_java} or newer for architecture '${runtime_arch}'`);
+        }
+    }
+    let java_launch_path = java::launch_executable(java_info["path"], option_bool(options, "gui"), env["os"])?;
 
     let should_verify = match util::opt_bool(cfg, "verify_on_launch") {
         Some(value) => value,
@@ -156,24 +204,6 @@ pub async fn prepare(data_dir, cfg, env, instance_name, options) {
     }
     util::check_cancelled()?;
 
-    let java_override = option_string(options, "java_path");
-    if java_override == "" {
-        let stored = settings["java_path"];
-        if stored != "" && fs::is_file(stored) {
-            java_override = stored;
-        }
-    }
-    if java_override == "" {
-        java_override = cfg["java_path"];
-    }
-    let dry_run = option_bool(options, "dry_run");
-    let java_info = if effective_offline {
-        java::resolve_offline_for(required_java, java_override, cfg.clone(), env.clone()).await?
-    } else {
-        java::resolve_for(required_java, java_override, cfg.clone(), env.clone()).await?
-    };
-    let java_description = java::describe(java_info.clone());
-
     let auth = resolve_auth(data_dir.clone(), cfg.clone(), offline_requested, dry_run).await?;
 
     let width = option_i64(options, "width");
@@ -190,7 +220,7 @@ pub async fn prepare(data_dir, cfg, env, instance_name, options) {
 
     let platform_info = #{
         "os": env["os"],
-        "arch": env["arch"],
+        "arch": runtime_arch,
         "os_version": env["os_version"],
         "launcher_name": env["launcher_name"],
         "launcher_version": env["launcher_version"],
@@ -210,7 +240,7 @@ pub async fn prepare(data_dir, cfg, env, instance_name, options) {
         paths,
         layout.clone(),
         base.clone(),
-        java_info["path"],
+        java_launch_path,
         auth.clone(),
         build_options,
     )?;
@@ -243,6 +273,7 @@ pub async fn prepare(data_dir, cfg, env, instance_name, options) {
         "dry_run": dry_run,
         "launch_mode": launch_mode,
         "offline": effective_offline,
+        "platform_os": env["os"],
         "spec": spec,
         "redaction_tokens": redaction_tokens,
     })
@@ -258,6 +289,48 @@ fn option_bool(options, key) {
             }
         }
         None => false,
+    }
+}
+
+fn prepare_argument_files(prepared) {
+    let spec = prepared["spec"];
+    let command_args = spec["command_args"];
+    let os = prepared["platform_os"];
+    let java_major = prepared["java_info"]["major"];
+    if !launch::should_use_argument_file(os.clone(), java_major, command_args.clone())? {
+        return Ok(#{ "args": command_args, "files": [] });
+    }
+    let segments = launch::argument_file_segments(command_args, prepared["redaction_tokens"]);
+    let temp_dir = fs::join_path(prepared["data_dir"], "tmp");
+    fs::create_dir_all(temp_dir.clone())?;
+    let invocation = [];
+    let files = [];
+    let index = 0;
+    while index < segments.len() {
+        let segment = segments[index];
+        if segment["direct"] == true {
+            for arg in segment["args"] {
+                invocation.push(arg);
+            }
+        } else {
+            let file_name = `.sigilnest-java-args-${platform::random_uuid_v4()?}-${index}.txt`;
+            let path = fs::join_path(temp_dir.clone(), file_name);
+            let text = "";
+            for arg in segment["args"] {
+                text += launch::argument_file_line(arg)? + "\n";
+            }
+            fs::write_string(path.clone(), text)?;
+            invocation.push("@" + path.clone());
+            files.push(path);
+        }
+        index += 1;
+    }
+    Ok(#{ "args": invocation, "files": files })
+}
+
+fn cleanup_argument_files(files) {
+    for path in files {
+        let _ = fs::remove_file(path);
     }
 }
 
@@ -283,18 +356,41 @@ pub async fn run_streaming(prepared, log_path) {
     }
     ui::status(`Launching Minecraft ${prepared["version_id"]} (${prepared["instance_name"]})`);
     let started = platform::now_unix();
-    let code = sigilnest::process::run_streaming(
+    let argument_plan = prepare_argument_files(prepared.clone())?;
+    let launched = sigilnest::process::run_streaming(
         spec["java"],
-        spec["command_args"],
+        argument_plan["args"],
         Some(spec["cwd"]),
         [],
         options,
-    ).await?;
+    ).await;
+    cleanup_argument_files(argument_plan["files"]);
+    let code = launched?;
     let ended = platform::now_unix();
     match instance::record_playtime(prepared["data_dir"], prepared["instance_name"], started, ended) {
         Ok(_) => {}
         Err(error) => log::warn(`could not record playtime: ${error}`),
     }
     ui::status(`Minecraft exited with code ${code}`);
+    Ok(code)
+}
+
+pub async fn run_inherited(prepared) {
+    let spec = prepared["spec"];
+    let started = platform::now_unix();
+    let argument_plan = prepare_argument_files(prepared.clone())?;
+    let launched = sigilnest::process::run_inherited(
+        spec["java"],
+        argument_plan["args"],
+        Some(spec["cwd"]),
+        [],
+    ).await;
+    cleanup_argument_files(argument_plan["files"]);
+    let code = launched?;
+    let ended = platform::now_unix();
+    match instance::record_playtime(prepared["data_dir"], prepared["instance_name"], started, ended) {
+        Ok(_) => {}
+        Err(error) => log::warn(`could not record playtime: ${error}`),
+    }
     Ok(code)
 }

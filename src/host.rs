@@ -1,5 +1,5 @@
 use std::env;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -11,9 +11,21 @@ use tracing_subscriber::EnvFilter;
 
 use crate::native::{self, platform};
 
+mod embedded_rune {
+    include!(concat!(env!("OUT_DIR"), "/rune_embedded.rs"));
+}
+
+pub(crate) const EMBEDDED_MAIN: &str = "main.rn";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum RuneSource {
+    Embedded,
+    Directory(PathBuf),
+}
+
 pub fn run_cli() -> ExitCode {
     init_tracing();
-    let (rune_dir, args) = match parse_host_args() {
+    let (rune_source, args) = match parse_host_args() {
         Ok(value) => value,
         Err(error) => {
             eprintln!("error: {error:#}");
@@ -30,7 +42,7 @@ pub fn run_cli() -> ExitCode {
                         return ExitCode::FAILURE;
                     }
                 };
-                match crate::gui::run_gui(rune_dir, host) {
+                match crate::gui::run_gui(rune_source, host) {
                     Ok(()) => ExitCode::SUCCESS,
                     Err(error) => {
                         eprintln!("error: {error:#}");
@@ -54,7 +66,7 @@ pub fn run_cli() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match runtime.block_on(run_rune_cli(rune_dir, args)) {
+    match runtime.block_on(run_rune_cli(rune_source, args)) {
         Ok(code) => ExitCode::from((code & 0xff) as u8),
         Err(error) => {
             eprintln!("error: {error:#}");
@@ -106,11 +118,58 @@ fn gui_invocation(args: &[String]) -> Option<Result<Option<PathBuf>>> {
     }
 }
 
-pub(crate) fn compile_launcher(rune_dir: &Path) -> Result<(Arc<RuntimeContext>, Arc<Unit>)> {
-    let entrypoint = rune_dir.join("main.rn");
-    let source = Source::from_path(&entrypoint)
-        .with_context(|| format!("reading Rune entrypoint {}", entrypoint.display()))?;
+struct EmbeddedRuneLoader;
 
+impl rune::compile::SourceLoader for EmbeddedRuneLoader {
+    fn load(
+        &mut self,
+        _root: &rune::alloc::path::Path,
+        item: &rune::Item,
+        span: &dyn rune::ast::Spanned,
+    ) -> Result<Source, rune::compile::Error> {
+        let mut parts = Vec::new();
+        for component in item {
+            match component {
+                rune::item::ComponentRef::Str(value) => parts.push(value.to_string()),
+                _ => {
+                    return Err(rune::compile::Error::msg(
+                        span,
+                        "embedded Rune modules support named path components only",
+                    ))
+                }
+            }
+        }
+        let joined = parts.join("/");
+        let candidates = [format!("{joined}.rn"), format!("{joined}/mod.rn")];
+        for candidate in candidates {
+            if let Some((_, contents)) = embedded_rune::RUNE_SOURCES
+                .iter()
+                .find(|(key, _)| *key == candidate)
+            {
+                return Source::with_path(
+                    format!("rune/{candidate}"),
+                    *contents,
+                    candidate.clone(),
+                )
+                .map_err(|error| {
+                    rune::compile::Error::msg(
+                        span,
+                        format!("loading embedded Rune source '{}': {error}", candidate),
+                    )
+                });
+            }
+        }
+        Err(rune::compile::Error::msg(
+            span,
+            format!("embedded Rune module not found: {joined}"),
+        ))
+    }
+}
+
+fn compile_sources(
+    source: Source,
+    mut source_loader: Option<&mut dyn rune::compile::SourceLoader>,
+) -> Result<(Arc<RuntimeContext>, Arc<Unit>)> {
     let mut context = rune_modules::default_context().context("building Rune context")?;
     native::install_all(&mut context).context("installing SigilNest native modules")?;
 
@@ -118,10 +177,13 @@ pub(crate) fn compile_launcher(rune_dir: &Path) -> Result<(Arc<RuntimeContext>, 
     sources.insert(source)?;
 
     let mut diagnostics = Diagnostics::new();
-    let build = rune::prepare(&mut sources)
+    let mut prepared = rune::prepare(&mut sources)
         .with_context(&context)
-        .with_diagnostics(&mut diagnostics)
-        .build();
+        .with_diagnostics(&mut diagnostics);
+    if let Some(loader) = source_loader.take() {
+        prepared = prepared.with_source_loader(loader);
+    }
+    let build = prepared.build();
 
     if !diagnostics.is_empty() {
         let mut writer = StandardStream::stderr(ColorChoice::Auto);
@@ -133,8 +195,32 @@ pub(crate) fn compile_launcher(rune_dir: &Path) -> Result<(Arc<RuntimeContext>, 
     Ok((runtime, Arc::new(unit)))
 }
 
-async fn run_rune_cli(rune_dir: PathBuf, args: Vec<String>) -> Result<i64> {
-    let (runtime, unit) = compile_launcher(&rune_dir)?;
+pub(crate) fn compile_launcher(
+    rune_source: &RuneSource,
+) -> Result<(Arc<RuntimeContext>, Arc<Unit>)> {
+    match rune_source {
+        RuneSource::Embedded => {
+            let contents = embedded_rune::RUNE_SOURCES
+                .iter()
+                .find(|(key, _)| *key == EMBEDDED_MAIN)
+                .map(|(_, contents)| *contents)
+                .ok_or_else(|| anyhow!("embedded Rune entrypoint is missing"))?;
+            let source = Source::with_path("rune/main.rn", contents, EMBEDDED_MAIN)
+                .map_err(|error| anyhow!("preparing embedded Rune entrypoint: {error}"))?;
+            let mut loader = EmbeddedRuneLoader;
+            compile_sources(source, Some(&mut loader))
+        }
+        RuneSource::Directory(rune_dir) => {
+            let entrypoint = rune_dir.join("main.rn");
+            let source = Source::from_path(&entrypoint)
+                .with_context(|| format!("reading Rune entrypoint {}", entrypoint.display()))?;
+            compile_sources(source, None)
+        }
+    }
+}
+
+async fn run_rune_cli(rune_source: RuneSource, args: Vec<String>) -> Result<i64> {
+    let (runtime, unit) = compile_launcher(&rune_source)?;
     let vm = Vm::new(runtime, unit);
 
     let explicit_data_dir = args
@@ -217,9 +303,10 @@ impl HostInfo {
     }
 }
 
-fn parse_host_args() -> Result<(PathBuf, Vec<String>)> {
+fn parse_host_args() -> Result<(RuneSource, Vec<String>)> {
     let mut rune_dir = env::var_os("SIGILNEST_RUNE_DIR")
         .or_else(|| env::var_os("GLYPH_RUNE_DIR"))
+        .filter(|value| !value.is_empty())
         .map(PathBuf::from);
     let mut forwarded = Vec::new();
     let mut iter = env::args().skip(1);
@@ -237,43 +324,17 @@ fn parse_host_args() -> Result<(PathBuf, Vec<String>)> {
         }
     }
 
-    let rune_dir = match rune_dir {
-        Some(path) => path,
-        None => locate_rune_dir()?,
+    let rune_source = match rune_dir {
+        Some(path) => {
+            if !path.join("main.rn").is_file() {
+                return Err(anyhow!(
+                    "Rune override directory does not contain main.rn: {}",
+                    path.display()
+                ));
+            }
+            RuneSource::Directory(path)
+        }
+        None => RuneSource::Embedded,
     };
-    Ok((rune_dir, forwarded))
-}
-
-fn locate_rune_dir() -> Result<PathBuf> {
-    let mut candidates = Vec::new();
-
-    if let Ok(exe) = env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            candidates.push(dir.join("rune"));
-            candidates.push(dir.join("../share/sigilnest/rune"));
-            candidates.push(dir.join("../share/glyph/rune"));
-            candidates.push(dir.join("../rune"));
-            candidates.push(dir.join("../../rune"));
-        }
-    }
-    // Development builds may run from target/{debug,release}; the executable-relative
-    // candidate above covers that layout. Only retain the manifest path for debug builds,
-    // where trusting the build directory is acceptable and useful for cargo run/test.
-    #[cfg(debug_assertions)]
-    candidates.push(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("rune"));
-
-    for candidate in &candidates {
-        if candidate.join("main.rn").is_file() {
-            return Ok(candidate.clone());
-        }
-    }
-
-    let searched = candidates
-        .iter()
-        .map(|path| path.display().to_string())
-        .collect::<Vec<_>>()
-        .join(", ");
-    Err(anyhow!(
-        "could not locate rune/main.rn (set SIGILNEST_RUNE_DIR or pass --rune-dir; searched: {searched})"
-    ))
+    Ok((rune_source, forwarded))
 }

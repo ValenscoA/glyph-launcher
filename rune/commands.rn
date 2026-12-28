@@ -1258,7 +1258,6 @@ async fn cmd_launch(args, env, plan_only) {
         "server": server,
         "world": world,
     };
-    let launch_data_dir = data_dir.clone();
     let prepared = launch_flow::prepare(data_dir, cfg, env, instance_name, options).await?;
     let spec = prepared["spec"];
     if prepared["did_verify"] == true {
@@ -1286,16 +1285,7 @@ async fn cmd_launch(args, env, plan_only) {
 
     let java_major = prepared["java_info"]["major"];
     println!("{}", `Launching '${instance_name}' (Minecraft ${version_id}) with Java ${java_major}`);
-    let java_exe = spec["java"];
-    let command_args = spec["command_args"];
-    let cwd = spec["cwd"];
-    let started = platform::now_unix();
-    let code = sigilnest::process::run_inherited(java_exe.clone(), command_args.clone(), Some(cwd.clone()), []).await?;
-    let ended = platform::now_unix();
-    match instance::record_playtime(launch_data_dir, instance_name.clone(), started, ended) {
-        Ok(_) => {}
-        Err(error) => log::warn(`could not record playtime: ${error}`),
-    }
+    let code = launch_flow::run_inherited(prepared).await?;
     println!("{}", `Minecraft process exited with code ${code}`);
     if code < 0 {
         return Ok(1);

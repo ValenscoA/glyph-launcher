@@ -908,6 +908,7 @@ async fn action_launch(env, request) {
     let cfg = config::load(data_dir.clone())?;
     let options = #{
         "dry_run": false,
+        "gui": true,
         "offline": match util::opt_bool(request.clone(), "offline") {
             Some(value) => value,
             None => false,

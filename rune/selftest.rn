@@ -9,6 +9,7 @@ use crate::rules;
 use crate::util;
 use sigilnest::crypto;
 use sigilnest::fs;
+use sigilnest::platform;
 
 fn check(counter, condition, message) {
     if condition {
@@ -103,6 +104,10 @@ pub fn run(data_dir) {
     // Ids / paths / config
     check(counter, util::validate_id("26.4.1-pre1", "version id")? == "26.4.1-pre1", "valid id accepted")?;
     check(counter, is_err(util::validate_id("../escape", "instance name")), "traversal id rejected")?;
+    check(counter, is_err(util::validate_id("CON", "instance name")), "Windows reserved id rejected")?;
+    check(counter, is_err(util::validate_id("nul.txt", "instance name")), "Windows reserved stem rejected")?;
+    check(counter, is_err(util::validate_id("trailing.", "instance name")), "trailing-dot id rejected")?;
+    check(counter, util::validate_id("COM10", "instance name")? == "COM10", "non-reserved COM prefix accepted")?;
     check(counter, util::safe_relative_path("a/b/c.jar")? == "a/b/c.jar", "safe relative path accepted")?;
     check(counter, is_err(util::safe_relative_path("../evil")), "parent relative path rejected")?;
     check(counter, is_err(util::safe_relative_path("C:evil.jar")), "drive-prefixed relative path rejected")?;
@@ -762,6 +767,35 @@ pub fn run(data_dir) {
     check(counter, removed_offline["accounts"].len() == 1 && removed_offline["active"] == account_a["uuid"], "offline account removal preserves remaining Microsoft account")?;
     accounts::save_store(root.clone(), removed_offline)?;
 
+    check(counter, java::normalize_runtime_arch("AMD64") == "x86_64" && java::normalize_runtime_arch("aarch64") == "arm64" && java::normalize_runtime_arch("i386") == "x86", "Java runtime architectures normalize consistently")?;
+    let expected_suffix = "";
+    if platform::os_name() == "windows" {
+        expected_suffix = ".exe";
+    }
+    check(counter, platform::os_name() != "" && platform::process_arch() != "" && platform::native_arch() != "" && platform::exe_suffix() == expected_suffix, "platform OS, architecture and executable suffix are available")?;
+    check(counter, platform::standard_dir("data")? != "" && platform::standard_dir("config")? != "" && platform::standard_dir("cache")? != "" && platform::standard_dir("temp")? != "", "platform standard directories are available")?;
+    check(counter, is_err(platform::standard_dir("invalid")), "unknown standard directory kind rejected")?;
+    let huge_args = [];
+    let huge_part = "0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789";
+    let huge_index = 0;
+    while huge_index < 300 {
+        huge_args.push(huge_part);
+        huge_index += 1;
+    }
+    check(counter, launch::should_use_argument_file("windows", 9, huge_args.clone())? && !launch::should_use_argument_file("windows", 8, huge_args.clone())? && !launch::should_use_argument_file("linux", 21, huge_args)?, "Java argument files only selected for Windows Java 9+ over the limit")?;
+    check(counter, launch::argument_file_line("C:\\Games\\With Space\\jar.jar")? == "\"C:\\\\Games\\\\With Space\\\\jar.jar\"", "argument file quotes Windows paths safely")?;
+    let segment_args = ["-cp", "a b", "--accessToken", "secret-token", "--gameDir", "dir", "prefix-secret-token-suffix"];
+    let segments = launch::argument_file_segments(segment_args, ["secret-token"]);
+    check(counter, segments.len() == 4, "argument file segments preserve order around secrets")?;
+    check(counter, segments[0]["direct"] == false && segments[1]["direct"] == true && segments[1]["args"][1] == "secret-token" && segments[3]["direct"] == true && segments[3]["args"][0] == "prefix-secret-token-suffix", "authentication values remain on the direct command line")?;
+    let win_bin = fs::join_path(root.clone(), "win-jdk/bin");
+    fs::create_dir_all(win_bin.clone())?;
+    fs::write_string(fs::join_path(win_bin.clone(), "java.exe"), "")?;
+    fs::write_string(fs::join_path(win_bin.clone(), "javaw.exe"), "")?;
+    let win_java = fs::join_path(win_bin.clone(), "java.exe");
+    let win_javaw = fs::join_path(win_bin.clone(), "javaw.exe");
+    check(counter, java::launch_executable(win_java.clone(), true, "windows")? == win_javaw, "Windows GUI launch prefers javaw when available")?;
+    check(counter, java::launch_executable(win_java.clone(), false, "windows")? == win_java && java::launch_executable(win_java.clone(), true, "linux")? == win_java, "CLI launch and non-Windows keep java executable")?;
     if fs::is_dir(root) {
         fs::remove_dir_all(root)?;
     }
