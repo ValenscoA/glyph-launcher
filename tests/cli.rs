@@ -4163,7 +4163,7 @@ fn mod_loader_fixtures_install_update_repair_remove_and_legacy() {
     assert_success(&forge_plan, "plan forge");
     let forge_plan_out = String::from_utf8_lossy(&forge_plan.stdout);
     assert!(forge_plan_out.contains("com.example.LoaderMain"));
-    assert!(forge_plan_out.contains(
+    assert!(forge_plan_out.replace('\\', "/").contains(
         "example/forge/test-release-forge-47.4.32/forge-test-release-forge-47.4.32-client.jar"
     ));
     assert!(forge_plan_out.contains("--loader-marker"));
