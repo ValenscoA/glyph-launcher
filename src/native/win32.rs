@@ -97,7 +97,7 @@ mod imp {
                     let _ = CloseHandle(job);
                     return Self { handle: None };
                 }
-                let process = HANDLE(raw as *mut c_void);
+                let process = HANDLE(raw);
                 if let Err(error) = AssignProcessToJobObject(job, process) {
                     tracing::warn!("could not assign child process to Windows Job Object: {error}");
                     let _ = CloseHandle(job);
