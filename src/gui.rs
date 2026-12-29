@@ -3426,19 +3426,31 @@ mod tests {
         assert!(export_path.join("instance.json").is_file());
         assert!(!app.ui.get_export_dialog_open());
 
-        let shortcut_path = temp.0.join("demo.desktop");
+        let shortcut_path = temp.0.join(if cfg!(windows) {
+            "demo.lnk"
+        } else if cfg!(target_os = "macos") {
+            "demo.command"
+        } else {
+            "demo.desktop"
+        });
         click_accessible(&app.ui, "Create Shortcut");
         app.ui
             .set_shortcut_destination(shortcut_path.to_string_lossy().to_string().into());
         click_accessible(&app.ui, "Save Shortcut");
         wait_for_idle(&app);
-        let shortcut_text = fs::read_to_string(&shortcut_path).unwrap();
         if cfg!(windows) {
-            assert!(shortcut_text.contains("@echo off"), "{shortcut_text}");
-        } else if cfg!(target_os = "macos") {
-            assert!(shortcut_text.starts_with("#!/bin/sh"), "{shortcut_text}");
+            let shortcut_bytes = fs::read(&shortcut_path).unwrap();
+            assert!(
+                shortcut_bytes.starts_with(&[0x4c, 0x00, 0x00, 0x00]),
+                "expected a Windows Shell Link"
+            );
         } else {
-            assert!(shortcut_text.contains("[Desktop Entry]"), "{shortcut_text}");
+            let shortcut_text = fs::read_to_string(&shortcut_path).unwrap();
+            if cfg!(target_os = "macos") {
+                assert!(shortcut_text.starts_with("#!/bin/sh"), "{shortcut_text}");
+            } else {
+                assert!(shortcut_text.contains("[Desktop Entry]"), "{shortcut_text}");
+            }
         }
         assert!(!app.ui.get_shortcut_dialog_open());
 
