@@ -955,6 +955,10 @@ pub async fn dispatch(data_dir_arg, launcher_version, launcher_name, mc_os, mc_a
         Err(error) => log::warn(`pending data migration cleanup failed: ${error}`),
     }
     let _ = config::sync_network_policy(data_dir_arg.clone());
+    match crate::portable::rebase_managed_java_paths(data_dir_arg.clone()) {
+        Ok(_) => {}
+        Err(error) => log::warn(`portable Java path rebase failed: ${error}`),
+    }
     let request = match json::from_string(request_json) {
         Ok(value) => value,
         Err(_) => return error_envelope("invalid GUI request JSON"),

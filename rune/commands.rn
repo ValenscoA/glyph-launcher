@@ -56,6 +56,7 @@ pub fn print_help(env) {
     println!("  launch <instance> [--dry-run] [--offline] [--java P] [--width N --height N] [--server HOST:PORT | --world NAME]");
     println!("                                        Launch an instance (Microsoft session or offline account)");
     println!("  gui                                   Start the Slint graphical interface (host command)");
+    println!("                                        (Windows GUI build: sigilnest-gui.exe starts without a console)");
     println!("  config [init|set offline_mode true|false]");
     println!("                                        Show effective config, write defaults, or persist offline mode");
     println!("  login [--client-id ID]                Sign in with Microsoft using device code");
@@ -64,7 +65,8 @@ pub fn print_help(env) {
     println!("                                        Manage Microsoft and local offline accounts");
     println!("  self-test                             Run Rune-side self-tests");
     println!("");
-    println!("Global options: --data-dir <path> (Rune), --rune-dir <path> (host)");
+    println!("Global options: --data-dir <path> (Rune), --rune-dir <path> (host), --portable, --native-frame");
+    println!("Portable mode: --portable or portable.marker next to the executable stores data under <executable-dir>/data");
     println!("Data directory: {}", env["data_dir"]);
     println!("");
     println!("Online launches use the active Microsoft account stored in the OS keyring. A temporary");
@@ -131,6 +133,7 @@ pub async fn run(argv, env) {
         Err(error) => log::warn(`pending data migration cleanup failed: ${error}`),
     }
     let _ = config::sync_network_policy(env["data_dir"]);
+    crate::portable::rebase_managed_java_paths(env["data_dir"])?;
     if argv.len() == 0 {
         return print_help(env);
     }

@@ -33,6 +33,14 @@ fn main() {
         ));
         for arg in &args {
             out.push_str(&format!("ARG={arg}\n"));
+            if let Some(file_path) = arg.strip_prefix('@') {
+                if let Ok(text) = fs::read_to_string(file_path) {
+                    out.push_str("ATFILE_PRESENT=1\n");
+                    for line in text.lines() {
+                        out.push_str(&format!("ATFILE_LINE={line}\n"));
+                    }
+                }
+            }
         }
         if let Some(parent) = Path::new(&capture).parent() {
             let _ = fs::create_dir_all(parent);

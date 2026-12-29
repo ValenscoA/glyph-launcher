@@ -1,5 +1,7 @@
 use std::env;
-use std::path::PathBuf;
+use std::fs;
+use std::io::{self, Write as _};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -16,6 +18,15 @@ mod embedded_rune {
 }
 
 pub(crate) const EMBEDDED_MAIN: &str = "main.rn";
+const PORTABLE_MARKER: &str = "portable.marker";
+const PORTABLE_MARKER_MAGIC: &str = "sigilnest-portable-v1";
+const MAX_PORTABLE_MARKER_BYTES: u64 = 4096;
+
+#[derive(Clone, Debug)]
+pub(crate) struct LaunchPaths {
+    pub(crate) data_dir: PathBuf,
+    pub(crate) native_frame: bool,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum RuneSource {
@@ -25,23 +36,17 @@ pub(crate) enum RuneSource {
 
 pub fn run_cli() -> ExitCode {
     init_tracing();
-    let (rune_source, args) = match parse_host_args() {
+    let (rune_source, args, cli_native_frame) = match parse_host_args() {
         Ok(value) => value,
         Err(error) => {
             eprintln!("error: {error:#}");
             return ExitCode::FAILURE;
         }
     };
-    if let Some(gui) = gui_invocation(&args) {
+    if let Some(gui) = gui_invocation(&args, cli_native_frame) {
         return match gui {
-            Ok(data_dir_override) => {
-                let host = match HostInfo::detect(data_dir_override) {
-                    Ok(host) => host,
-                    Err(error) => {
-                        eprintln!("error: {error:#}");
-                        return ExitCode::FAILURE;
-                    }
-                };
+            Ok(paths) => {
+                let host = HostInfo::from_launch_paths(paths);
                 match crate::gui::run_gui(rune_source, host) {
                     Ok(()) => ExitCode::SUCCESS,
                     Err(error) => {
@@ -56,6 +61,13 @@ pub fn run_cli() -> ExitCode {
             }
         };
     }
+    let launch_paths = match resolve_launch_paths(&args, cli_native_frame) {
+        Ok(paths) => paths,
+        Err(error) => {
+            eprintln!("error: {error:#}");
+            return ExitCode::FAILURE;
+        }
+    };
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -66,7 +78,7 @@ pub fn run_cli() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match runtime.block_on(run_rune_cli(rune_source, args)) {
+    match runtime.block_on(run_rune_cli(rune_source, args, launch_paths)) {
         Ok(code) => ExitCode::from((code & 0xff) as u8),
         Err(error) => {
             eprintln!("error: {error:#}");
@@ -75,47 +87,91 @@ pub fn run_cli() -> ExitCode {
     }
 }
 
-fn gui_invocation(args: &[String]) -> Option<Result<Option<PathBuf>>> {
-    let mut data_dir = None;
-    let mut is_gui = false;
+/// Entry point for the Windows GUI-subsystem binary. It accepts only GUI
+/// options (and no console-only commands) and shows startup errors in a
+/// native message box on Windows instead of silently disappearing.
+pub fn run_gui_entry() -> ExitCode {
+    init_tracing();
+    let result = (|| -> Result<()> {
+        let (rune_source, args, cli_native_frame) = parse_host_args()?;
+        let paths = parse_gui_args(&args, cli_native_frame)?;
+        let host = HostInfo::from_launch_paths(paths);
+        crate::gui::run_gui(rune_source, host)
+    })();
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            let message = format!("{error:#}");
+            crate::native::platform::show_gui_error("SigilNest", &message);
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn gui_invocation(args: &[String], cli_native_frame: bool) -> Option<Result<LaunchPaths>> {
+    let mut saw_gui = false;
     let mut index = 0;
     while index < args.len() {
         let arg = &args[index];
         if arg == "--data-dir" {
             index += 1;
             if index >= args.len() {
-                if is_gui {
+                if saw_gui {
                     return Some(Err(anyhow!("--data-dir requires a directory path")));
                 }
                 return None;
             }
-            data_dir = Some(PathBuf::from(&args[index]));
             index += 1;
             continue;
         }
-        if let Some(value) = arg.strip_prefix("--data-dir=") {
-            data_dir = Some(PathBuf::from(value));
+        if arg.starts_with("--data-dir=") || arg == "--portable" {
             index += 1;
             continue;
         }
         if arg == "gui" || arg == "--gui" {
-            if is_gui {
+            if saw_gui {
                 return Some(Err(anyhow!("gui command specified more than once")));
             }
-            is_gui = true;
+            saw_gui = true;
             index += 1;
             continue;
         }
-        if is_gui {
+        if saw_gui {
             return Some(Err(anyhow!("unknown GUI argument '{arg}'")));
         }
         return None;
     }
-    if is_gui {
-        Some(Ok(data_dir))
+    if saw_gui {
+        Some(resolve_launch_paths(args, cli_native_frame))
     } else {
         None
     }
+}
+
+fn is_gui_only_args(args: &[String]) -> bool {
+    let mut index = 0;
+    while index < args.len() {
+        let arg = &args[index];
+        if arg == "--data-dir" {
+            index += 2;
+            continue;
+        }
+        if arg.starts_with("--data-dir=") || arg == "--portable" || arg == "--gui" || arg == "gui" {
+            index += 1;
+            continue;
+        }
+        return false;
+    }
+    index >= args.len()
+}
+
+fn parse_gui_args(args: &[String], cli_native_frame: bool) -> Result<LaunchPaths> {
+    if !is_gui_only_args(args) {
+        return Err(anyhow!(
+            "sigilnest-gui.exe accepts only --data-dir <path>, --portable, and --gui"
+        ));
+    }
+    resolve_launch_paths(args, cli_native_frame)
 }
 
 struct EmbeddedRuneLoader;
@@ -219,20 +275,15 @@ pub(crate) fn compile_launcher(
     }
 }
 
-async fn run_rune_cli(rune_source: RuneSource, args: Vec<String>) -> Result<i64> {
+async fn run_rune_cli(
+    rune_source: RuneSource,
+    args: Vec<String>,
+    launch_paths: LaunchPaths,
+) -> Result<i64> {
     let (runtime, unit) = compile_launcher(&rune_source)?;
     let vm = Vm::new(runtime, unit);
 
-    let explicit_data_dir = args
-        .iter()
-        .any(|arg| arg == "--data-dir" || arg.starts_with("--data-dir="));
-    let host = if explicit_data_dir {
-        // Rune owns --data-dir parsing; host only avoids auto-migration for an
-        // explicit CLI override.
-        HostInfo::from_data_dir(crate::migration::default_new_data_dir())
-    } else {
-        HostInfo::detect(None)?
-    };
+    let host = HostInfo::from_launch_paths(launch_paths);
     let execution = vm
         .send_execute(
             ["main"],
@@ -280,9 +331,11 @@ pub(crate) struct HostInfo {
     pub(crate) mc_os: String,
     pub(crate) mc_arch: String,
     pub(crate) os_version: String,
+    pub(crate) native_frame: bool,
 }
 
 impl HostInfo {
+    #[cfg(test)]
     pub(crate) fn detect(data_dir_override: Option<PathBuf>) -> Result<Self> {
         let data_dir = match data_dir_override {
             Some(path) => path,
@@ -294,21 +347,31 @@ impl HostInfo {
     pub(crate) fn from_data_dir(data_dir: PathBuf) -> Self {
         Self {
             data_dir: data_dir.to_string_lossy().into_owned(),
-            launcher_version: env!("CARGO_PKG_VERSION").to_string(),
+            launcher_version: option_env!("SIGILNEST_LAUNCHER_VERSION")
+                .unwrap_or(env!("CARGO_PKG_VERSION"))
+                .to_string(),
             launcher_name: "SigilNest".to_string(),
             mc_os: platform::normalize_mc_os(env::consts::OS),
             mc_arch: platform::normalize_mc_arch(env::consts::ARCH),
             os_version: platform::detect_os_version(),
+            native_frame: false,
         }
+    }
+
+    pub(crate) fn from_launch_paths(paths: LaunchPaths) -> Self {
+        let mut host = Self::from_data_dir(paths.data_dir);
+        host.native_frame = paths.native_frame;
+        host
     }
 }
 
-fn parse_host_args() -> Result<(RuneSource, Vec<String>)> {
+fn parse_host_args() -> Result<(RuneSource, Vec<String>, bool)> {
     let mut rune_dir = env::var_os("SIGILNEST_RUNE_DIR")
         .or_else(|| env::var_os("GLYPH_RUNE_DIR"))
         .filter(|value| !value.is_empty())
         .map(PathBuf::from);
     let mut forwarded = Vec::new();
+    let mut native_frame = false;
     let mut iter = env::args().skip(1);
 
     while let Some(arg) = iter.next() {
@@ -319,6 +382,8 @@ fn parse_host_args() -> Result<(RuneSource, Vec<String>)> {
             rune_dir = Some(PathBuf::from(value));
         } else if let Some(value) = arg.strip_prefix("--rune-dir=") {
             rune_dir = Some(PathBuf::from(value));
+        } else if arg == "--native-frame" {
+            native_frame = true;
         } else {
             forwarded.push(arg);
         }
@@ -336,5 +401,206 @@ fn parse_host_args() -> Result<(RuneSource, Vec<String>)> {
         }
         None => RuneSource::Embedded,
     };
-    Ok((rune_source, forwarded))
+    Ok((rune_source, forwarded, native_frame))
+}
+
+fn data_dir_from_args(args: &[String]) -> Result<Option<PathBuf>> {
+    let mut data_dir = None;
+    let mut index = 0;
+    while index < args.len() {
+        let arg = &args[index];
+        if arg == "--data-dir" {
+            index += 1;
+            let value = args
+                .get(index)
+                .ok_or_else(|| anyhow!("--data-dir requires a directory path"))?;
+            if value.is_empty() {
+                return Err(anyhow!("--data-dir requires a non-empty directory path"));
+            }
+            data_dir = Some(PathBuf::from(value));
+        } else if let Some(value) = arg.strip_prefix("--data-dir=") {
+            if value.is_empty() {
+                return Err(anyhow!("--data-dir requires a non-empty directory path"));
+            }
+            data_dir = Some(PathBuf::from(value));
+        }
+        index += 1;
+    }
+    Ok(data_dir)
+}
+
+fn has_flag(args: &[String], flag: &str) -> bool {
+    args.iter().any(|arg| arg == flag)
+}
+
+fn env_data_dir() -> Option<PathBuf> {
+    ["SIGILNEST_DATA_DIR", "GLYPH_DATA_DIR"]
+        .into_iter()
+        .find_map(|name| {
+            env::var_os(name)
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+        })
+}
+
+fn env_flag(name: &str) -> bool {
+    env::var(name)
+        .map(|value| {
+            let value = value.trim().to_ascii_lowercase();
+            matches!(value.as_str(), "1" | "true" | "yes" | "on")
+        })
+        .unwrap_or(false)
+}
+
+fn executable_directory() -> Result<PathBuf> {
+    let exe = env::current_exe().context("resolving current executable path")?;
+    let exe = fs::canonicalize(&exe).unwrap_or(exe);
+    exe.parent()
+        .map(Path::to_path_buf)
+        .ok_or_else(|| anyhow!("current executable has no parent directory"))
+}
+
+fn portable_marker_root() -> Result<Option<PathBuf>> {
+    let root = executable_directory()?;
+    let marker = root.join(PORTABLE_MARKER);
+    let metadata = match fs::symlink_metadata(&marker) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(anyhow!(
+                "cannot inspect portable marker '{}': {error}",
+                marker.display()
+            ))
+        }
+    };
+    if metadata.file_type().is_symlink() || !metadata.file_type().is_file() {
+        return Err(anyhow!(
+            "invalid portable marker '{}': must be a regular file",
+            marker.display()
+        ));
+    }
+    if metadata.len() > MAX_PORTABLE_MARKER_BYTES {
+        return Err(anyhow!(
+            "invalid portable marker '{}': file is too large",
+            marker.display()
+        ));
+    }
+    let text = fs::read_to_string(&marker).map_err(|error| {
+        anyhow!(
+            "cannot read portable marker '{}': {error}",
+            marker.display()
+        )
+    })?;
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    if lines != [PORTABLE_MARKER_MAGIC] {
+        return Err(anyhow!(
+            "invalid portable marker '{}': expected a single line '{PORTABLE_MARKER_MAGIC}'",
+            marker.display()
+        ));
+    }
+    Ok(Some(root))
+}
+
+fn validate_portable_data_dir(data_dir: &Path) -> Result<()> {
+    match fs::symlink_metadata(data_dir) {
+        Ok(metadata) => {
+            if metadata.file_type().is_symlink() || !metadata.file_type().is_dir() {
+                return Err(anyhow!(
+                    "portable data path '{}' is not a directory",
+                    data_dir.display()
+                ));
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            fs::create_dir_all(data_dir).map_err(|error| {
+                anyhow!(
+                    "cannot create portable data directory '{}': {error}",
+                    data_dir.display()
+                )
+            })?;
+        }
+        Err(error) => {
+            return Err(anyhow!(
+                "cannot inspect portable data directory '{}': {error}",
+                data_dir.display()
+            ))
+        }
+    }
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let probe = data_dir.join(format!(
+        ".sigilnest-write-test-{}-{nonce}",
+        std::process::id()
+    ));
+    let result = (|| -> io::Result<()> {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&probe)?;
+        file.write_all(b"probe")?;
+        file.flush()?;
+        drop(file);
+        fs::remove_file(&probe)
+    })();
+    if let Err(error) = result {
+        let _ = fs::remove_file(&probe);
+        return Err(anyhow!(
+            "portable data directory '{}' is not writable: {error}",
+            data_dir.display()
+        ));
+    }
+    Ok(())
+}
+
+fn resolve_launch_paths(args: &[String], cli_native_frame: bool) -> Result<LaunchPaths> {
+    let portable_flag = has_flag(args, "--portable");
+    let native_frame =
+        cli_native_frame || env_flag("SIGILNEST_NATIVE_FRAME") || env_flag("GLYPH_NATIVE_FRAME");
+    let explicit_data_dir = data_dir_from_args(args)?;
+    let marker_root = portable_marker_root()?;
+
+    if portable_flag && explicit_data_dir.is_some() {
+        return Err(anyhow!(
+            "--portable cannot be combined with --data-dir; choose one data-directory mode"
+        ));
+    }
+    if portable_flag && env_data_dir().is_some() {
+        return Err(anyhow!(
+            "--portable cannot be combined with SIGILNEST_DATA_DIR/GLYPH_DATA_DIR; unset the override or omit --portable"
+        ));
+    }
+
+    let portable_active = portable_flag || marker_root.is_some();
+    let portable_root = if portable_active {
+        Some(marker_root.unwrap_or(executable_directory()?))
+    } else {
+        None
+    };
+
+    let data_dir = if let Some(path) = explicit_data_dir {
+        path
+    } else if let Some(path) = env_data_dir() {
+        path
+    } else if portable_active {
+        let root = portable_root
+            .as_ref()
+            .expect("portable root is available when portable mode is active");
+        let data = root.join("data");
+        validate_portable_data_dir(&data)?;
+        data
+    } else {
+        crate::migration::resolve_default_data_dir()?
+    };
+
+    platform::set_portable_root(portable_root);
+    Ok(LaunchPaths {
+        data_dir,
+        native_frame,
+    })
 }

@@ -14,6 +14,7 @@ mod manifest;
 mod metadata;
 mod migration;
 mod offline;
+mod portable;
 mod remote;
 mod rules;
 mod selftest;
@@ -35,6 +36,8 @@ fn extract_data_dir(args, default_dir) {
             data_dir = args[index];
         } else if arg.starts_with("--data-dir=") {
             data_dir = arg[11..];
+        } else if arg == "--portable" {
+            // Host resolves the portable data directory before Rune starts.
         } else {
             forwarded.push(arg);
         }

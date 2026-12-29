@@ -26,11 +26,6 @@ fn non_empty_env(name: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// New default data directory without env overrides or migration side effects.
-pub(crate) fn default_new_data_dir() -> PathBuf {
-    crate::native::platform::default_data_dirs().0
-}
-
 /// Resolves the default data directory, migrating the known legacy default
 /// when no SigilNest directory exists yet. Explicit environment overrides are
 /// returned unchanged and never trigger migration.

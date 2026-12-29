@@ -9,6 +9,7 @@ pub mod platform;
 pub mod process;
 pub mod ui;
 pub mod util;
+pub mod win32;
 
 use rune::ContextError;
 

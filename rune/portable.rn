@@ -1,0 +1,103 @@
+use crate::config;
+use crate::instance;
+use crate::util;
+use sigilnest::fs;
+use sigilnest::log;
+use sigilnest::platform;
+
+fn rebase_managed_path(data_dir, path) {
+    if path == "" || fs::exists(path.clone()) {
+        return Ok(#{"managed": false, "path": path});
+    }
+    let normalized = path.replace("\\", "/");
+    let parts = normalized.split("/").collect::<Vec>();
+    let index = 0;
+    while index + 3 < parts.len() {
+        if parts[index] == "java" && parts[index + 2] == "bin" {
+            let major = parts[index + 1];
+            let exe = parts[index + 3];
+            if (exe == "java" || exe == "java.exe")
+                && sigilnest::util::regex_is_match("^[0-9]+$", major.clone())?
+            {
+                let bin_dir = fs::join_path(
+                    fs::join_path(fs::join_path(data_dir.clone(), "java"), major),
+                    "bin",
+                );
+                let candidate = fs::join_path(bin_dir, exe);
+                if fs::is_file(candidate.clone()) {
+                    return Ok(#{"managed": true, "path": candidate});
+                }
+                // The path has the launcher-managed layout but the runtime is
+                // not present in this portable data directory; clear the stale
+                // launcher-owned selection instead of failing later on a path
+                // from the directory's previous location.
+                return Ok(#{"managed": true, "path": ""});
+            }
+        }
+        index += 1;
+    }
+    Ok(#{"managed": false, "path": path})
+}
+
+pub fn rebase_managed_java_paths(data_dir) {
+    if platform::portable_root() == "" {
+        return Ok(true);
+    }
+    let cfg = config::load(data_dir.clone())?;
+    let current = cfg["java_path"];
+    if current != "" {
+        let updated = rebase_managed_path(data_dir.clone(), current.clone())?;
+        if updated["managed"] && updated["path"] != current {
+            log::info("portable mode: updated stale managed Java path");
+            cfg["java_path"] = updated["path"];
+            config::save(data_dir.clone(), cfg.clone())?;
+        }
+    }
+    let instances_root = fs::join_path(data_dir.clone(), "instances");
+    if !fs::is_dir(instances_root.clone()) {
+        return Ok(true);
+    }
+    let entries = match fs::list_dir(instances_root) {
+        Ok(value) => value,
+        Err(_) => return Ok(true),
+    };
+    for entry in entries {
+        if !fs::is_dir(entry.clone()) {
+            continue;
+        }
+        let name = match fs::file_name(entry) {
+            Some(value) => value,
+            None => continue,
+        };
+        let metadata = match instance::load(data_dir.clone(), name.clone()) {
+            Ok(value) => value,
+            Err(error) => {
+                log::warn(`portable mode: skipping unreadable instance '${name}': ${error}`);
+                continue;
+            }
+        };
+        let java_path = match util::opt_str(metadata.clone(), "java_path") {
+            Some(value) => value,
+            None => "",
+        };
+        if java_path == "" {
+            continue;
+        }
+        let updated = match rebase_managed_path(data_dir.clone(), java_path.clone()) {
+            Ok(value) => value,
+            Err(error) => {
+                log::warn(`portable mode: could not rebase Java path for '${name}': ${error}`);
+                continue;
+            }
+        };
+        if updated["managed"] && updated["path"] != java_path {
+            metadata["java_path"] = updated["path"];
+            if updated["path"] == "" {
+                metadata["java_major"] = 0;
+            }
+            instance::save(data_dir.clone(), name.clone(), metadata)?;
+            log::info(`portable mode: updated stale managed Java path for instance '${name}'`);
+        }
+    }
+    Ok(true)
+}

@@ -7,6 +7,7 @@ license = "GPL-3.0-only"
 description = "An open-source, cross-platform Minecraft launcher built with Rune and Rust."
 homepage = "https://sigilnest.com"
 repository = "https://github.com/ValenscoA/sigilnest"
+default-run = "sigilnest"
 
 [dependencies]
 anyhow = "1"
@@ -30,11 +31,30 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
 
+[features]
+# Development-only software screenshot harness; never enabled in release builds.
+visual-tests = []
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
 [build-dependencies]
 slint-build = "=1.19.1"
+winresource = { version = "=0.1.34", default-features = false }
 
 [dev-dependencies]
-i-slint-backend-testing = "=1.19.1"
+i-slint-backend-testing = { version = "=1.19.1", features = ["renderer-software"] }
 
 [profile.release]
 lto = "thin"

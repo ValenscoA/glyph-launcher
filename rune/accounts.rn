@@ -1,5 +1,6 @@
 use crate::auth;
 use crate::util;
+use sigilnest::crypto;
 use sigilnest::fs;
 use sigilnest::keyring;
 use sigilnest::log;
@@ -7,10 +8,17 @@ use sigilnest::net;
 use sigilnest::platform;
 
 fn keyring_service() {
+    let root = platform::portable_root();
+    if root != "" {
+        return "sigilnest-portable-" + crypto::sha256_string(root);
+    }
     "sigilnest"
 }
 
 fn legacy_keyring_service() {
+    if platform::portable_root() != "" {
+        return "";
+    }
     "glyph-launcher"
 }
 
@@ -764,9 +772,12 @@ fn save_session(uuid, payload) {
     if readback != text {
         return Err("keyring storage verification failed: stored credentials do not match");
     }
-    match keyring::delete_secret(legacy_keyring_service(), account) {
-        Ok(_) => {}
-        Err(_) => {}
+    let legacy_service = legacy_keyring_service();
+    if legacy_service != "" {
+        match keyring::delete_secret(legacy_service, account) {
+            Ok(_) => {}
+            Err(_) => {}
+        }
     }
     Ok(true)
 }
@@ -784,7 +795,11 @@ fn load_session(uuid) {
         }
         None => {}
     }
-    let legacy = match keyring::get_secret(legacy_keyring_service(), account.clone()) {
+    let legacy_service = legacy_keyring_service();
+    if legacy_service == "" {
+        return Ok(None);
+    }
+    let legacy = match keyring::get_secret(legacy_service.clone(), account.clone()) {
         Ok(value) => value,
         Err(error) => return Err(`cannot read legacy credentials from OS keyring: ${error}`),
     };
@@ -802,7 +817,7 @@ fn load_session(uuid) {
     if readback != legacy_text {
         return Err("credential migration verification failed: stored value does not match");
     }
-    match keyring::delete_secret(legacy_keyring_service(), account) {
+    match keyring::delete_secret(legacy_service, account) {
         Ok(_) => {}
         Err(_) => {}
     }
@@ -812,7 +827,12 @@ fn load_session(uuid) {
 pub fn delete_session(uuid) {
     let account = keyring_account(uuid);
     let primary = keyring::delete_secret(keyring_service(), account.clone());
-    let legacy = keyring::delete_secret(legacy_keyring_service(), account);
+    let legacy_service = legacy_keyring_service();
+    let legacy = if legacy_service == "" {
+        Ok(false)
+    } else {
+        keyring::delete_secret(legacy_service, account)
+    };
     match primary {
         Err(error) => Err(error),
         Ok(_) => legacy,

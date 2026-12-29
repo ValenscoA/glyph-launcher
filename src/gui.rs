@@ -306,6 +306,8 @@ impl GuiApp {
         };
         app.ui.set_data_dir_text(host.data_dir.clone().into());
         app.ui.set_app_version(host.launcher_version.clone().into());
+        app.ui.set_windows_mode(host.mc_os == "windows");
+        app.ui.set_native_frame(host.native_frame);
         app.ui.set_platform_text(
             format!(
                 "{} {} · {}",
@@ -345,6 +347,8 @@ impl GuiApp {
 }
 
 pub(crate) fn run_gui(rune_source: RuneSource, host: HostInfo) -> Result<()> {
+    crate::native::platform::init_windows_gui_identity()
+        .map_err(|error| anyhow!("initializing native GUI identity: {error}"))?;
     let app = GuiApp::new(rune_source, host)?;
     let timer = Timer::default();
     let ui_weak = app.ui.as_weak();
@@ -2958,6 +2962,66 @@ mod tests {
         text.contains(&escaped) || text.contains(value)
     }
 
+    fn init_gui_test_backend() {
+        #[cfg(feature = "visual-tests")]
+        {
+            use i_slint_backend_testing::testing_backend::{TestingBackend, TestingBackendOptions};
+            let options = TestingBackendOptions {
+                renderer_name: Some("software".into()),
+                ..Default::default()
+            };
+            assert!(
+                slint::platform::set_platform(Box::new(TestingBackend::new(options))).is_ok(),
+                "testing backend already initialized"
+            );
+        }
+        #[cfg(not(feature = "visual-tests"))]
+        {
+            i_slint_backend_testing::init_no_event_loop();
+        }
+    }
+
+    #[cfg(feature = "visual-tests")]
+    fn capture_visual(ui: &MainWindow, name: &str, width: f32, height: f32) {
+        let Some(output) = std::env::var_os("SIGILNEST_VISUAL_OUT") else {
+            return;
+        };
+        let directory = PathBuf::from(output);
+        fs::create_dir_all(&directory).expect("create visual output directory");
+        let scale = ui.window().scale_factor().max(0.5);
+        let previous = ui.window().size();
+        let previous_logical = slint::LogicalSize::new(
+            previous.width as f32 / scale,
+            previous.height as f32 / scale,
+        );
+        ui.window().set_size(slint::LogicalSize::new(width, height));
+        let snapshot = ui
+            .window()
+            .take_snapshot()
+            .expect("take headless software snapshot");
+        let image = image::RgbaImage::from_raw(
+            snapshot.width(),
+            snapshot.height(),
+            snapshot.as_bytes().to_vec(),
+        )
+        .expect("snapshot byte buffer size");
+        image
+            .save(directory.join(format!("{name}.png")))
+            .expect("write visual snapshot PNG");
+        ui.window().set_size(previous_logical);
+    }
+
+    #[cfg(not(feature = "visual-tests"))]
+    fn capture_visual(_ui: &MainWindow, _name: &str, _width: f32, _height: f32) {}
+
+    fn capture_main_sizes(ui: &MainWindow) {
+        capture_visual(ui, "main-dark-900x620", 900.0, 620.0);
+        capture_visual(ui, "main-dark-1000x720", 1000.0, 720.0);
+        capture_visual(ui, "main-dark-1120x760", 1120.0, 760.0);
+        capture_visual(ui, "main-dark-1280x800", 1280.0, 800.0);
+        capture_visual(ui, "main-dark-selected-1000x900", 1000.0, 900.0);
+    }
+
     struct TestDir(PathBuf);
 
     impl TestDir {
@@ -3088,7 +3152,7 @@ mod tests {
         let _ui_guard = crate::native::ui::UI_TEST_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        i_slint_backend_testing::init_no_event_loop();
+        init_gui_test_backend();
         let temp = TestDir::new("smoke");
         let data_dir = temp.0.join("data");
         fs::create_dir_all(data_dir.join("meta/versions")).unwrap();
@@ -3266,12 +3330,16 @@ mod tests {
             app.ui.get_config_manifest_url(),
             "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
         );
-        assert_eq!(app.ui.get_app_version(), env!("CARGO_PKG_VERSION"));
+        let expected_launcher_version =
+            option_env!("SIGILNEST_LAUNCHER_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
+        assert_eq!(app.ui.get_app_version(), expected_launcher_version);
+        capture_main_sizes(&app.ui);
 
         // Real keyboard events drive the global shortcuts and Escape handling.
         send_shortcut(&app.ui, "n");
         app.poll_events();
         assert!(app.ui.get_create_dialog_open());
+        capture_visual(&app.ui, "create-instance-dialog", 1000.0, 900.0);
         send_key(&app.ui, "\u{001b}", true);
         send_key(&app.ui, "\u{001b}", false);
         app.poll_events();
@@ -3279,6 +3347,7 @@ mod tests {
         send_shortcut(&app.ui, "e");
         app.poll_events();
         assert_eq!(app.ui.get_current_view(), 1);
+        capture_visual(&app.ui, "instance-editor", 1000.0, 900.0);
         send_key(&app.ui, "\u{001b}", true);
         send_key(&app.ui, "\u{001b}", false);
         app.poll_events();
@@ -3286,6 +3355,7 @@ mod tests {
         send_shortcut(&app.ui, ",");
         app.poll_events();
         assert_eq!(app.ui.get_current_view(), 2);
+        capture_visual(&app.ui, "settings-general", 1000.0, 900.0);
         send_key(&app.ui, "\u{001b}", true);
         send_key(&app.ui, "\u{001b}", false);
         app.poll_events();
@@ -3458,6 +3528,7 @@ mod tests {
         assert_eq!(app.ui.global::<Theme>().get_mode(), "light");
         click_accessible(&app.ui, "Save Changes");
         wait_for_idle(&app);
+        capture_visual(&app.ui, "settings-light", 1000.0, 900.0);
         assert!(!app.ui.get_group_instances());
         assert!(!app.ui.get_watermark_enabled());
         assert!(app.ui.get_transparency_enabled());
@@ -3485,6 +3556,7 @@ mod tests {
         click_accessible(&app.ui, "Translucent window background (where supported)");
         click_accessible(&app.ui, "Save Changes");
         wait_for_idle(&app);
+        capture_visual(&app.ui, "settings-dark", 1000.0, 900.0);
         let config_text = fs::read_to_string(data_dir.join("config.toml")).unwrap();
         assert!(
             config_text.contains("ui_theme = \"dark\""),
@@ -3515,6 +3587,7 @@ mod tests {
             .window()
             .set_size(slint::LogicalSize::new(1000.0, 1050.0));
         click_accessible(&app.ui, "Java");
+        capture_visual(&app.ui, "java-manager", 1000.0, 1050.0);
         app.ui
             .set_config_java_path(fake_java_canonical.to_string_lossy().to_string().into());
         click_accessible(&app.ui, "Probe");
@@ -3632,6 +3705,7 @@ mod tests {
         click_accessible(&app.ui, "Accounts");
         click_accessible(&app.ui, "Refresh Avatars");
         wait_for_idle(&app);
+        capture_visual(&app.ui, "accounts-dialog", 1000.0, 900.0);
         assert!(app.ui.get_status_text().contains("Cached"));
         click_accessible(&app.ui, "Use");
         wait_for_idle(&app);
@@ -3769,6 +3843,7 @@ mod tests {
         app.ui.set_settings_section("accounts".into());
         wait_for_idle(&app);
         click_accessible(&app.ui, "Add Offline");
+        capture_visual(&app.ui, "offline-account-dialog", 1000.0, 900.0);
         assert!(app.ui.get_offline_account_open());
         app.ui.set_offline_account_username("LocalGui".into());
         click_accessible(&app.ui, "Create Offline Account");
@@ -3838,6 +3913,15 @@ mod tests {
         wait_for_idle(&app);
         assert!(!app.ui.get_offline_readiness_open());
 
+        app.ui.set_about_dialog_open(true);
+        capture_visual(&app.ui, "about-dialog", 1000.0, 900.0);
+        app.ui.set_about_dialog_open(false);
+        app.ui.set_current_view(0);
+        app.ui.set_theme_mode("light".into());
+        apply_appearance(&app.ui);
+        capture_visual(&app.ui, "main-light-1000x900", 1000.0, 900.0);
+        app.ui.set_theme_mode("dark".into());
+        apply_appearance(&app.ui);
         app.ui.invoke_cancel_task();
         assert!(app.ui.get_status_text().contains("Cancelling"));
         assert!(native_ui::cancel_requested());

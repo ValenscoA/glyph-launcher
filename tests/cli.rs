@@ -1675,6 +1675,222 @@ fn isolated_binary_runs_without_repository_or_rune_override() {
 }
 
 #[test]
+fn portable_marker_uses_portable_data_rebases_java_and_validates_markers() {
+    let temp = TempDir::new("portable-mode");
+    let jdk = fake_jdk(&temp.path);
+    let binary_name = if cfg!(windows) {
+        "sigilnest.exe"
+    } else {
+        "sigilnest"
+    };
+    let java_exe = if cfg!(windows) { "java.exe" } else { "java" };
+    let isolated_home = temp.path.join("isolated-home");
+    let isolated_appdata = temp.path.join("isolated-appdata");
+    let isolated_local = temp.path.join("isolated-local");
+    let isolated_xdg = temp.path.join("isolated-xdg");
+    let unrelated_cwd = temp.path.join("unrelated-cwd");
+    fs::create_dir_all(&isolated_home).unwrap();
+    fs::create_dir_all(&isolated_appdata).unwrap();
+    fs::create_dir_all(&isolated_local).unwrap();
+    fs::create_dir_all(&isolated_xdg).unwrap();
+    fs::create_dir_all(&unrelated_cwd).unwrap();
+
+    let make_portable_dir = |name: &str, marker: Option<&str>| -> PathBuf {
+        let dir = temp.path.join(name);
+        fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join(binary_name);
+        fs::copy(env!("CARGO_BIN_EXE_sigilnest"), &exe).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut permissions = fs::metadata(&exe).unwrap().permissions();
+            permissions.set_mode(0o755);
+            fs::set_permissions(&exe, permissions).unwrap();
+        }
+        if let Some(marker_text) = marker {
+            fs::write(dir.join("portable.marker"), marker_text).unwrap();
+        }
+        dir
+    };
+    let run_in = |exe: &Path, args: &[&str], env_extra: &[(&str, &str)]| -> Output {
+        let mut command = Command::new(exe);
+        command.current_dir(&unrelated_cwd);
+        command.args(args);
+        clear_project_env(&mut command, &jdk);
+        command.env("HOME", &isolated_home);
+        command.env("USERPROFILE", &isolated_home);
+        command.env("APPDATA", &isolated_appdata);
+        command.env("LOCALAPPDATA", &isolated_local);
+        command.env("XDG_DATA_HOME", &isolated_xdg);
+        command.env("XDG_CONFIG_HOME", &isolated_xdg);
+        command.env("XDG_CACHE_HOME", &isolated_xdg);
+        for (key, value) in env_extra {
+            command.env(key, value);
+        }
+        command.output().expect("run portable binary")
+    };
+    let normal_data_dir = if cfg!(windows) {
+        isolated_appdata.join("SigilNest")
+    } else if cfg!(target_os = "macos") {
+        isolated_home.join("Library/Application Support/SigilNest")
+    } else {
+        isolated_xdg.join("sigilnest")
+    };
+    let assert_normal_data_absent = || {
+        assert!(
+            !normal_data_dir.exists(),
+            "portable mode must not write normal data directory {}",
+            normal_data_dir.display()
+        );
+    };
+
+    let portable_root = make_portable_dir("Portable Test", Some("sigilnest-portable-v1\n"));
+    let exe = portable_root.join(binary_name);
+    let portable_data = portable_root.join("data");
+
+    let version = run_in(&exe, &["version"], &[]);
+    assert_success(&version, "portable version");
+    assert!(String::from_utf8_lossy(&version.stdout).contains("SigilNest"));
+    let init = run_in(&exe, &["config", "init"], &[]);
+    assert_success(&init, "portable config init");
+    assert!(portable_data.join("config.toml").is_file());
+    let add = run_in(&exe, &["accounts", "add-offline", "PortableTester"], &[]);
+    assert_success(&add, "portable offline account add");
+    let select = run_in(&exe, &["accounts", "select", "PortableTester"], &[]);
+    assert_success(&select, "portable offline account select");
+    let offline = run_in(&exe, &["config", "set", "offline_mode", "true"], &[]);
+    assert_success(&offline, "portable offline mode");
+    assert!(portable_data.join("accounts.json").is_file());
+    assert_normal_data_absent();
+
+    let instance_dir = portable_data.join("instances/pdemo");
+    fs::create_dir_all(instance_dir.join("minecraft/saves/world1")).unwrap();
+    fs::write(
+        instance_dir.join("minecraft/saves/world1/level.dat"),
+        b"world",
+    )
+    .unwrap();
+    let fake_java = portable_data.join("java/21/bin").join(java_exe);
+    fs::create_dir_all(fake_java.parent().unwrap()).unwrap();
+    fs::write(&fake_java, b"fake-java").unwrap();
+    let instance = json!({
+        "schema": 1,
+        "name": "pdemo",
+        "version_id": "1.21.1",
+        "version_type": "release",
+        "java_required": 21,
+        "java_path": fake_java.to_string_lossy(),
+        "java_major": 21
+    });
+    fs::write(instance_dir.join("instance.json"), instance.to_string()).unwrap();
+    let config_path = portable_data.join("config.toml");
+    let config_text = fs::read_to_string(&config_path).unwrap();
+    let stale_literal = fake_java.to_string_lossy().replace('\'', "");
+    let mut replaced = false;
+    let updated_config = config_text
+        .lines()
+        .map(|line| {
+            if line.trim_start().starts_with("java_path") {
+                replaced = true;
+                format!("java_path = '{stale_literal}'")
+            } else {
+                line.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(replaced, "config.toml should contain java_path");
+    fs::write(&config_path, format!("{updated_config}\n")).unwrap();
+
+    let moved_root = temp.path.join("Moved Portable Ünïcode 2");
+    fs::rename(&portable_root, &moved_root).unwrap();
+    let moved_exe = moved_root.join(binary_name);
+    let moved_data = moved_root.join("data");
+    let moved_java = fs::canonicalize(moved_data.join("java/21/bin").join(java_exe)).unwrap();
+    let accounts = run_in(&moved_exe, &["accounts", "list"], &[]);
+    assert_success(&accounts, "moved portable accounts");
+    assert!(String::from_utf8_lossy(&accounts.stdout).contains("PortableTester"));
+    let instances = run_in(&moved_exe, &["instances"], &[]);
+    assert_success(&instances, "moved portable instances");
+    assert!(String::from_utf8_lossy(&instances.stdout).contains("pdemo"));
+    assert_eq!(
+        fs::read(moved_data.join("instances/pdemo/minecraft/saves/world1/level.dat")).unwrap(),
+        b"world"
+    );
+    let moved_config = fs::read_to_string(moved_data.join("config.toml")).unwrap();
+    assert!(
+        toml_contains_value(&moved_config, &moved_java.to_string_lossy()),
+        "portable config Java path was not rebased: {moved_config}"
+    );
+    let moved_metadata: Value = serde_json::from_str(
+        &fs::read_to_string(moved_data.join("instances/pdemo/instance.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        moved_metadata["java_path"],
+        json!(moved_java.to_string_lossy())
+    );
+    assert_normal_data_absent();
+
+    let explicit_dir = temp.path.join("explicit data");
+    let explicit = run_in(
+        &moved_exe,
+        &[
+            "--data-dir",
+            explicit_dir.to_str().unwrap(),
+            "config",
+            "init",
+        ],
+        &[],
+    );
+    assert_success(&explicit, "explicit data dir in portable install");
+    assert!(explicit_dir.join("config.toml").is_file());
+
+    let env_dir = temp.path.join("env data");
+    let env_override = run_in(
+        &moved_exe,
+        &["config", "init"],
+        &[("SIGILNEST_DATA_DIR", env_dir.to_str().unwrap())],
+    );
+    assert_success(&env_override, "env override in portable install");
+    assert!(env_dir.join("config.toml").is_file());
+
+    let conflict = run_in(
+        &moved_exe,
+        &[
+            "--portable",
+            "--data-dir",
+            explicit_dir.to_str().unwrap(),
+            "version",
+        ],
+        &[],
+    );
+    assert_eq!(conflict.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&conflict.stderr).contains("cannot be combined"));
+
+    let markerless_root = make_portable_dir("markerless", None);
+    let markerless_exe = markerless_root.join(binary_name);
+    let markerless = run_in(&markerless_exe, &["--portable", "config", "init"], &[]);
+    assert_success(&markerless, "explicit --portable without marker");
+    assert!(markerless_root.join("data/config.toml").is_file());
+
+    let invalid_root = make_portable_dir("invalid-marker", Some("wrong-marker\n"));
+    let invalid_exe = invalid_root.join(binary_name);
+    let invalid = run_in(&invalid_exe, &["version"], &[]);
+    assert_eq!(invalid.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("portable marker"));
+    assert_normal_data_absent();
+
+    let not_dir_root = make_portable_dir("not-dir-marker", Some("sigilnest-portable-v1\n"));
+    fs::write(not_dir_root.join("data"), b"blocking file").unwrap();
+    let not_dir_exe = not_dir_root.join(binary_name);
+    let not_dir = run_in(&not_dir_exe, &["version"], &[]);
+    assert_eq!(not_dir.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&not_dir.stderr).contains("portable data path"));
+    assert_normal_data_absent();
+}
+
+#[test]
 fn fresh_default_install_uses_sigilnest_directory() {
     let temp = TempDir::new("fresh-default");
     let jdk = fake_jdk(&temp.path);
@@ -2735,6 +2951,114 @@ fn stored_account_plan_and_refresh_on_launch() {
     assert_eq!(auth_server.refresh_calls(), 2);
 }
 
+#[cfg(target_os = "windows")]
+#[test]
+fn windows_long_jvm_args_use_argument_files_without_credentials_and_clean_up() {
+    let temp = TempDir::new("win-argfile");
+    let data_dir = temp.path.join("data");
+    let jdk = fake_jdk_with_script(&temp.path);
+    let native_jar = build_zip(&[("native/libtest.so", b"native-bytes")]);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let base_url = format!("http://{addr}");
+    let (routes, _hashes) = build_fixture(&base_url, native_jar);
+    let server = FixtureServer::start(listener, routes);
+    write_fixture_config(&data_dir, &server.base_url);
+    let install = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &["install", "test-release", "--instance", "fixture"],
+        &[],
+    );
+    assert_success(&install, "install fixture for Windows argument-file launch");
+
+    let metadata_path = data_dir.join("instances/fixture/instance.json");
+    let mut metadata: Value =
+        serde_json::from_str(&fs::read_to_string(&metadata_path).unwrap()).unwrap();
+    let long_args: Vec<String> = (0..40)
+        .map(|index| format!("-Dlong{index}={}", "x".repeat(800)))
+        .collect();
+    metadata["jvm_args"] = json!(long_args);
+    fs::write(&metadata_path, metadata.to_string()).unwrap();
+
+    let token = "windows-arg-file-secret-token";
+    let base_env = [
+        ("SIGILNEST_MINECRAFT_ACCESS_TOKEN", token),
+        (
+            "SIGILNEST_MINECRAFT_UUID",
+            "0123456789abcdef0123456789abcdef",
+        ),
+        ("SIGILNEST_MINECRAFT_USERNAME", "ArgFilePlayer"),
+    ];
+    let capture = temp.path.join("capture.txt");
+    let mut success_env = base_env.to_vec();
+    success_env.push(("SIGILNEST_TEST_CAPTURE", capture.to_str().unwrap()));
+    let launch = run_sigilnest(&data_dir, &jdk, &["launch", "fixture"], &success_env);
+    assert_success(&launch, "launch with argument files");
+    let stdout = String::from_utf8_lossy(&launch.stdout);
+    let stderr = String::from_utf8_lossy(&launch.stderr);
+    assert!(!stdout.contains(token));
+    assert!(!stderr.contains(token));
+    let captured = fs::read_to_string(&capture).unwrap();
+    let lines: Vec<&str> = captured.lines().collect();
+    assert!(
+        lines.contains(&"ATFILE_PRESENT=1"),
+        "argument file was not passed: {captured}"
+    );
+    let file_lines: Vec<&str> = lines
+        .iter()
+        .filter_map(|line| line.strip_prefix("ATFILE_LINE="))
+        .collect();
+    assert!(
+        file_lines.iter().any(|line| line.contains("-Dlong0=")),
+        "argument file did not contain long JVM args: {captured}"
+    );
+    assert!(
+        file_lines.iter().all(|line| !line.contains(token)),
+        "credentials must not be written to Java argument files"
+    );
+    assert!(lines.contains(&"ARG=--accessToken"));
+    assert!(lines.contains(&format!("ARG={token}").as_str()));
+    let tmp = data_dir.join("tmp");
+    if tmp.is_dir() {
+        let leftover = fs::read_dir(&tmp)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".sigilnest-java-args-")
+            })
+            .count();
+        assert_eq!(leftover, 0, "argument files must be cleaned after launch");
+    }
+
+    // A failed launch must also clean up its temporary argument files.
+    let capture_fail = temp.path.join("capture-fail.txt");
+    let mut fail_env = base_env.to_vec();
+    fail_env.push(("SIGILNEST_TEST_CAPTURE", capture_fail.to_str().unwrap()));
+    fail_env.push(("SIGILNEST_TEST_EXIT", "9"));
+    let failed = run_sigilnest(&data_dir, &jdk, &["launch", "fixture"], &fail_env);
+    assert_eq!(failed.status.code(), Some(9));
+    if tmp.is_dir() {
+        let leftover = fs::read_dir(&tmp)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".sigilnest-java-args-")
+            })
+            .count();
+        assert_eq!(
+            leftover, 0,
+            "argument files must be cleaned after failed launch"
+        );
+    }
+}
+
 #[test]
 fn launch_runs_stub_java_with_session_and_strips_auth_env() {
     let temp = TempDir::new("launch");
@@ -3516,7 +3840,11 @@ fn instance_management_settings_quick_play_and_java_manager() {
     );
     assert_eq!(export_again.status.code(), Some(1));
 
-    let shortcut_path = temp.path.join("copy1-shortcut");
+    let shortcut_path = if cfg!(windows) {
+        temp.path.join("copy1-shortcut.lnk")
+    } else {
+        temp.path.join("copy1-shortcut")
+    };
     let shortcut = run_sigilnest(
         &data_dir,
         &jdk,
@@ -3529,27 +3857,30 @@ fn instance_management_settings_quick_play_and_java_manager() {
         &[],
     );
     assert_success(&shortcut, "instance shortcut");
-    let shortcut_text = fs::read_to_string(&shortcut_path).unwrap();
-    if cfg!(target_os = "linux") {
+    if cfg!(windows) {
+        let bytes = fs::read(&shortcut_path).unwrap();
         assert!(
-            shortcut_text.contains("[Desktop Entry]"),
-            "shortcut: {shortcut_text}"
-        );
-        assert!(
-            shortcut_text.contains("launch \\\"copy1\\\"")
-                || shortcut_text.contains("launch \"copy1\""),
-            "shortcut: {shortcut_text}"
-        );
-    } else if cfg!(target_os = "macos") {
-        assert!(
-            shortcut_text.starts_with("#!/bin/sh"),
-            "shortcut: {shortcut_text}"
+            bytes.starts_with(&[0x4c, 0x00, 0x00, 0x00]),
+            "expected a Windows Shell Link"
         );
     } else {
-        assert!(
-            shortcut_text.contains("@echo off"),
-            "shortcut: {shortcut_text}"
-        );
+        let shortcut_text = fs::read_to_string(&shortcut_path).unwrap();
+        if cfg!(target_os = "linux") {
+            assert!(
+                shortcut_text.contains("[Desktop Entry]"),
+                "shortcut: {shortcut_text}"
+            );
+            assert!(
+                shortcut_text.contains("launch \\\"copy1\\\"")
+                    || shortcut_text.contains("launch \"copy1\""),
+                "shortcut: {shortcut_text}"
+            );
+        } else {
+            assert!(
+                shortcut_text.starts_with("#!/bin/sh"),
+                "shortcut: {shortcut_text}"
+            );
+        }
     }
 
     let source_dir = data_dir.join("instances/copy1");

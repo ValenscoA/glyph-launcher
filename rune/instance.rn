@@ -642,12 +642,20 @@ fn export_locked(data_dir, name, destination) {
 fn shortcut_extension(os) {
     let platform = shortcut_platform(os);
     if platform == "windows" {
-        "bat"
+        "lnk"
     } else if platform == "macos" {
         "command"
     } else {
         "desktop"
     }
+}
+
+fn windows_quote(value) {
+    let quoted = "\"" + value;
+    if value.ends_with("\\") {
+        quoted += "\\";
+    }
+    quoted + "\""
 }
 
 fn quote_posix(value) {
@@ -694,6 +702,24 @@ fn create_shortcut_locked(data_dir, name, destination, executable, os) {
     if fs::exists(target.clone()) {
         return Err(`shortcut destination already exists: '${target}'`);
     }
+    if os == "windows" {
+        if executable.contains("\"") || data_dir.contains("\"") || destination.contains("\"") {
+            return Err("Windows shortcut paths must not contain double quotes");
+        }
+        let arguments = "--data-dir " + windows_quote(data_dir) + " launch " + windows_quote(name);
+        let working_dir = match fs::parent_dir(executable.clone()) {
+            Some(value) => value,
+            None => "",
+        };
+        sigilnest::platform::create_windows_shortcut(
+            target.clone(),
+            executable.clone(),
+            arguments,
+            working_dir,
+            `Launch ${name} with SigilNest`,
+        )?;
+        return Ok(target);
+    }
     let content = if os == "linux" {
         "[Desktop Entry]\nType=Application\nVersion=1.0\n" +
         `Name=SigilNest - ${name}\n` +
@@ -702,20 +728,12 @@ fn create_shortcut_locked(data_dir, name, destination, executable, os) {
         " --data-dir " + desktop_exec_arg(data_dir) +
         " launch " + desktop_exec_arg(name) + "\n" +
         "Terminal=false\nStartupWMClass=com.sigilnest.launcher\nCategories=Game;\n"
-    } else if os == "macos" {
+    } else {
         "#!/bin/sh\nexec " + quote_posix(executable) +
         " --data-dir " + quote_posix(data_dir) +
         " launch " + quote_posix(name) + "\n"
-    } else {
-        if executable.contains("\"") || data_dir.contains("\"") || destination.contains("\"") {
-            return Err("Windows shortcut paths must not contain double quotes");
-        }
-        "@echo off\r\n\"" + executable.replace("%", "%%") + "\" --data-dir \"" +
-        data_dir.replace("%", "%%") + "\" launch \"" + name + "\"\r\n"
     };
     fs::write_string(target.clone(), content)?;
-    if os != "windows" {
-        fs::set_executable(target.clone())?;
-    }
+    fs::set_executable(target.clone())?;
     Ok(target)
 }

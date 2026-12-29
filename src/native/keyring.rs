@@ -175,29 +175,54 @@ mod tests {
 
     #[test]
     fn os_keyring_roundtrip_when_backend_available() {
+        const SECRET: &str = "synthetic-sigilnest-keyring-selftest-value";
         if test_backend_dir().is_some() {
+            println!("KEYRING_SELFTEST_RESULT=skipped reason=file_test_backend_enabled");
             return;
         }
         let nonce = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let account = format!("selftest-{}-{nonce}", std::process::id());
-        let entry = match keyring::Entry::new("sigilnest-launcher-selftest", &account) {
+        let service = format!("sigilnest-ci-selftest-{}-{nonce}", std::process::id());
+        let account = format!("synthetic-account-{nonce}");
+        let entry = match keyring::Entry::new(&service, &account) {
             Ok(entry) => entry,
-            Err(_) => return,
+            Err(error) => {
+                println!(
+                    "KEYRING_SELFTEST_RESULT=skipped reason=cannot-open-native-keyring backend_error={error}"
+                );
+                return;
+            }
         };
-        if entry
-            .set_password("sigilnest-keyring-selftest-value")
-            .is_err()
-        {
+        if let Err(error) = entry.set_password(SECRET) {
+            println!(
+                "KEYRING_SELFTEST_RESULT=skipped reason=native-keyring-write-unavailable backend_error={error}"
+            );
             return;
         }
-        assert_eq!(
-            entry.get_password().expect("read back keyring secret"),
-            "sigilnest-keyring-selftest-value"
-        );
-        entry.delete_credential().expect("delete keyring secret");
+        let read_result = entry.get_password();
+        let delete_result = entry.delete_credential();
+        let readback = match read_result {
+            Ok(value) => value,
+            Err(error) => {
+                let _ = delete_result;
+                panic!("could not read back synthetic credential: {error}");
+            }
+        };
+        if readback != SECRET {
+            panic!("native keyring returned unexpected synthetic credential value");
+        }
+        match delete_result {
+            Ok(()) => {}
+            Err(error) => panic!("could not delete synthetic credential: {error}"),
+        }
+        match entry.get_password() {
+            Err(keyring::Error::NoEntry) => {}
+            Ok(_) => panic!("synthetic credential remained after delete"),
+            Err(error) => panic!("could not verify synthetic credential deletion: {error}"),
+        }
+        println!("KEYRING_SELFTEST_RESULT=passed service_namespace=ci-unique");
     }
 
     #[test]

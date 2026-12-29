@@ -1,0 +1,360 @@
+name: Windows Distribution
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      extended_java:
+        description: "Run extended Java 8/17/21/25 real-runtime tests on x86_64"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows-package:
+    name: windows-${{ matrix.arch }}-distribution
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            os: windows-2025
+            target: x86_64-pc-windows-msvc
+          - arch: arm64
+            os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Windows diagnostics
+        shell: pwsh
+        run: |
+          Write-Host "runner.os=$env:RUNNER_OS target=${{ matrix.target }} arch=${{ matrix.arch }}"
+          [System.Runtime.InteropServices.RuntimeInformation]::OSDescription
+          [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture
+          [System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture
+          $PSVersionTable.PSVersion.ToString()
+          $env:PROCESSOR_ARCHITECTURE
+          $env:PROCESSOR_ARCHITEW6432
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: "1.101.0"
+          components: rustfmt, clippy
+
+      - name: Restore Cargo cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: windows-distribution-${{ matrix.arch }}-${{ matrix.target }}
+          workspaces: ". -> target"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Check formatting
+        shell: pwsh
+        run: cargo fmt --check
+
+      - name: Run Clippy
+        shell: pwsh
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Run Rust and CLI tests
+        shell: pwsh
+        run: cargo test --locked
+
+      - name: Run Rune self-tests
+        shell: pwsh
+        run: cargo run --locked -- --data-dir .ci-selftest self-test
+
+      - name: Headless Slint visual GUI tests
+        shell: pwsh
+        env:
+          SIGILNEST_VISUAL_OUT: ${{ runner.temp }}/sigilnest-visual
+        run: |
+          New-Item -ItemType Directory -Force -Path $env:SIGILNEST_VISUAL_OUT | Out-Null
+          cargo test --locked --features visual-tests --lib gui::tests::headless_gui_smoke_test -- --exact --nocapture
+
+      - name: Native Credential Manager test (trusted contexts)
+        if: github.event_name != 'pull_request'
+        shell: pwsh
+        run: |
+          ./scripts/test-windows-credentials.ps1 -ReportPath "$env:RUNNER_TEMP\sigilnest-credential-report.txt"
+
+      - name: Credential Manager test policy (pull requests)
+        if: github.event_name == 'pull_request'
+        shell: pwsh
+        run: |
+          "SKIP native-credential-manager: synthetic native Windows Credential Manager tests run only in trusted push/workflow_dispatch contexts" |
+            Tee-Object -FilePath "$env:RUNNER_TEMP\sigilnest-credential-report.txt"
+
+      - name: Install pinned Inno Setup 7.1.1
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $url = "https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe"
+          $expected = "8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0"
+          $installer = Join-Path $env:RUNNER_TEMP "innosetup-7.1.1-x64.exe"
+          Invoke-WebRequest -Uri $url -OutFile $installer
+          $actual = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) { throw "Inno Setup checksum mismatch: $actual" }
+          $signature = Get-AuthenticodeSignature -LiteralPath $installer
+          if ($signature.Status -ne "Valid") { throw "Inno Setup Authenticode status: $($signature.Status)" }
+          if ([string]$signature.SignerCertificate.Subject -notmatch "Pyrsys") { throw "unexpected Inno Setup signer: $($signature.SignerCertificate.Subject)" }
+          $installRoot = Join-Path $env:RUNNER_TEMP "InnoSetup7"
+          if (Test-Path -LiteralPath $installRoot) { Remove-Item -LiteralPath $installRoot -Recurse -Force }
+          $psi = [System.Diagnostics.ProcessStartInfo]::new()
+          $psi.FileName = $installer
+          foreach ($arg in @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/DIR=$installRoot")) { [void]$psi.ArgumentList.Add($arg) }
+          $psi.UseShellExecute = $false
+          $process = [System.Diagnostics.Process]::Start($psi)
+          if (-not $process.WaitForExit(180000)) {
+            try { $process.Kill() } catch {}
+            throw "Inno Setup installer timed out"
+          }
+          if ($process.ExitCode -ne 0) { throw "Inno Setup installer exited with $($process.ExitCode)" }
+          $iscc = Get-ChildItem -LiteralPath $installRoot -Filter "ISCC.exe" -File -Recurse |
+            Select-Object -First 1
+          if ($null -eq $iscc) { throw "ISCC.exe was not found after Inno Setup installation" }
+          "ISCC_PATH=$($iscc.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Build two CI-only versions with version injection
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          "PACKAGE_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $oldVersion = "0.0.9-ci.1"
+          $oldBin = Join-Path (Get-Location) "target/windows-lifecycle/old-bin"
+          if (Test-Path -LiteralPath $oldBin) { Remove-Item -LiteralPath $oldBin -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path $oldBin | Out-Null
+          $env:SIGILNEST_PACKAGE_VERSION = $oldVersion
+          cargo build --locked --release --bins
+          if ($LASTEXITCODE -ne 0) { throw "old version release build failed" }
+          Copy-Item -LiteralPath target/release/sigilnest.exe -Destination (Join-Path $oldBin "sigilnest.exe") -Force
+          Copy-Item -LiteralPath target/release/sigilnest-gui.exe -Destination (Join-Path $oldBin "sigilnest-gui.exe") -Force
+          Remove-Item Env:SIGILNEST_PACKAGE_VERSION
+          cargo build --locked --release --bins
+          if ($LASTEXITCODE -ne 0) { throw "new version release build failed" }
+          $oldDist = Join-Path (Get-Location) "target/windows-lifecycle/old-dist"
+          if (Test-Path -LiteralPath $oldDist) { Remove-Item -LiteralPath $oldDist -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path $oldDist | Out-Null
+          ./scripts/package-windows-distribution.ps1 -BinaryDir $oldBin -Version $oldVersion -Arch "${{ matrix.arch }}" -Target "${{ matrix.target }}" -IsccPath $env:ISCC_PATH -OutputDir $oldDist -Commit $env:GITHUB_SHA -InstallerOnly
+
+      - name: Contract Windows binary metadata, manifest and resources
+        shell: pwsh
+        run: |
+          $version = $env:PACKAGE_VERSION
+          $parts = @((($version -split '[-+]')[0]).Split('.') | ForEach-Object { [int]$_ })
+          while ($parts.Count -lt 3) { $parts += 0 }
+          $build = 0
+          if ($version.Contains("-")) {
+            $suffix = ($version.Substring($version.IndexOf("-") + 1) -split '\+')[0]
+            foreach ($token in $suffix.Split('.')) { $parsed = 0; if ([int]::TryParse($token, [ref]$parsed)) { $build = $parsed } }
+          }
+          $fileVersion = "$($parts[0]).$($parts[1]).$($parts[2]).$build"
+          & ./scripts/verify-windows-binary.ps1 -Path target/release/sigilnest.exe -ExpectedArch "${{ matrix.arch }}" -ExpectedVersion $version -ExpectedFileVersion $fileVersion -Role app -ExpectedSubsystem console
+          & ./scripts/verify-windows-binary.ps1 -Path target/release/sigilnest-gui.exe -ExpectedArch "${{ matrix.arch }}" -ExpectedVersion $version -ExpectedFileVersion $fileVersion -Role app -ExpectedSubsystem windows
+
+      - name: Native smoke test
+        shell: pwsh
+        env:
+          SIGILNEST_NATIVE_REPORT: ${{ runner.temp }}\sigilnest-native-report.txt
+        run: .\scripts\test-native-windows.ps1 -Binary .\target\release\sigilnest.exe
+
+      - name: Package Windows installer, portable ZIP and checksums
+        shell: pwsh
+        run: |
+          ./scripts/package-windows-distribution.ps1 -BinaryDir target/release -Version $env:PACKAGE_VERSION -Arch "${{ matrix.arch }}" -Target "${{ matrix.target }}" -IsccPath $env:ISCC_PATH -OutputDir dist -Commit $env:GITHUB_SHA
+
+      - name: Portable distribution lifecycle tests
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem -LiteralPath dist -Filter "SigilNest-$env:PACKAGE_VERSION-windows-${{ matrix.arch }}-portable.zip" -File | Select-Object -First 1
+          if ($null -eq $zip) { throw "portable ZIP missing" }
+          ./scripts/test-windows-portable.ps1 -PortableZip $zip.FullName -ExpectedVersion $env:PACKAGE_VERSION -ExpectedArch "${{ matrix.arch }}"
+
+      - name: Installer lifecycle tests
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem -LiteralPath dist -Filter "SigilNest-$env:PACKAGE_VERSION-windows-${{ matrix.arch }}-setup.exe" -File | Select-Object -First 1
+          $oldInstaller = Get-ChildItem -LiteralPath target/windows-lifecycle/old-dist -Filter "SigilNest-0.0.9-ci.1-windows-${{ matrix.arch }}-setup.exe" -File | Select-Object -First 1
+          if ($null -eq $installer -or $null -eq $oldInstaller) { throw "installer artifacts missing" }
+          ./scripts/test-windows-installer.ps1 -Installer $installer.FullName -OldInstaller $oldInstaller.FullName -ExpectedVersion $env:PACKAGE_VERSION -OldVersion "0.0.9-ci.1" -ExpectedArch "${{ matrix.arch }}" -DiagnosticDir "$env:RUNNER_TEMP\sigilnest-diagnostics" -ReportPath "$env:RUNNER_TEMP\sigilnest-installer-report.txt"
+
+      - name: Native Windows GUI startup test
+        shell: pwsh
+        run: |
+          ./scripts/test-windows-gui.ps1 -Binary target/release/sigilnest-gui.exe -ExpectedVersion $env:PACKAGE_VERSION -ReportPath "$env:RUNNER_TEMP\sigilnest-native-gui-report.txt"
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sigilnest-windows-${{ matrix.arch }}-setup
+          path: dist/SigilNest-*-windows-${{ matrix.arch }}-setup.exe
+          archive: false
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload portable ZIP artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sigilnest-windows-${{ matrix.arch }}-portable
+          path: dist/SigilNest-*-windows-${{ matrix.arch }}-portable.zip
+          archive: false
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload distribution checksums artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sigilnest-windows-${{ matrix.arch }}-checksums
+          path: dist/SigilNest-*-windows-${{ matrix.arch }}-SHA256SUMS.txt
+          archive: false
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload diagnostic reports and screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sigilnest-windows-${{ matrix.arch }}-diagnostics
+          path: |
+            ${{ runner.temp }}/sigilnest-native-report.txt
+            ${{ runner.temp }}/sigilnest-native-gui-report.txt
+            ${{ runner.temp }}/sigilnest-credential-report.txt
+            ${{ runner.temp }}/sigilnest-installer-report.txt
+            ${{ runner.temp }}/sigilnest-visual
+            ${{ runner.temp }}/sigilnest-diagnostics
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Job summary
+        if: always()
+        shell: pwsh
+        run: |
+          $summary = Join-Path $env:RUNNER_TEMP "windows-summary.txt"
+          $lines = New-Object System.Collections.Generic.List[string]
+          $lines.Add("### windows-${{ matrix.arch }}-distribution")
+          $lines.Add("- target: ``${{ matrix.target }}``")
+          $lines.Add("- commit: ``$env:GITHUB_SHA``")
+          $lines.Add("- package version: ``$env:PACKAGE_VERSION``")
+          foreach ($report in @(
+            (Join-Path $env:RUNNER_TEMP "sigilnest-native-report.txt"),
+            (Join-Path $env:RUNNER_TEMP "sigilnest-native-gui-report.txt"),
+            (Join-Path $env:RUNNER_TEMP "sigilnest-credential-report.txt"),
+            (Join-Path $env:RUNNER_TEMP "sigilnest-installer-report.txt")
+          )) {
+            if (Test-Path -LiteralPath $report) {
+              $lines.Add("- ``$(Split-Path -Leaf $report)``:")
+              foreach ($line in [System.IO.File]::ReadAllLines($report) | Select-Object -Last 8) {
+                $lines.Add("  - $line")
+              }
+            }
+          }
+          if (Test-Path -LiteralPath "dist") {
+            Get-ChildItem -LiteralPath "dist" -File |
+              Where-Object { $_.Name -match "windows-${{ matrix.arch }}" } |
+              Sort-Object Name |
+              ForEach-Object {
+                $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+                $lines.Add("- artifact ``$($_.Name)``: $($_.Length) bytes, SHA-256 ``$hash``")
+              }
+          }
+          $lines | Add-Content -Path $env:GITHUB_STEP_SUMMARY -Encoding utf8
+          $lines | Add-Content -Path $summary -Encoding utf8
+
+  windows-java:
+    name: windows-java-${{ matrix.arch }}
+    if: github.event_name != 'pull_request'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            os: windows-2025
+            target: x86_64-pc-windows-msvc
+          - arch: arm64
+            os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: "1.101.0"
+
+      - name: Restore Cargo cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: windows-java-${{ matrix.arch }}-${{ matrix.target }}
+          workspaces: ". -> target"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build release binary for real Java integration
+        shell: pwsh
+        run: cargo build --locked --release --bins
+
+      - name: Real Adoptium Java install, execute, corruption, repair and removal
+        shell: pwsh
+        env:
+          ARCH: ${{ matrix.arch }}
+          EXTENDED_JAVA: ${{ inputs.extended_java }}
+        run: |
+          $majors = @(21)
+          if ($env:EXTENDED_JAVA -eq "true") {
+            if ($env:ARCH -eq "x86_64") { $majors = @(21, 8, 17, 25) } else { $majors = @(21, 17, 25) }
+          }
+          ./scripts/test-windows-java.ps1 -Binary target/release/sigilnest.exe -Majors $majors -Repair -ReportPath "$env:RUNNER_TEMP\sigilnest-windows-java-report.txt"
+
+      - name: Upload Java integration report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sigilnest-windows-java-${{ matrix.arch }}-diagnostics
+          path: ${{ runner.temp }}/sigilnest-windows-java-report.txt
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Java job summary
+        if: always()
+        shell: pwsh
+        run: |
+          $lines = New-Object System.Collections.Generic.List[string]
+          $lines.Add("### windows-java-${{ matrix.arch }}")
+          $lines.Add("- target: ``${{ matrix.target }}``")
+          $lines.Add("- commit: ``$env:GITHUB_SHA``")
+          $report = Join-Path $env:RUNNER_TEMP "sigilnest-windows-java-report.txt"
+          if (Test-Path -LiteralPath $report) {
+            $lines.Add("- report:")
+            foreach ($line in [System.IO.File]::ReadAllLines($report) | Select-Object -Last 20) { $lines.Add("  - $line") }
+          }
+          $lines | Add-Content -Path $env:GITHUB_STEP_SUMMARY -Encoding utf8

@@ -1,13 +1,18 @@
 use std::env;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rune::{ContextError, Module};
 
 const MAX_SCAN_DEPTH: usize = 4;
 const MAX_CANDIDATES: usize = 256;
+const APP_USER_MODEL_ID: &str = "com.sigilnest.launcher";
+
+static PORTABLE_ROOT: OnceLock<PathBuf> = OnceLock::new();
 
 pub fn module() -> Result<Module, ContextError> {
     let mut m = Module::with_crate_item("sigilnest", ["platform"])?;
@@ -24,7 +29,71 @@ pub fn module() -> Result<Module, ContextError> {
     m.function("is_debug_build", is_debug_build).build()?;
     m.function("executable_path", executable_path).build()?;
     m.function("open_path", open_path).build()?;
+    m.function("portable_root", portable_root).build()?;
+    m.function("create_windows_shortcut", create_windows_shortcut)
+        .build()?;
     Ok(m)
+}
+
+pub(crate) fn set_portable_root(root: Option<PathBuf>) {
+    if let Some(root) = root {
+        let _ = PORTABLE_ROOT.set(root);
+    }
+}
+
+pub fn portable_root() -> String {
+    PORTABLE_ROOT
+        .get()
+        .map(|path| path.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+pub(crate) fn init_windows_gui_identity() -> io::Result<()> {
+    crate::native::win32::set_app_user_model_id(APP_USER_MODEL_ID)
+}
+
+pub(crate) fn show_gui_error(title: &str, message: &str) {
+    #[cfg(target_os = "windows")]
+    {
+        crate::native::win32::show_message_box(title, message);
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = title;
+        eprintln!("error: {message}");
+    }
+}
+
+fn create_windows_shortcut(
+    destination: &str,
+    target: &str,
+    arguments: &str,
+    working_dir: &str,
+    description: &str,
+) -> io::Result<()> {
+    for value in [destination, target, arguments, working_dir, description] {
+        if value.contains('\0') || value.contains('\n') || value.contains('\r') {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Windows shortcut fields must not contain control characters",
+            ));
+        }
+    }
+    if destination.is_empty() || target.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Windows shortcut destination and target must not be empty",
+        ));
+    }
+    crate::native::win32::create_shell_link(&crate::native::win32::ShellLinkSpec {
+        destination,
+        target,
+        arguments,
+        working_dir,
+        icon_path: target,
+        description,
+        app_id: APP_USER_MODEL_ID,
+    })
 }
 
 pub fn normalize_mc_os(os: &str) -> String {

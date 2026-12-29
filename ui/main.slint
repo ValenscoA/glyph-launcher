@@ -6,6 +6,7 @@ import {
 import { SigilNestIcon } from "components/icon.slint";
 import { IconButton } from "components/icon-button.slint";
 import { TitlebarButton } from "components/titlebar-button.slint";
+import { WindowsTitlebarButton } from "components/windows-titlebar-button.slint";
 import { MenuItem } from "components/menu-item.slint";
 import { MenuSurface } from "components/menu-surface.slint";
 import { Avatar } from "components/avatar.slint";
@@ -36,12 +37,16 @@ export component MainWindow inherits Window {
     preferred-height: 720px;
     min-width: 900px;
     min-height: 620px;
-    no-frame: true;
+    no-frame: !root.native-frame;
     resize-border-width: 6px;
     background: Theme.window-backdrop;
     default-font-family: Theme.font-ui;
     default-font-size: Theme.font-size-body;
     icon: @image-url("assets/sigilnest-app-icon.svg");
+
+    // Platform/window integration (set by the host bridge).
+    in-out property <bool> windows-mode: false;
+    in-out property <bool> native-frame: false;
 
     // Navigation, task state, and status.
     in-out property <int> current-view: 0;
@@ -474,19 +479,19 @@ export component MainWindow inherits Window {
                         spacing: 8px;
                         cross-axis-alignment: center;
 
-                        TitlebarButton {
+                        if !root.windows-mode && !root.native-frame : TitlebarButton {
                             dot-color: Theme.close;
                             label: "Close Window";
                             tooltip: "Close";
                             clicked => { root.close(); }
                         }
-                        TitlebarButton {
+                        if !root.windows-mode && !root.native-frame : TitlebarButton {
                             dot-color: Theme.minimize;
                             label: "Minimize Window";
                             tooltip: "Minimize";
                             clicked => { root.minimized = true; }
                         }
-                        TitlebarButton {
+                        if !root.windows-mode && !root.native-frame : TitlebarButton {
                             dot-color: Theme.maximize;
                             label: "Maximize Window";
                             tooltip: "Maximize / Restore";
@@ -572,7 +577,19 @@ export component MainWindow inherits Window {
                         WindowMoveArea {
                             horizontal-stretch: 1;
                             height: 100%;
-                            enabled: true;
+                            enabled: !root.native-frame;
+
+                            TouchArea {
+                                x: 0;
+                                y: 0;
+                                width: 100%;
+                                height: 100%;
+                                double-clicked => {
+                                    if !root.native-frame {
+                                        root.maximized = !root.maximized;
+                                    }
+                                }
+                            }
                         }
 
                         if root.current-view == 0 : Rectangle {
@@ -647,6 +664,25 @@ export component MainWindow inherits Window {
                             button-radius: 20px;
                             accent: true;
                             clicked => { root.show-create-dialog(); }
+                        }
+
+                        if root.windows-mode && !root.native-frame : WindowsTitlebarButton {
+                            kind: "minimize";
+                            label: "Minimize Window";
+                            tooltip: "Minimize";
+                            clicked => { root.minimized = true; }
+                        }
+                        if root.windows-mode && !root.native-frame : WindowsTitlebarButton {
+                            kind: root.maximized ? "restore" : "maximize";
+                            label: root.maximized ? "Restore Window" : "Maximize Window";
+                            tooltip: root.maximized ? "Restore" : "Maximize";
+                            clicked => { root.maximized = !root.maximized; }
+                        }
+                        if root.windows-mode && !root.native-frame : WindowsTitlebarButton {
+                            kind: "close";
+                            label: "Close Window";
+                            tooltip: "Close";
+                            clicked => { root.close(); }
                         }
                     }
 

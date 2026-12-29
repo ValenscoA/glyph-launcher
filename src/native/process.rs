@@ -102,6 +102,7 @@ async fn run_captured(
         .kill_on_drop(true);
 
     let mut child = command.spawn()?;
+    let _job = crate::native::win32::ProcessJob::attach(&child);
     let stdout = child
         .stdout
         .take()
@@ -331,6 +332,7 @@ where
         .stderr(Stdio::piped())
         .kill_on_drop(true);
     let mut child = command.spawn()?;
+    let _job = crate::native::win32::ProcessJob::attach(&child);
     let stdout = child
         .stdout
         .take()
