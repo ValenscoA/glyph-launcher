@@ -93,6 +93,21 @@ metadata, and writes `SigilNest-<version>-windows-<arch>-SHA256SUMS.txt`
 covering both final distribution files. Portable ZIP itself contains
 `SigilNest/SHA256SUMS` covering its payload.
 
+## Current CI status (blocker)
+
+The Windows Distribution workflow (`52600441245`, commit `4bb2565`) passed
+its Java jobs and the distribution jobs' formatting/Clippy/tests/Rune/visual
+GUI/Credential Manager/Inno Setup/versioned builds, then failed in
+`scripts/verify-windows-binary.ps1` while parsing the embedded application
+manifest because the resource string has leading whitespace before `<?xml`
+and .NET XML rejects whitespace before the declaration. Packaging, portable
+and installer lifecycle tests, native smoke in the distribution job, and
+artifact uploads therefore did not run. **No installer, portable ZIP, or
+distribution checksum artifacts have been uploaded yet.** The next
+recommended fix is to trim the manifest string before XML parsing in
+`scripts/verify-windows-binary.ps1` (owner approval required for a sixth
+repair push after the five-push budget).
+
 ## Artifacts
 
 Intended end-user development packages (unsigned):

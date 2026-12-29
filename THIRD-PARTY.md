@@ -15,6 +15,7 @@ and remain in the corresponding crate sources.
 | tokio | 1.55.0 | MIT | Async runtime, process, filesystem, networking, timers. MSRV 1.85. |
 | reqwest / rustls / ring | 0.12.28 / 0.23.49 / 0.17.14 | MIT OR Apache-2.0 / Apache-2.0 OR ISC OR MIT / Apache-2.0 AND ISC | HTTPS client using rustls + webpki-roots + ring; no OpenSSL native dependency. |
 | keyring | 4.2.0 | MIT OR Apache-2.0 | OS credential storage. Enabled `v1` feature selects Apple Keychain (`apple-native-keyring-store` 1.0.3), Windows Credential Manager (`windows-native-keyring-store` 1.1.0), and Linux Secret Service (`zbus-secret-service-keyring-store` 1.0.1, zbus 5.19.0). |
+| windows (`windows`, `windows-core`, `windows-*` support crates) | 0.62.2 | MIT OR Apache-2.0 | Scoped Windows-only Win32/COM APIs for shell links, AppUserModelID, Job Objects, and error dialogs (`src/native/win32.rs`). |
 | zip | 9.10.1 | MIT | Bounded ZIP extraction/read. Deflate only via pure-Rust `flate2` backend. MSRV 1.89. |
 | tar | 0.4.47 | MIT OR Apache-2.0 | Managed JDK tar.gz extraction with strict entry/symlink validation. |
 | flate2 | 1.1.11 | MIT OR Apache-2.0 | Gzip/deflate via `rust_backend` (miniz_oxide), no C zlib. |
@@ -38,8 +39,9 @@ and remain in the corresponding crate sources.
   target system; install distribution packages as documented in
   `docs/TESTING-LINUX.md`.
 - Windows uses Win32 APIs through `winit`, `windows-native-keyring-store`,
-  and Rust standard library. macOS uses Cocoa/Metal/AppKit through
-  `winit`/Slint and Keychain through `apple-native-keyring-store`.
+  the scoped `windows` crate in `src/native/win32.rs`, and Rust standard
+  library. macOS uses Cocoa/Metal/AppKit through `winit`/Slint and Keychain
+  through `apple-native-keyring-store`.
 - `parlance` is a transitive text-layout dependency of Slint's `fontique`
   0.12.0; Cargo.lock pins 0.1.1 (MSRV 1.88) instead of 0.1.2 (MSRV 1.96) so
   the project's declared Rust 1.95 MSRV remains valid. On Linux,
@@ -56,6 +58,19 @@ and remain in the corresponding crate sources.
   headless GUI smoke tests.
 - `slint-build` 1.19.1 (build, same Slint license options) compiles
   `ui/main.slint`.
+- `winresource` 0.1.34 (build, MIT) embeds Windows icon, manifest, and
+  VERSIONINFO resources into `sigilnest.exe` and `sigilnest-gui.exe` on
+  Windows targets; it invokes the Windows SDK resource compiler (`rc.exe`)
+  available on Windows build hosts. `i-slint-backend-testing`'s
+  `renderer-software` feature drives headless software visual snapshots.
+- Inno Setup 7.1.1 (installer compiler, `ISCC.exe`) is downloaded in the
+  Windows distribution workflow from the pinned GitHub release, checked
+  against its SHA-256 and Authenticode signer (Pyrsys B.V.), and used only
+  at CI/build time. It is not bundled in the application or artifacts.
+  Inno Setup is licensed under a GPL-compatible license with commercial-use
+  terms; see `docs/WINDOWS-PACKAGING.md`.
+- PowerShell 7 (`pwsh`) is used for Windows build/test automation; it is
+  provided by GitHub Windows runners and is not bundled in artifacts.
 - `tests/helpers/sigilnest_test_helper.rs` is an original SigilNest test
   fixture compiled by `build.rs` into the Cargo output directory for
   cross-platform fake-Java/process tests. It is not included in release

@@ -1,17 +1,20 @@
 # SigilNest on Windows
 
 Status: **experimental**. M4.4.2 implements the Windows-native integration,
-installer, portable distribution, and automated Windows CI. Physical
-Windows interaction, native desktop visual review, live Microsoft sign-in,
-real game launch, and physical multi-monitor testing are deliberately
-deferred to M4.4.5. Do not read "CI verified" as "physically tested".
+installer, portable distribution, and automated Windows CI. The seven-job
+baseline CI is green; Windows Distribution jobs are currently blocked by the
+manifest XML verification parser trimming issue documented in `docs/CI.md`
+(no installer/portable artifacts have been uploaded yet). Physical Windows
+interaction, native desktop visual review, live Microsoft sign-in, real game
+launch, and physical multi-monitor testing are deliberately deferred to
+M4.4.5. Do not read "CI verified" as "physically tested".
 
 ## Supported architectures
 
 | Target | Application payload | Installer bootstrapper | CI status |
 | --- | --- | --- | --- |
-| Windows x86_64 | `x86_64-pc-windows-msvc` | Inno Setup 7.1.1 x64 (PE x86-64) | CI verified; physical deferred |
-| Windows ARM64 | `aarch64-pc-windows-msvc` | Inno Setup 7.1.1 x64; runs on Windows 11 Arm through x64 emulation / ARM64EC runtime support | CI verified; physical deferred |
+| Windows x86_64 | `x86_64-pc-windows-msvc` | Inno Setup 7.1.1 x64 (PE x86-64) | Baseline CI verified; distribution blocked at manifest verification; physical deferred |
+| Windows ARM64 | `aarch64-pc-windows-msvc` | Inno Setup 7.1.1 x64; runs on Windows 11 Arm through x64 emulation / ARM64EC runtime support | Baseline CI verified; distribution blocked at manifest verification; physical deferred |
 
 The application is native for both targets and embeds the same Rune sources,
 Slint UI, icon, manifest, and version metadata. The Inno Setup compiler is
@@ -263,14 +266,14 @@ Reinstalling restores access to preserved data.
 
 | Area | Windows x86_64 | Windows ARM64 |
 | --- | --- | --- |
-| Build/resources/manifest/icon metadata | CI verified | CI verified |
-| CLI tests, Rune self-tests, native smoke | CI verified | CI verified |
+| Build/resources/manifest/icon metadata | Baseline CI verified; distribution metadata contract blocked by manifest XML whitespace parser (fix documented in `docs/CI.md`) | Same |
+| CLI tests, Rune self-tests, native smoke | Baseline CI verified (native smoke 27 pass/1 skip); distribution native smoke pending after metadata contract | Same |
 | Slint headless interaction tests | CI verified | CI verified |
 | Software-rendered screenshot artifacts | CI verified | CI verified |
-| Portable extraction/relocation/data/error tests | CI verified | CI verified |
-| Silent install, reinstall, upgrade, lock failure, uninstall | CI verified | CI verified |
-| Native Credential Manager synthetic roundtrip | CI verified (runner dependent; skip reason recorded) | CI verified (runner dependent; skip reason recorded) |
-| Real Adoptium Java install/execute/repair/remove | CI verified (trusted runs) | CI verified when artifact available |
+| Portable extraction/relocation/data/error tests | Pending after metadata contract (not yet run in CI) | Pending |
+| Silent install, reinstall, upgrade, lock failure, uninstall | Pending after metadata contract (not yet run in CI) | Pending |
+| Native Credential Manager synthetic roundtrip | CI verified (`status=PASS`) | CI verified (`status=PASS`) |
+| Real Adoptium Java install/execute/repair/remove | CI verified (trusted runs) | CI verified (trusted runs) |
 | Native GUI window startup/close | Environment dependent; skip reason recorded if runner has no interactive input desktop | Same |
 | Physical interactive GUI, HiDPI transitions, sign-in, gameplay | Deferred to M4.4.5 | Deferred to M4.4.5 |
 

@@ -1,20 +1,21 @@
-# Cross-platform compatibility (M4.4.1)
+# Cross-platform compatibility (M4.4.2)
 
-M4.4.1 establishes the portable foundation for Linux, Windows, and macOS.
-The development machine used for this milestone is Linux x86_64; hosted CI
-results and physical Windows/macOS verification are tracked separately and
-must not be claimed until observed.
+M4.4.1 established the portable foundation for Linux, Windows, and macOS;
+M4.4.2 adds Windows-native integration, installer/portable distribution, and
+the Windows Distribution workflow. The development machine used for this
+milestone is Linux x86_64; hosted CI results and physical Windows/macOS
+verification are tracked separately and must not be claimed until observed.
 
 ## Supported and intended targets
 
-| Target | Rust target | Status at M4.4.1 |
+| Target | Rust target | Status at M4.4.2 |
 | --- | --- | --- |
-| Linux x86_64 | `x86_64-unknown-linux-gnu` | Primary; locally native verified |
-| Windows x86_64 | `x86_64-pc-windows-msvc` | Primary; CI runner configured, native execution pending |
-| macOS Apple Silicon | `aarch64-apple-darwin` | Primary; `macos-26` CI runner configured, native execution pending |
-| macOS Intel | `x86_64-apple-darwin` | Primary; `macos-26-intel` CI runner configured, native execution pending |
-| Linux ARM64 | `aarch64-unknown-linux-gnu` | Secondary; `ubuntu-24.04-arm` CI runner configured, native execution pending |
-| Windows ARM64 | `aarch64-pc-windows-msvc` | Secondary; `windows-11-arm` CI runner configured, native execution pending |
+| Linux x86_64 | `x86_64-unknown-linux-gnu` | Primary; locally native verified and CI verified |
+| Windows x86_64 | `x86_64-pc-windows-msvc` | Primary; baseline CI verified; Windows distribution blocked by manifest XML verification (no installer artifact yet) |
+| macOS Apple Silicon | `aarch64-apple-darwin` | Primary; CI verified; physical execution pending |
+| macOS Intel | `x86_64-apple-darwin` | Primary; CI verified; physical execution pending |
+| Linux ARM64 | `aarch64-unknown-linux-gnu` | Secondary; CI verified |
+| Windows ARM64 | `aarch64-pc-windows-msvc` | Secondary; baseline CI verified; Windows distribution blocked by manifest XML verification (no installer artifact yet) |
 
 The owner's MacBook architecture is identified with `uname -m` and
 `sysctl -in hw.optional.arm64` on macOS (see `docs/TESTING-MACOS.md`). Never
@@ -62,17 +63,20 @@ required local toolchain/SDK is unavailable; **Unsupported** and
 | Single-player gameplay | Native verified (26.4.1 create/load/save/quit/reopen, M4.3.1) | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
 | Packaging | Native verified (local packaging script, archive extraction, SHA256SUMS, isolated smoke) | CI verified (`sigilnest-linux-aarch64-ci.tar.gz`, SHA256SUMS checked) | CI verified (`sigilnest-windows-x86_64-ci.zip`, SHA256SUMS checked) | CI verified (`sigilnest-windows-aarch64-ci.zip`, SHA256SUMS checked) | CI verified (`sigilnest-macos-aarch64-ci.tar.gz`, SHA256SUMS checked) | CI verified (`sigilnest-macos-x86_64-ci.tar.gz`, SHA256SUMS checked) |
 | Code signing | Not implemented | Not implemented | Not implemented | Not implemented | Not implemented | Not implemented |
-| Installer behavior | Not implemented | Not implemented | Not implemented | Not implemented | Not implemented | Not implemented |
+| Installer behavior | Not implemented | Not implemented | Implemented; CI blocked at metadata/manifest verification (no installer artifact yet) | Implemented; CI blocked at metadata/manifest verification (no installer artifact yet) | Not implemented | Not implemented |
 
-Final hosted CI results (run `52349147028`, commit `5309531`): **all seven jobs
-passed** — `msrv-1.95`, `linux-x86_64`, `linux-aarch64`, `windows-x86_64`,
-`windows-aarch64`, `macos-aarch64`, `macos-x86_64`. Every platform job ran
-61 unit + 30 CLI tests, 228 Rune checks, debug/release builds, native smoke
-(Linux 26/1 skip, Windows 27/1 skip, macOS 28/1 skip), artifact packaging,
-checksum generation, and upload. All six raw artifacts were downloaded via
-the GitHub API, size- and SHA-256-checked, and their archive contents and
-`SHA256SUMS` verified. See `docs/CI.md` for download commands; prior run
-history remains there.
+M4.4.2 baseline hosted CI run `52600441260` (commit `4bb2565`) passed **all
+seven jobs** — `msrv-1.95`, `linux-x86_64`, `linux-aarch64`,
+`windows-x86_64`, `windows-aarch64`, `macos-aarch64`, `macos-x86_64` — and
+uploaded all six baseline artifacts (sizes in `docs/CI.md`). Windows
+Distribution run `52600441245` passed both live Java jobs and the
+distribution jobs through Clippy/tests/Rune/visual GUI/Credential
+Manager/Inno Setup/versioned builds, then failed in the application manifest
+XML verification because the embedded resource string has leading whitespace
+before `<?xml`; packaging/lifecycle tests and installer/portable artifact
+uploads did not run. The five-push repair budget is exhausted; the next fix
+is trimming the manifest string before XML parsing. Prior M4.4.1 run
+`52349147028` passed all seven jobs and six artifacts; see `docs/CI.md`.
 
 ## Dependency audit
 
@@ -88,7 +92,9 @@ repository MSRV is **Rust 1.95**, set by Slint 1.19.1; Rune 0.14.2 requires
 | parlance | 0.1.1 (pinned lock) | 1.88 | MIT OR Apache-2.0 | Transitive via Slint fontique; 0.1.1 pinned instead of 0.1.2 (which requires Rust 1.96) so declared MSRV 1.95 remains valid. |
 | tokio | 1.55.0 | 1.85 | MIT | `macros`, `rt-multi-thread`, `fs`, `time`, `process`, `net`, `io-util`; Windows process creation uses `CREATE_NO_WINDOW` for captured/streamed children. |
 | reqwest / rustls / ring | 0.12.28 / 0.23.49 / 0.17.14 | reqwest 1.64, rustls 1.71, ring 1.66 | MIT/Apache-2.0; Apache-2.0/ISC/MIT; Apache-2.0 AND ISC | `rustls-tls` uses webpki-roots and ring; no OpenSSL/system TLS dependency. ring builds C/asm on build host. |
-| keyring | 4.2.0 (`v1`) | 1.88 | MIT OR Apache-2.0 | v1 enables Apple Keychain, Windows Credential Manager, Linux Secret Service; no plaintext fallback. Windows/macOS native code unverified locally. |
+| keyring | 4.2.0 (`v1`) | 1.88 | MIT OR Apache-2.0 | v1 enables Apple Keychain, Windows Credential Manager, Linux Secret Service; no plaintext fallback. Windows Credential Manager synthetic roundtrip is CI-tested on Windows runners; live sign-in remains M2. |
+| windows | 0.62.2 | 1.82 | MIT OR Apache-2.0 | Windows-only scoped Win32/COM APIs for shell links, AppUserModelID, Job Objects, and startup error dialogs (`src/native/win32.rs`); not linked on Linux/macOS. |
+| winresource | 0.1.34 (build) | not declared; builds on MSRV 1.95 | MIT | Windows build-only embedding of icon, manifest, and VERSIONINFO resources; requires Windows SDK `rc.exe` on Windows build hosts. |
 | zip | 9.10.1 | 1.89 | MIT | `deflate` only; pure-Rust flate2 backend; bounded, rejects traversal/symlinks/reserved names/case collisions. |
 | tar / flate2 | 0.4.47 / 1.1.11 | 1.65 / 1.67 | MIT OR Apache-2.0 | Pure Rust decompression; safe managed-JDK extraction; Unix symlink support validated, Windows rejects symlinks. |
 | fontconfig (Linux system) | system `libfontconfig1` / `libfreetype6` | — | system licenses | `yeslogic-fontconfig-sys` 6.0.2 is built on Linux via pkg-config; CI installs `pkg-config libfontconfig1-dev libfreetype-dev`; runtime binary links `libfontconfig.so.1` and `libfreetype.so.6`. Not used on macOS/Windows. |

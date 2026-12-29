@@ -2,9 +2,39 @@
 
 ## Workflow overview
 
-`.github/workflows/ci.yml` is the only GitHub Actions workflow introduced in
-M4.4.1. It is validation/build/development-artifact CI only; it does **not**
-create releases, tags, certificates, or publish to a store.
+`.github/workflows/ci.yml` is the seven-job cross-platform baseline workflow
+introduced in M4.4.1 and preserved by M4.4.2. `.github/workflows/windows.yml`
+is the dedicated M4.4.2 Windows Distribution workflow for x86_64/ARM64
+installer/portable packaging and native Windows validation. Both are
+validation/build/development-artifact CI only; neither creates releases, tags,
+certificates, or publishes to a store.
+
+## Windows Distribution workflow (M4.4.2)
+
+`.github/workflows/windows.yml` triggers on `push` to `main`, `pull_request`
+targeting `main`, and `workflow_dispatch` (optional `extended_java` input).
+Permissions are `contents: read`; all actions are pinned to immutable commit
+SHAs; concurrency cancels superseded Windows runs for the same ref.
+
+Jobs:
+
+| Job | Runner | Purpose |
+| --- | --- | --- |
+| `windows-x86_64-distribution` | `windows-2025` | Full x86_64 distribution validation, Inno Setup 7.1.1 installer/portable ZIP/checksums, portable/installer lifecycle, native smoke/GUI probe, artifact upload |
+| `windows-arm64-distribution` | `windows-11-arm` | Same native validation/package lifecycle for ARM64 payloads |
+| `windows-java-x86_64` | `windows-2025` | Trusted-context live Adoptium Temurin install/execute/repair/remove (`extended_java` adds 8/17/25) |
+| `windows-java-arm64` | `windows-11-arm` | Trusted-context live Adoptium Temurin 21 install/execute/repair/remove (extended adds 17/25) |
+
+Distribution jobs run formatting, Clippy `--all-targets -- -D warnings`,
+`cargo test --locked`, Rune self-tests, headless/software Slint visual GUI
+tests, native Windows Credential Manager roundtrip, pinned Inno Setup
+download with SHA-256 and Authenticode signer verification, old/new
+CI-version release builds with `SIGILNEST_PACKAGE_VERSION`, PE
+machine/subsystem/icon/manifest/VERSIONINFO verification, native Windows
+smoke, packaging, portable lifecycle, installer lifecycle, and an
+environment-aware native GUI window startup/close probe. Each distribution
+job uploads installer, portable ZIP, and checksum artifacts plus diagnostic
+reports; all are unsigned 14-day development artifacts.
 
 Triggers:
 
@@ -281,6 +311,62 @@ jobs completed in 1–17 minutes.
 exposed Windows TOML/macOS fixture issues; run `52334995930` and
 `52340827745` narrowed remaining Windows keyring/Forge and macOS mock-server
 issues; run `52349147028` passed all seven and verified all six artifacts.
+
+## M4.4.2 CI results (commit `4bb2565`)
+
+### Baseline seven-job CI run `52600441260` — all seven passed
+
+Workflow: https://github.com/ValenscoA/sigilnest/actions/runs/52600441260
+
+| Job | Result |
+| --- | --- |
+| `msrv-1.95` | success |
+| `linux-x86_64` | success |
+| `linux-aarch64` | success |
+| `windows-x86_64` | success |
+| `windows-aarch64` | success |
+| `macos-aarch64` | success |
+| `macos-x86_64` | success |
+
+Uploaded baseline artifacts (unexpired): `sigilnest-linux-x86_64-ci.tar.gz`
+(16,941,646 bytes), `sigilnest-linux-aarch64-ci.tar.gz` (16,245,106),
+`sigilnest-windows-x86_64-ci.zip` (15,729,288),
+`sigilnest-windows-aarch64-ci.zip` (15,160,027),
+`sigilnest-macos-aarch64-ci.tar.gz` (13,642,155), and
+`sigilnest-macos-x86_64-ci.tar.gz` (14,359,522). This run confirms the
+M4.4.1 baseline remains green with the M4.4.2 changes.
+
+### Windows Distribution run `52600441245` — distribution jobs blocked
+
+Workflow: https://github.com/ValenscoA/sigilnest/actions/runs/52600441245
+
+| Job | Result | Notes |
+| --- | --- | --- |
+| `windows-java-x86_64` | success | Real Adoptium Temurin 21 install/execute/repair/remove |
+| `windows-java-arm64` | success | Real Adoptium Temurin 21 install/execute/repair/remove |
+| `windows-x86_64-distribution` | failure | `Contract Windows binary metadata, manifest and resources` |
+| `windows-arm64-distribution` | failure | same |
+
+Both distribution jobs passed formatting, Clippy, Rust/CLI tests, Rune
+self-tests, headless/software Slint GUI snapshots, native Credential Manager
+roundtrip, pinned Inno Setup installation, and the old/new CI-version builds
+(including old installer compilation and verification). They failed in
+`scripts/verify-windows-binary.ps1` when parsing the embedded application
+manifest: the resource read from `sigilnest.exe` begins with leading
+whitespace before `<?xml ...?>`, and .NET `[xml]` rejects whitespace before
+the XML declaration (`Unexpected XML declaration... Line 1, position 4`).
+Consequently native smoke, packaging, portable lifecycle, installer
+lifecycle, native GUI probe, and installer/portable artifact uploads did not
+run in this run. No Windows installer/portable/checksum artifacts were
+uploaded.
+
+**Repair budget:** initial implementation push `8b92d44` plus five authorized
+repair pushes (`8004dee`, `f7282c0`, `afd149a`, `38864e5`, `4bb2565`) have
+been consumed. Next recommended action (requires owner approval for a sixth
+repair push): trim the manifest string before XML parsing in
+`scripts/verify-windows-binary.ps1` (`$manifest = $manifest.Trim()` before
+`[xml]$manifestXml = $manifest`) and rerun the Windows Distribution workflow;
+then verify the installer/portable artifacts and checksums.
 
 ## Owner commands
 
