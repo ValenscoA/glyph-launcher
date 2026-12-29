@@ -1803,7 +1803,21 @@ fn portable_marker_uses_portable_data_rebases_java_and_validates_markers() {
     fs::write(&config_path, format!("{updated_config}\n")).unwrap();
 
     let moved_root = temp.path.join("Moved Portable Ünïcode 2");
-    fs::rename(&portable_root, &moved_root).unwrap();
+    let mut rename_attempts = 0;
+    loop {
+        match fs::rename(&portable_root, &moved_root) {
+            Ok(()) => break,
+            Err(error)
+                if cfg!(windows)
+                    && error.kind() == std::io::ErrorKind::PermissionDenied
+                    && rename_attempts < 50 =>
+            {
+                rename_attempts += 1;
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            Err(error) => panic!("rename portable directory failed: {error}"),
+        }
+    }
     let moved_exe = moved_root.join(binary_name);
     let moved_data = moved_root.join("data");
     let moved_java = fs::canonicalize(moved_data.join("java/21/bin").join(java_exe)).unwrap();

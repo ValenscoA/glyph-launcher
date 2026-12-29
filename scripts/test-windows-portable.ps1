@@ -240,7 +240,18 @@ try {
 
         $movedRoot = Join-Path $work "Moved Portable Ünïcode 2\SigilNest"
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $movedRoot) | Out-Null
-        Move-Item -LiteralPath $portableRoot -Destination $movedRoot
+        $moved = $false
+        for ($attempt = 0; $attempt -lt 50; $attempt++) {
+            try {
+                Move-Item -LiteralPath $portableRoot -Destination $movedRoot -ErrorAction Stop
+                $moved = $true
+                break
+            } catch {
+                if ($attempt -eq 49) { throw }
+                Start-Sleep -Milliseconds 100
+            }
+        }
+        if (-not $moved) { throw "could not move portable directory" }
         $portableRoot = $movedRoot
         $app = Join-Path $portableRoot "sigilnest.exe"
         $portableData = Join-Path $portableRoot "data"
