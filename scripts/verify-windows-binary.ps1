@@ -190,10 +190,15 @@ function Convert-VersionParts([string]$value) {
     return $parts
 }
 $expectedFileParts = Convert-VersionParts $ExpectedFileVersion
-$actualFileParts = Convert-VersionParts $fileVersion
+$actualFileParts = @(
+    [int]$versionInfo.FileMajorPart,
+    [int]$versionInfo.FileMinorPart,
+    [int]$versionInfo.FileBuildPart,
+    [int]$versionInfo.FilePrivatePart
+)
 for ($i = 0; $i -lt 4; $i++) {
     if ($actualFileParts[$i] -ne $expectedFileParts[$i]) {
-        throw "FileVersion mismatch in ${resolved}: got $fileVersion, expected $ExpectedFileVersion"
+        throw "FileVersion mismatch in ${resolved}: got $fileVersion ($($actualFileParts -join '.')), expected $ExpectedFileVersion"
     }
 }
 if (-not $productVersion.Contains($ExpectedVersion)) {
