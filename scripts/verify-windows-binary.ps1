@@ -147,13 +147,13 @@ if ($Role -eq "app") {
 }
 
 $versionInfo = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($resolved)
-$productName = [string]$versionInfo.ProductName
-$fileDescription = [string]$versionInfo.FileDescription
-$companyName = [string]$versionInfo.CompanyName
-$legalCopyright = [string]$versionInfo.LegalCopyright
-$originalFilename = [string]$versionInfo.OriginalFilename
-$productVersion = [string]$versionInfo.ProductVersion
-$fileVersion = [string]$versionInfo.FileVersion
+$productName = ([string]$versionInfo.ProductName).Trim()
+$fileDescription = ([string]$versionInfo.FileDescription).Trim()
+$companyName = ([string]$versionInfo.CompanyName).Trim()
+$legalCopyright = ([string]$versionInfo.LegalCopyright).Trim()
+$originalFilename = ([string]$versionInfo.OriginalFilename).Trim()
+$productVersion = ([string]$versionInfo.ProductVersion).Trim()
+$fileVersion = ([string]$versionInfo.FileVersion).Trim()
 
 if ($productName -notmatch "SigilNest") {
     throw "unexpected ProductName '$productName' in $resolved"

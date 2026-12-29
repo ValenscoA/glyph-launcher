@@ -169,7 +169,15 @@ function Uninstall-SigilNest([string]$label, [int]$expectedExit = 0) {
     if ($code -ne $expectedExit) {
         throw "$label uninstaller exited with $code (expected $expectedExit); log: $logPath"
     }
-    Start-Sleep -Milliseconds 500
+    # Inno Setup's uninstaller relaunches a copy in %TEMP% and its launcher
+    # process can return before files/registry cleanup completes.
+    $deadline = [DateTime]::UtcNow.AddSeconds(60)
+    while ([DateTime]::UtcNow -lt $deadline) {
+        $registrationGone = -not (Test-Path -LiteralPath $uninstallKey)
+        $remainingUninstaller = @(Get-ChildItem -LiteralPath $installDir -Filter "unins*.exe" -File -ErrorAction SilentlyContinue).Count -gt 0
+        if ($registrationGone -and -not $remainingUninstaller) { break }
+        Start-Sleep -Milliseconds 250
+    }
 }
 
 function Test-Registration([string]$expectedVersion) {
