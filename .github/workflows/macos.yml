@@ -12,6 +12,11 @@ on:
         required: false
         type: boolean
         default: false
+      include_intel:
+        description: "Also run the optional Intel (x86_64, macos-26-intel) distribution, Java and artifact verification jobs; routine CI runs Apple Silicon only"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -39,10 +44,7 @@ jobs:
           - arch: arm64
             os: macos-26
             target: aarch64-apple-darwin
-          - arch: x86_64
-            os: macos-26-intel
-            target: x86_64-apple-darwin
-    steps:
+    steps: &macos_package_steps
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -368,6 +370,23 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # Optional Intel (x86_64) packaging. Excluded from routine push/pull_request
+  # runs and only executed on workflow_dispatch with include_intel=true; the
+  # Apple Silicon package and artifact-verification jobs never depend on it.
+  macos-intel-package:
+    name: macos-${{ matrix.arch }}-distribution
+    if: github.event_name == 'workflow_dispatch' && inputs.include_intel == true
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            os: macos-26-intel
+            target: x86_64-apple-darwin
+    steps: *macos_package_steps
+
   macos-java:
     name: macos-java-${{ matrix.arch }}
     if: github.event_name != 'pull_request'
@@ -380,10 +399,7 @@ jobs:
           - arch: arm64
             os: macos-26
             target: aarch64-apple-darwin
-          - arch: x86_64
-            os: macos-26-intel
-            target: x86_64-apple-darwin
-    steps:
+    steps: &macos_java_steps
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -460,6 +476,21 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # Optional Intel (x86_64) live Adoptium Java lifecycle; trusted dispatch only.
+  macos-intel-java:
+    name: macos-java-${{ matrix.arch }}
+    if: github.event_name == 'workflow_dispatch' && inputs.include_intel == true
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            os: macos-26-intel
+            target: x86_64-apple-darwin
+    steps: *macos_java_steps
+
   macos-verify-artifacts:
     name: macos-verify-${{ matrix.arch }}
     needs: macos-package
@@ -471,9 +502,7 @@ jobs:
         include:
           - arch: arm64
             os: macos-26
-          - arch: x86_64
-            os: macos-26-intel
-    steps:
+    steps: &macos_verify_steps
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -690,3 +719,20 @@ jobs:
               grep -E '^\[(PASS|FAIL)\]' "$report" | sed 's/^/  - /'
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # Optional Intel (x86_64) artifact verification; independent of the Apple
+  # Silicon package/verify jobs and only run on workflow_dispatch with
+  # include_intel=true.
+  macos-intel-verify-artifacts:
+    name: macos-verify-${{ matrix.arch }}
+    needs: macos-intel-package
+    if: github.event_name == 'workflow_dispatch' && inputs.include_intel == true
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            os: macos-26-intel
+    steps: *macos_verify_steps

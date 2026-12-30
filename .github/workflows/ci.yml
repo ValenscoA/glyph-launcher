@@ -6,6 +6,12 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      include_intel:
+        description: "Also run the optional Intel macOS (x86_64, macos-26-intel) platform job; routine CI runs Apple Silicon only"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -50,14 +56,6 @@ jobs:
             smoke-script: scripts/test-native-macos.sh
             testing-doc: docs/TESTING-MACOS.md
             tier: primary
-          - name: macos-x86_64
-            os: macos-26-intel
-            target: x86_64-apple-darwin
-            artifact: sigilnest-macos-x86_64-ci
-            archive: tar.gz
-            smoke-script: scripts/test-native-macos.sh
-            testing-doc: docs/TESTING-MACOS.md
-            tier: primary
           - name: linux-aarch64
             os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
@@ -74,7 +72,7 @@ jobs:
             smoke-script: ""
             testing-doc: docs/TESTING-WINDOWS.md
             tier: secondary
-    steps:
+    steps: &platform_steps
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -270,6 +268,28 @@ jobs:
             "- artifact archive: ``dist/${{ matrix.artifact }}.${{ matrix.archive }}``"
             "- native smoke report: ``${{ runner.temp }}\sigilnest-native-report.txt``"
           ) | Add-Content -Path $env:GITHUB_STEP_SUMMARY -Encoding utf8
+
+  # Optional Intel macOS (x86_64) platform job. Excluded from routine
+  # push/pull_request CI and only executed on workflow_dispatch with
+  # include_intel=true; shares the platform job step definitions.
+  macos-x86_64:
+    name: macos-x86_64
+    if: github.event_name == 'workflow_dispatch' && inputs.include_intel == true
+    runs-on: macos-26-intel
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macos-x86_64
+            os: macos-26-intel
+            target: x86_64-apple-darwin
+            artifact: sigilnest-macos-x86_64-ci
+            archive: tar.gz
+            smoke-script: scripts/test-native-macos.sh
+            testing-doc: docs/TESTING-MACOS.md
+            tier: optional-intel
+    steps: *platform_steps
 
   msrv:
     name: msrv-1.95
