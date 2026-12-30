@@ -298,7 +298,8 @@ try {
     Set-IsolatedAppEnvironment
     $dataAfterReinstall = Get-InstallFiles $dataDir
     Assert-DataPreserved $dataBeforeReinstall $dataAfterReinstall "data after reinstall"
-    if ((Get-ShortcutFiles $groupName).Count -ne 3) { throw "unexpected shortcut count after reinstall: $((Get-ShortcutFiles $groupName).Count)" }
+    $reinstallShortcuts = @(Get-ShortcutFiles $groupName)
+    if ($reinstallShortcuts.Count -ne 3) { throw "unexpected shortcut count after reinstall: $($reinstallShortcuts.Count)" }
     Test-Registration $ExpectedVersion
     $installedAgain = Invoke-Installed $installedApp @("accounts", "list") 0 "reinstalled accounts list"
     if ($installedAgain -notmatch "InstalledTester") { throw "installed offline account missing after reinstall" }
@@ -343,7 +344,8 @@ try {
     Test-Registration $ExpectedVersion
     Set-IsolatedAppEnvironment
     Assert-DataPreserved $dataBeforeUpgrade (Get-InstallFiles $dataDir) "data after upgrade"
-    if ((Get-ShortcutFiles $groupName).Count -ne 3) { throw "unexpected shortcut count after upgrade: $((Get-ShortcutFiles $groupName).Count)" }
+    $upgradeShortcuts = @(Get-ShortcutFiles $groupName)
+    if ($upgradeShortcuts.Count -ne 3) { throw "unexpected shortcut count after upgrade: $($upgradeShortcuts.Count)" }
     $upgradedInfo = Get-ShortcutInfo (Join-Path (Join-Path $startMenuPrograms $groupName) "SigilNest.lnk")
     if ([System.IO.Path]::GetFullPath($upgradedInfo.target) -ne [System.IO.Path]::GetFullPath($installedGui)) { throw "upgraded Start Menu shortcut target mismatch" }
     $upgradedOut = Invoke-Installed $installedApp @("accounts", "list") 0 "upgraded accounts list"
@@ -357,7 +359,7 @@ try {
     foreach ($owned in @("sigilnest.exe", "sigilnest-gui.exe", "LICENSE", "THIRD-PARTY.md", "README.txt", "build-info.txt")) {
         if (Test-Path -LiteralPath (Join-Path $installDir $owned)) { throw "installed file remained after uninstall: $owned" }
     }
-    if ((Get-ChildItem -LiteralPath $installDir -Filter "unins*.exe" -File -ErrorAction SilentlyContinue).Count -ne 0) { throw "uninstaller remained after uninstall" }
+    if (@(Get-ChildItem -LiteralPath $installDir -Filter "unins*.exe" -File -ErrorAction SilentlyContinue).Count -ne 0) { throw "uninstaller remained after uninstall" }
     if (Test-Path -LiteralPath $startShortcut) { throw "Start Menu shortcut remained after final uninstall" }
     if (Test-Path -LiteralPath $desktopShortcut) { throw "desktop shortcut remained after final uninstall" }
     if (-not (Test-Path -LiteralPath $installSentinel -PathType Leaf)) { throw "uninstall deleted unrelated sentinel in install directory" }

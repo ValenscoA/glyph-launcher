@@ -1,10 +1,11 @@
 # M4.4.2 Windows integration and distribution audit
 
-Status: **implementation complete; seven-job baseline CI green; Windows
-Distribution repair applied and awaiting hosted rerun** (see `docs/CI.md`).
-The embedded manifest root cause was isolated to winresource 0.1.34 quoting
-manifest lines with leading spaces; build.rs now embeds the generated manifest
-file verbatim, and the verifier remains strict about byte-0 XML declaration.
+Status: **implementation complete; baseline seven-job and Windows Distribution
+CI green** (see `docs/CI.md`). The embedded manifest root cause was isolated to
+winresource 0.1.34 quoting manifest lines with leading spaces; build.rs now
+embeds the generated manifest file verbatim while the verifier remains strict
+about the byte-0 XML declaration. Both x86_64 and ARM64 installer/portable
+packages and checksum files were verified.
 Windows is **experimental** until physical-device testing in M4.4.5.
 
 ## Scope
@@ -132,36 +133,50 @@ policy remains in Rune; no artificial Rune inflation was introduced.
   (commit `4bb2565`) passed all seven baseline jobs (MSRV 1.95, Linux
   x86_64/ARM64, Windows x86_64/ARM64, macOS ARM64/x86_64) and uploaded six
   baseline artifacts.
-- **CI Windows Distribution:** run `52600441245` passed both live Adoptium
-  Java jobs and the distribution jobs' formatting, Clippy, Rust/CLI tests,
-  Rune self-tests, headless/software Slint GUI snapshots, native Credential
-  Manager roundtrip, pinned Inno Setup installation, and old/new CI-version
-  builds. Both distribution jobs failed in `Contract Windows binary
-  metadata, manifest and resources`: the embedded manifest resource started
-  with spaces before `<?xml`, so `[xml]` rejected it. Inspecting the actual
-  RT_MANIFEST bytes from the released baseline binary confirmed the resource
-  began `20 3c 3f 78 6d 6c` (` <?xml...`) and had double spaces between
-  elements, not from extraction but from `winresource::set_manifest()`’s RC
-  quoted-line emission. The repair changes `build.rs` to embed the generated
-  file verbatim and tightens the verifier’s UTF-8 decoding/root checks.
-- **CI installer verification:** run `52600441245` stopped before installer
-  packaging; rerun pending after the manifest embedding fix.
-- **Automated GUI verification:** headless Slint smoke/software snapshots
-  passed on Windows CI; interactive native-window GUI test did not run
-  because distribution jobs stopped at metadata verification.
-- **Physical Windows desktop verification:** deferred to M4.4.5; not
-  claimed by CI.
-- **Actual Minecraft gameplay verification on Windows:** deferred to
-  M4.4.5; not claimed by CI.
-- **Linux regression baseline:** local Linux checks and the existing
-  seven-job CI workflow are preserved and green in run `52600441260`.
+- **CI Windows Distribution (final):** run `52686255145` (commit `a311fbd`)
+  passed all four jobs: live Adoptium Java x86_64/ARM64 and x86_64/ARM64
+  distribution jobs. Both distribution jobs passed formatting, Clippy, Rust/CLI
+  tests, Rune self-tests, headless/software Slint GUI snapshots, native
+  Credential Manager roundtrip, pinned Inno Setup installation, old/new
+  CI-version builds, metadata/manifest/icon/VERSIONINFO verification, native
+  smoke (27 pass/1 optional GUI skip), packaging, portable lifecycle (11
+  pass/0 fail), installer lifecycle (9 pass/0 fail), native GUI startup/close,
+  and artifact upload.
+- **CI repair history:** run `52600441245` exposed winresource 0.1.34
+  `set_manifest()` quoting lines with leading spaces (` <?xml` at resource
+  byte 0); `build.rs` now embeds `OUT_DIR/sigilnest.manifest` verbatim via
+  `set_manifest_file()` and build-time XML boundary assertions. Run
+  `52674963358` exposed `/GROUP` being ignored because
+  `DisableProgramGroupPage=yes` (corrected to `no`), then run `52680774958`
+  exposed Slint `STATUS_STACK_OVERFLOW` on Windows's 1 MiB main-thread stack
+  (fixed with an 8 MiB linker stack for Windows bins). Run `52680774958`
+  afterwards passed native GUI startup; run `52686255145` also exposed and
+  fixed a PowerShell StrictMode `Count` on an empty uninstaller listing.
+- **Installer/portable verification:** both x86_64 and ARM64 distribution
+  artifacts were downloaded independently, matched API byte sizes, matched
+  their `SHA256SUMS` files, and were inspected for expected entries,
+  architecture, and embedded `<?xml` manifest bytes. Artifact names, sizes,
+  and checksums are recorded in `docs/CI.md`.
+- **Baseline final CI:** run `52686255202` (commit `a311fbd`) passed all seven
+  baseline jobs (MSRV 1.95, Linux x86_64/ARM64, Windows x86_64/ARM64, macOS
+  ARM64/x86_64) and uploaded six baseline artifacts.
+- **Automated GUI verification:** headless Slint smoke/software snapshots and
+  native Windows GUI window startup/graceful close passed on both Windows
+  architectures in run `52686255145`; UIAutomation named-control inspection
+  was skipped by the hosted desktop environment with its reason recorded.
+- **Physical Windows desktop verification:** deferred to M4.4.5; not claimed
+  by CI.
+- **Actual Minecraft gameplay verification on Windows:** deferred to M4.4.5;
+  not claimed by CI.
+- **Linux regression baseline:** local Linux checks and the existing seven-job
+  CI workflow are preserved and green in final run `52686255202`.
 
 ### Next recommended action
 
-The manifest embedding and strict verifier repair is committed and pushed;
-monitor the Windows Distribution workflow and inspect any later packaging or
-lifecycle failures. Do not mask real manifest defects by trimming whitespace
-in the verifier.
+M4.4.2 is CI-verified. Physical Windows desktop/gameplay verification and
+M4.4.3 macOS packaging remain deferred; do not begin M4.4.3 without explicit
+approval. Do not mask real manifest defects by trimming whitespace in the
+verifier.
 
 ## Residual risks / limitations
 

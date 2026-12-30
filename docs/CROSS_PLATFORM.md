@@ -11,11 +11,11 @@ verification are tracked separately and must not be claimed until observed.
 | Target | Rust target | Status at M4.4.2 |
 | --- | --- | --- |
 | Linux x86_64 | `x86_64-unknown-linux-gnu` | Primary; locally native verified and CI verified |
-| Windows x86_64 | `x86_64-pc-windows-msvc` | Primary; baseline CI verified; Windows distribution blocked by manifest XML verification (no installer artifact yet) |
+| Windows x86_64 | `x86_64-pc-windows-msvc` | Primary; baseline and Windows Distribution CI verified |
 | macOS Apple Silicon | `aarch64-apple-darwin` | Primary; CI verified; physical execution pending |
 | macOS Intel | `x86_64-apple-darwin` | Primary; CI verified; physical execution pending |
 | Linux ARM64 | `aarch64-unknown-linux-gnu` | Secondary; CI verified |
-| Windows ARM64 | `aarch64-pc-windows-msvc` | Secondary; baseline CI verified; Windows distribution blocked by manifest XML verification (no installer artifact yet) |
+| Windows ARM64 | `aarch64-pc-windows-msvc` | Secondary; baseline and Windows Distribution CI verified |
 
 The owner's MacBook architecture is identified with `uname -m` and
 `sysctl -in hw.optional.arm64` on macOS (see `docs/TESTING-MACOS.md`). Never
@@ -63,7 +63,7 @@ required local toolchain/SDK is unavailable; **Unsupported** and
 | Single-player gameplay | Native verified (26.4.1 create/load/save/quit/reopen, M4.3.1) | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
 | Packaging | Native verified (local packaging script, archive extraction, SHA256SUMS, isolated smoke) | CI verified (`sigilnest-linux-aarch64-ci.tar.gz`, SHA256SUMS checked) | CI verified (`sigilnest-windows-x86_64-ci.zip`, SHA256SUMS checked) | CI verified (`sigilnest-windows-aarch64-ci.zip`, SHA256SUMS checked) | CI verified (`sigilnest-macos-aarch64-ci.tar.gz`, SHA256SUMS checked) | CI verified (`sigilnest-macos-x86_64-ci.tar.gz`, SHA256SUMS checked) |
 | Code signing | Not implemented | Not implemented | Not implemented | Not implemented | Not implemented | Not implemented |
-| Installer behavior | Not implemented | Not implemented | Implemented; CI blocked at metadata/manifest verification (no installer artifact yet) | Implemented; CI blocked at metadata/manifest verification (no installer artifact yet) | Not implemented | Not implemented |
+| Installer behavior | Not implemented | Not implemented | CI verified (silent install/upgrade/reinstall/uninstall lifecycle) | CI verified (silent install/upgrade/reinstall/uninstall lifecycle) | Not implemented | Not implemented |
 
 M4.4.2 baseline hosted CI run `52600441260` (commit `4bb2565`) passed **all
 seven jobs** — `msrv-1.95`, `linux-x86_64`, `linux-aarch64`,
