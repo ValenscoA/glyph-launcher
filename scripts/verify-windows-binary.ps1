@@ -24,6 +24,7 @@ using System.Text;
 
 public static class SigilNestPeInspector
 {
+    private static readonly UTF8Encoding StrictUtf8 = new UTF8Encoding(false, true);
     private const uint LOAD_LIBRARY_AS_DATAFILE = 0x00000002;
     private const uint LOAD_LIBRARY_AS_IMAGE_RESOURCE = 0x00000020;
 
@@ -76,7 +77,10 @@ public static class SigilNestPeInspector
                 throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "LockResource failed");
             byte[] buffer = new byte[size];
             Marshal.Copy(pointer, buffer, 0, checked((int)size));
-            return Encoding.UTF8.GetString(buffer).TrimStart('\uFEFF');
+            string text = StrictUtf8.GetString(buffer);
+            if (text.Length > 0 && text[0] == '\uFEFF')
+                text = text.Substring(1);
+            return text;
         }
         finally
         {
@@ -209,10 +213,16 @@ $manifest = [SigilNestPeInspector]::ReadResource($resolved, 1, 24)
 if ([string]::IsNullOrWhiteSpace($manifest)) {
     throw "missing RT_MANIFEST resource in $resolved"
 }
+if (-not $manifest.StartsWith("<?xml")) {
+    throw "invalid manifest in ${resolved}: RT_MANIFEST must begin with an XML declaration at byte 0 (found leading whitespace or unexpected content)"
+}
 try {
     [xml]$manifestXml = $manifest
 } catch {
     throw "invalid manifest XML in ${resolved}: $($_.Exception.Message)"
+}
+if ($manifestXml.DocumentElement.LocalName -ne "assembly" -or $manifestXml.DocumentElement.NamespaceURI -ne "urn:schemas-microsoft-com:asm.v1") {
+    throw "invalid manifest root in ${resolved}: expected assembly element in asm.v1 namespace"
 }
 if ($Role -eq "app") {
     if ($manifest -notmatch "com\.sigilnest\.launcher") {
