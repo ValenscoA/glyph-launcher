@@ -118,26 +118,33 @@ fn packed_version(numeric: [u16; 4]) -> u64 {
         | u64::from(numeric[3])
 }
 
-fn generate_manifest(out_dir: &Path, manifest_dir: &Path, numeric: [u16; 4]) -> String {
+fn generate_manifest(out_dir: &Path, manifest_dir: &Path, numeric: [u16; 4]) -> PathBuf {
     let template_path = manifest_dir.join("assets/windows/app.manifest.in");
     println!("cargo:rerun-if-changed={}", template_path.display());
     let template = fs::read_to_string(&template_path).expect("read Windows manifest template");
+    assert!(
+        template.starts_with("<?xml"),
+        "Windows manifest template must begin with the XML declaration"
+    );
     let version = format!(
         "{}.{}.{}.{}",
         numeric[0], numeric[1], numeric[2], numeric[3]
     );
     let manifest = template.replace("@VERSION@", &version);
+    assert!(
+        manifest.starts_with("<?xml"),
+        "Windows manifest template must begin with the XML declaration"
+    );
+    assert!(
+        manifest.trim_end().ends_with("</assembly>"),
+        "Windows manifest template must end with the assembly element"
+    );
     let generated = out_dir.join("sigilnest.manifest");
     fs::write(&generated, &manifest).expect("write generated Windows manifest");
-    manifest
+    generated
 }
 
-fn compile_windows_resources(
-    manifest_dir: &Path,
-    manifest: &str,
-    version: &str,
-    numeric: [u16; 4],
-) {
+fn compile_windows_resources(manifest_path: &Path, version: &str, numeric: [u16; 4]) {
     println!("cargo:rerun-if-changed=assets/branding/sigilnest.ico");
     let prerelease = version.contains('-');
     for (binary, original_filename) in [
@@ -146,7 +153,16 @@ fn compile_windows_resources(
     ] {
         let mut resource = winresource::WindowsResource::new();
         resource.set_icon("assets/branding/sigilnest.ico");
-        resource.set_manifest(manifest);
+        // winresource's set_manifest() emits each line as a quoted RC string
+        // with surrounding spaces. That is valid for assembly-only manifests,
+        // but our manifest begins with an XML declaration, which must be the
+        // first byte of the resource. Embed the generated file verbatim.
+        resource.set_manifest_file(
+            &manifest_path
+                .to_str()
+                .expect("generated manifest path must be UTF-8")
+                .replace('\\', "/"),
+        );
         resource.set_language(0x0409);
         resource.set("ProductName", "SigilNest");
         resource.set(
@@ -177,7 +193,6 @@ fn compile_windows_resources(
         resource
             .compile_for(binary)
             .unwrap_or_else(|error| panic!("compile Windows resources for {binary}: {error}"));
-        let _ = manifest_dir;
     }
 }
 
@@ -194,7 +209,15 @@ fn main() {
     let numeric = numeric_version(&version);
     let manifest = generate_manifest(&out_dir, &manifest_dir, numeric);
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
-        compile_windows_resources(&manifest_dir, &manifest, &version, numeric);
+        // Slint's Windows winit/software startup needs more than the MSVC
+        // default 1 MiB main-thread stack; the release GUI binary otherwise
+        // terminates with STATUS_STACK_OVERFLOW before showing its window.
+        match env::var("CARGO_CFG_TARGET_ENV").as_deref() {
+            Ok("msvc") => println!("cargo:rustc-link-arg-bins=/STACK:8388608"),
+            Ok("gnu") => println!("cargo:rustc-link-arg-bins=-Wl,--stack,8388608"),
+            _ => {}
+        }
+        compile_windows_resources(&manifest, &version, numeric);
     }
 
     let config = slint_build::CompilerConfiguration::new().with_debug_info(cfg!(debug_assertions));

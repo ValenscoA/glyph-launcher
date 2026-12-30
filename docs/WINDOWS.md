@@ -2,19 +2,20 @@
 
 Status: **experimental**. M4.4.2 implements the Windows-native integration,
 installer, portable distribution, and automated Windows CI. The seven-job
-baseline CI is green; Windows Distribution jobs are currently blocked by the
-manifest XML verification parser trimming issue documented in `docs/CI.md`
-(no installer/portable artifacts have been uploaded yet). Physical Windows
-interaction, native desktop visual review, live Microsoft sign-in, real game
-launch, and physical multi-monitor testing are deliberately deferred to
-M4.4.5. Do not read "CI verified" as "physically tested".
+baseline CI is green. The first Windows Distribution run exposed a
+winresource manifest-embedding defect; the repair embeds the generated
+manifest verbatim and is awaiting hosted verification of the complete
+distribution lifecycle and artifacts. Physical Windows interaction, native
+desktop visual review, live Microsoft sign-in, real game launch, and
+physical multi-monitor testing are deliberately deferred to M4.4.5. Do not
+read "CI verified" as "physically tested".
 
 ## Supported architectures
 
 | Target | Application payload | Installer bootstrapper | CI status |
 | --- | --- | --- | --- |
-| Windows x86_64 | `x86_64-pc-windows-msvc` | Inno Setup 7.1.1 x64 (PE x86-64) | Baseline CI verified; distribution blocked at manifest verification; physical deferred |
-| Windows ARM64 | `aarch64-pc-windows-msvc` | Inno Setup 7.1.1 x64; runs on Windows 11 Arm through x64 emulation / ARM64EC runtime support | Baseline CI verified; distribution blocked at manifest verification; physical deferred |
+| Windows x86_64 | `x86_64-pc-windows-msvc` | Inno Setup 7.1.1 x64 (PE x86-64) | Baseline CI verified; distribution repair pending hosted rerun; physical deferred |
+| Windows ARM64 | `aarch64-pc-windows-msvc` | Inno Setup 7.1.1 x64; runs on Windows 11 Arm through x64 emulation / ARM64EC runtime support | Baseline CI verified; distribution repair pending hosted rerun; physical deferred |
 
 The application is native for both targets and embeds the same Rune sources,
 Slint UI, icon, manifest, and version metadata. The Inno Setup compiler is

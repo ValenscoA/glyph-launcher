@@ -1,7 +1,10 @@
 # M4.4.2 Windows integration and distribution audit
 
 Status: **implementation complete; seven-job baseline CI green; Windows
-Distribution CI blocked by manifest XML verification** (see `docs/CI.md`).
+Distribution repair applied and awaiting hosted rerun** (see `docs/CI.md`).
+The embedded manifest root cause was isolated to winresource 0.1.34 quoting
+manifest lines with leading spaces; build.rs now embeds the generated manifest
+file verbatim, and the verifier remains strict about byte-0 XML declaration.
 Windows is **experimental** until physical-device testing in M4.4.5.
 
 ## Scope
@@ -29,10 +32,14 @@ resource, entry-point, and packaging plumbing.
 - **PE resources and manifest:** `winresource 0.1.34` embeds the original
   `assets/branding/sigilnest.ico`, a per-monitor-V2/long-path-aware
   `asInvoker` manifest (`assets/windows/app.manifest.in`), and VERSIONINFO
-  metadata into both binaries on Windows targets. `build.rs` generates the
-  four-part manifest/file version from the package version. CI verifies PE
-  machine, subsystem, resources, icon sizes, manifest XML and version
-  metadata.
+  metadata into both binaries on Windows targets. `build.rs` writes the
+  generated manifest to `OUT_DIR/sigilnest.manifest` and embeds it as a file
+  (`set_manifest_file`), preserving its byte-0 XML declaration and line
+  structure; `set_manifest()` was avoided because it wraps each line in RC
+  quotes with surrounding spaces, which corrupts manifests containing an XML
+  declaration. `build.rs` generates the four-part manifest/file version from
+  the package version. CI verifies PE machine, subsystem, resources, icon
+  sizes, strict UTF-8 manifest XML and version metadata.
 - **Windows shortcuts:** `rune/instance.rn` continues to own shortcut
   destination/target policy; `src/native/win32.rs` wraps COM `IShellLinkW`
   and `IPersistFile` and sets an AppUserModelID property on a best-effort
@@ -130,12 +137,15 @@ policy remains in Rune; no artificial Rune inflation was introduced.
   Rune self-tests, headless/software Slint GUI snapshots, native Credential
   Manager roundtrip, pinned Inno Setup installation, and old/new CI-version
   builds. Both distribution jobs failed in `Contract Windows binary
-  metadata, manifest and resources`: the embedded manifest resource starts
-  with leading whitespace before `<?xml`, and `[xml]` rejects it. Native
-  smoke, packaging, portable/installer lifecycle, native GUI probe, and
-  installer/portable artifact uploads did not run.
-- **CI installer verification:** **blocked** by the manifest XML verification
-  parser issue; no installer/portable/checksum artifacts were uploaded.
+  metadata, manifest and resources`: the embedded manifest resource started
+  with spaces before `<?xml`, so `[xml]` rejected it. Inspecting the actual
+  RT_MANIFEST bytes from the released baseline binary confirmed the resource
+  began `20 3c 3f 78 6d 6c` (` <?xml...`) and had double spaces between
+  elements, not from extraction but from `winresource::set_manifest()`’s RC
+  quoted-line emission. The repair changes `build.rs` to embed the generated
+  file verbatim and tightens the verifier’s UTF-8 decoding/root checks.
+- **CI installer verification:** run `52600441245` stopped before installer
+  packaging; rerun pending after the manifest embedding fix.
 - **Automated GUI verification:** headless Slint smoke/software snapshots
   passed on Windows CI; interactive native-window GUI test did not run
   because distribution jobs stopped at metadata verification.
@@ -146,12 +156,12 @@ policy remains in Rune; no artificial Rune inflation was introduced.
 - **Linux regression baseline:** local Linux checks and the existing
   seven-job CI workflow are preserved and green in run `52600441260`.
 
-### Next recommended action (owner approval required)
+### Next recommended action
 
-Apply `$manifest = $manifest.Trim()` before `[xml]$manifestXml = $manifest`
-in `scripts/verify-windows-binary.ps1`, then rerun the Windows Distribution
-workflow. This is a sixth repair push after the authorized five-push budget;
-the repository was intentionally not pushed again.
+The manifest embedding and strict verifier repair is committed and pushed;
+monitor the Windows Distribution workflow and inspect any later packaging or
+lifecycle failures. Do not mask real manifest defects by trimming whitespace
+in the verifier.
 
 ## Residual risks / limitations
 
