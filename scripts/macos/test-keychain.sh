@@ -418,6 +418,32 @@ run_binary() {
     return 0
 }
 
+# Native keyring phases need the user's real HOME: macOS resolves the active
+# default keychain from the user's preferences/search list, and a synthetic
+# HOME has no default keychain (errSecNoDefaultKeychain). Launcher state stays
+# isolated via --data-dir/--rune-dir, and the script has already made the
+# disposable CI Keychain the sole default/search-list entry, so only that
+# disposable Keychain is touched.
+run_binary_keychain_home() {
+    local log_file="$1"
+    shift
+    local status=0
+    local var_name=""
+    local keychain_home="$ORIG_HOME"
+    if [ -z "$keychain_home" ]; then
+        keychain_home="$home_dir"
+    fi
+    (
+        for var_name in $(env | LC_ALL=C sed -n 's/^\(SIGILNEST_[A-Za-z0-9_]*\|GLYPH_[A-Za-z0-9_]*\)=.*/\1/p'); do
+            unset "$var_name" 2>/dev/null || true
+        done
+        cd "$cwd_dir" || exit 125
+        env HOME="$keychain_home" TMPDIR="$tmp_dir" "$binary_abs" "$@"
+    ) >"$log_file" 2>&1 || status=$?
+    LAST_STATUS=$status
+    return 0
+}
+
 output_excerpt() {
     local log_file="$1"
     tail -n 4 "$log_file" 2>/dev/null | tr '\r\n' '  ' | cut -c1-300 || true
@@ -975,7 +1001,7 @@ chmod 0600 "$rune_dir/main.rn"
 add_result PASS "keyring.rune-script" "created synthetic Rune script using disposable service sigilnest-ci-<nonce>"
 
 # 6. Native keyring write phase through the packaged release binary.
-run_binary "$logs_dir/keyring-write.log" \
+run_binary_keychain_home "$logs_dir/keyring-write.log" \
     --rune-dir "$rune_dir" --data-dir "$data_dir" keyring-test write
 write_status="$LAST_STATUS"
 import_rune_results "$logs_dir/keyring-write.log"
@@ -996,7 +1022,7 @@ check_keychain_item "account-b" "$account_b"
 check_no_production_services "after-write"
 
 # 8. Native keyring delete phase; verify both items disappear.
-run_binary "$logs_dir/keyring-delete.log" \
+run_binary_keychain_home "$logs_dir/keyring-delete.log" \
     --rune-dir "$rune_dir" --data-dir "$data_dir" keyring-test delete
 delete_status="$LAST_STATUS"
 import_rune_results "$logs_dir/keyring-delete.log"
