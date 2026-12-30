@@ -32,6 +32,7 @@ fn account_state(data_dir) {
         "account_type": "",
         "status": "not signed in; run 'sigilnest login' or add an offline account",
         "owned_minecraft": false,
+        "needs_reauth": false,
         "offline_eligible": false,
         "offline_state": "",
         "offline_reason": "",
@@ -56,6 +57,10 @@ fn account_state(data_dir) {
             Some(value) => value,
             None => false,
         };
+        let needs_reauth = match util::opt_bool(entry.clone(), "needs_reauth") {
+            Some(value) => value,
+            None => false,
+        };
         let avatar = accounts::cached_avatar(data_dir.clone(), uuid.clone())?;
         let has_skin = match util::opt_str(entry.clone(), "skin_url") {
             Some(value) => value != "",
@@ -72,6 +77,7 @@ fn account_state(data_dir) {
             "offline_state": status["offline_state"],
             "offline_reason": status["offline_reason"],
             "owned_minecraft": owned,
+            "needs_reauth": needs_reauth,
             "avatar": avatar,
             "has_skin": has_skin,
         });
@@ -88,7 +94,11 @@ fn account_state(data_dir) {
         account["account_type"] = kind;
         account["avatar"] = accounts::cached_avatar(data_dir.clone(), uuid)?;
         account["status"] = status["status"];
-        account["owned_minecraft"] = match util::opt_bool(active_account, "owned_minecraft") {
+        account["owned_minecraft"] = match util::opt_bool(active_account.clone(), "owned_minecraft") {
+            Some(value) => value,
+            None => false,
+        };
+        account["needs_reauth"] = match util::opt_bool(active_account, "needs_reauth") {
             Some(value) => value,
             None => false,
         };
@@ -710,28 +720,30 @@ async fn action_account_rename(env, request) {
     })
 }
 
-async fn action_account_login(env) {
+async fn perform_account_login(env, client_id, target_selector, reauth) {
     let data_dir = config::prepare_data_dir(env["data_dir"])?;
-    let cfg = config::load(data_dir.clone())?;
-    if config::offline_mode_enabled(cfg.clone()) {
-        return Err("offline mode is enabled; Microsoft sign-in requires network access; disable offline mode first");
-    }
-    let client_id = auth::resolve_client_id("", cfg)?;
     match sigilnest::keyring::available() {
         Ok(_) => {}
         Err(error) => return Err(`secure OS keyring is not available: ${error}`),
     }
+    let store = accounts::load_store(data_dir.clone())?;
+    if reauth {
+        let target = accounts::find_account(store.clone(), target_selector.clone())?;
+        if accounts::account_type(target)? != "microsoft" {
+            return Err("only Microsoft accounts can be re-authenticated");
+        }
+    }
     let endpoints = auth::endpoints();
     util::check_cancelled()?;
+    ui::status("Requesting Microsoft device code...");
     let device = auth::request_device_code(endpoints.clone(), client_id.clone()).await?;
     let uri = util::req_str(device.clone(), "verification_uri")?;
     let code = util::req_str(device.clone(), "user_code")?;
-    ui::log("app", `Microsoft sign-in: open ${uri} and enter code ${code}`);
-    ui::device_code(uri, code);
-    ui::status("Waiting for Microsoft sign-in...");
+    let expires_in = util::req_i64(device.clone(), "expires_in")?;
+    ui::device_code(uri, code, expires_in);
+    ui::status("Waiting for Microsoft authorization...");
     let ms_token = auth::poll_device_code(endpoints.clone(), client_id.clone(), device.clone()).await?;
     util::check_cancelled()?;
-    ui::status("Authenticating Xbox Live and Minecraft...");
     let chain = auth::authenticate_with_ms_token(
         endpoints,
         client_id.clone(),
@@ -743,19 +755,67 @@ async fn action_account_login(env) {
     let profile_name = util::req_str(profile.clone(), "name")?;
     let profile_id = util::req_str(profile, "id")?;
     let owned = chain["owned_minecraft"];
-    let store = accounts::load_store(data_dir.clone())?;
-    let _saved = accounts::save_authenticated(data_dir.clone(), store, client_id, chain)?;
+    ui::status("Saving account...");
+    if reauth {
+        let _saved = accounts::save_reauthenticated(data_dir.clone(), store, target_selector, client_id, chain)?;
+    } else {
+        let _saved = accounts::save_authenticated(data_dir.clone(), store, client_id, chain)?;
+    }
     match accounts::cache_account_avatars(data_dir, false).await {
         Ok(_) => {}
         Err(error) => log::warn(`could not cache account avatar: ${error}`),
     }
     let state = build_state(env).await?;
-    let message = if owned == true {
-        `Signed in as ${profile_name} (${profile_id})`
+    let message = if reauth {
+        if owned == true {
+            `Signed in again as ${profile_name} (${profile_id})`
+        } else {
+            `Signed in again as ${profile_name} (${profile_id}); no Minecraft Java entitlement detected`
+        }
     } else {
-        `Signed in as ${profile_name} (${profile_id}); no Minecraft Java entitlement detected`
+        if owned == true {
+            `Signed in as ${profile_name} (${profile_id})`
+        } else {
+            `Signed in as ${profile_name} (${profile_id}); no Minecraft Java entitlement detected`
+        }
     };
     Ok(#{ "state": state, "message": message })
+}
+
+async fn action_account_login(env) {
+    let data_dir = config::prepare_data_dir(env["data_dir"])?;
+    let cfg = config::load(data_dir.clone())?;
+    if config::offline_mode_enabled(cfg.clone()) {
+        return Err("offline mode is enabled; Microsoft sign-in requires network access; disable offline mode first");
+    }
+    let client_id = auth::resolve_client_id("", cfg)?;
+    perform_account_login(env, client_id, "", false).await
+}
+
+async fn action_account_reauthenticate(env, request) {
+    let selector = util::req_str(request, "selector")?;
+    let data_dir = config::prepare_data_dir(env["data_dir"])?;
+    let cfg = config::load(data_dir.clone())?;
+    if config::offline_mode_enabled(cfg.clone()) {
+        return Err("offline mode is enabled; Microsoft sign-in requires network access; disable offline mode first");
+    }
+    let store = accounts::load_store(data_dir.clone())?;
+    let account = accounts::find_account(store, selector.clone())?;
+    if accounts::account_type(account.clone())? != "microsoft" {
+        return Err("only Microsoft accounts can be re-authenticated");
+    }
+    let client_id = auth::resolve_account_client_id(account, cfg)?;
+    perform_account_login(env, client_id, selector, true).await
+}
+
+async fn action_account_refresh(env, request) {
+    let selector = util::req_str(request, "selector")?;
+    let data_dir = config::prepare_data_dir(env["data_dir"])?;
+    let cfg = config::load(data_dir.clone())?;
+    let updated = accounts::refresh_account(data_dir, cfg, selector).await?;
+    let name = util::req_str(updated, "name")?;
+    let state = build_state(env).await?;
+    Ok(#{ "state": state, "message": `Refreshed account ${name}` })
 }
 
 async fn action_offline_ready(env, request) {
@@ -1004,6 +1064,8 @@ pub async fn dispatch(data_dir_arg, launcher_version, launcher_name, mc_os, mc_a
         "account_select" => action_account_select(env.clone(), request.clone()).await,
         "account_logout" => action_account_logout(env.clone(), request.clone()).await,
         "account_login" => action_account_login(env.clone()).await,
+        "account_reauthenticate" => action_account_reauthenticate(env.clone(), request.clone()).await,
+        "account_refresh" => action_account_refresh(env.clone(), request.clone()).await,
         "account_add_offline" => action_account_add_offline(env.clone(), request.clone()).await,
         "account_rename" => action_account_rename(env.clone(), request.clone()).await,
         "offline_ready" => action_offline_ready(env.clone(), request.clone()).await,

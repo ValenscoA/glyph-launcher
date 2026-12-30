@@ -43,6 +43,10 @@ export component LauncherView inherits Rectangle {
     in property <bool> offline-mode: false;
     in property <string> account-name: "";
     in property <string> account-status: "";
+    in property <string> account-type: "";
+    in property <bool> account-needs-reauth: false;
+    in property <bool> account-owned: false;
+    in property <bool> account-offline-eligible: false;
     in property <image> account-avatar;
     in property <bool> account-has-avatar: false;
     in property <int> account-avatar-variant: 0;
@@ -350,8 +354,8 @@ export component LauncherView inherits Rectangle {
                     account-button := Rectangle {
                         x: 20px;
                         y: 12px;
-                        width: 280px;
-                        height: 54px;
+                        width: min(parent.width - 40px, 320px);
+                        height: 58px;
                         border-radius: Theme.radius-lg;
                         border-width: 1px;
                         border-color: account-touch.has-hover ? Theme.border-strong : Theme.border;
@@ -365,7 +369,12 @@ export component LauncherView inherits Rectangle {
 
                         accessible-role: button;
                         accessible-label: root.signed-in ? "Account menu, active account " + root.account-name : "Account menu, not signed in";
-                        accessible-description: root.offline-mode ? "Offline mode. " + root.account-status : root.account-status;
+                        accessible-description: root.signed-in
+                            ? (root.account-type == "offline" ? "Offline account. " : "Microsoft account. ")
+                                + (root.account-needs-reauth ? "Sign-in required. " : "")
+                                + (root.offline-mode ? "Offline mode. " : "")
+                                + root.account-status
+                            : (root.offline-mode ? "Offline mode. " + root.account-status : root.account-status);
                         accessible-action-default => { account-touch.clicked(); }
                         forward-focus: account-focus;
 
@@ -408,16 +417,16 @@ export component LauncherView inherits Rectangle {
                             width: 10px;
                             height: 10px;
                             border-radius: 5px;
-                            background: (root.account-status == "ready" || root.account-status == "local offline account") ? Theme.accent : Theme.warning;
+                            background: !root.account-needs-reauth && (root.account-status == "ready" || root.account-status == "local offline account") ? Theme.accent : Theme.warning;
                             border-width: 2px;
                             border-color: Theme.bg-elevated;
                         }
 
                         Text {
                             x: 56px;
-                            y: 8px;
+                            y: 6px;
                             width: parent.width - 92px;
-                            height: 19px;
+                            height: 18px;
                             text: root.signed-in ? root.account-name : "Not signed in";
                             color: root.signed-in ? Theme.text : Theme.text-muted;
                             font-size: Theme.font-size-ui;
@@ -428,16 +437,18 @@ export component LauncherView inherits Rectangle {
 
                         Text {
                             x: 56px;
-                            y: 28px;
+                            y: 25px;
                             width: parent.width - 92px;
-                            height: 17px;
+                            height: 30px;
                             text: root.signed-in
-                                ? (root.offline-mode ? "Offline mode · " + root.account-status : root.account-status)
+                                ? (root.account-type == "offline" ? "Offline account" : "Microsoft account")
+                                    + " · " + (root.account-needs-reauth ? "Sign-in required" : root.account-status)
+                                    + (root.offline-mode ? " · Offline mode" : "")
                                 : (root.offline-mode ? "Offline mode · select an account" : "Sign in with Microsoft or add offline");
-                            color: Theme.text-muted;
+                            color: root.signed-in && root.account-needs-reauth ? Theme.warning : Theme.text-muted;
                             font-size: 11px;
-                            vertical-alignment: center;
-                            overflow: elide;
+                            vertical-alignment: top;
+                            wrap: word-wrap;
                         }
 
                         SigilNestIcon {

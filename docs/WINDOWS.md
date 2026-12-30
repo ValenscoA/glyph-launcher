@@ -5,8 +5,10 @@ installer, portable distribution, and automated Windows CI. Final baseline
 seven-job CI run `52686255202` and Windows Distribution run `52686255145`
 (commit `a311fbd`) passed all jobs; both x86_64 and ARM64 installer/portable
 packages were verified. Physical Windows interaction, native desktop visual
-review, live Microsoft sign-in, real game launch, and physical multi-monitor
-testing are deliberately deferred to M4.4.5. Do not read "CI verified" as
+review, Windows physical live Microsoft sign-in (the project owner confirmed
+live authentication on Linux with the bundled client ID in M2.1), real game
+launch, and physical multi-monitor testing are deliberately deferred to
+M4.4.5. Do not read "CI verified" as
 "physically tested".
 
 ## Supported architectures

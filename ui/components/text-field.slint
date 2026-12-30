@@ -57,6 +57,8 @@ export component TextField inherits Rectangle {
         horizontal-alignment: root.text-alignment;
         vertical-alignment: center;
         input-type: root.password ? InputType.password : InputType.text;
+        accessible-label: root.label;
+        accessible-description: root.read-only ? "Read-only" : "";
         edited => {
             root.edited(input.text);
         }

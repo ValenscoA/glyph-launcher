@@ -97,8 +97,12 @@ Physical Windows/macOS and hosted CI execution remain unverified.
 - **Non-UTF-8 Unix paths (Low):** the Rune bridge uses lossy UTF-8 conversion
   for `PathBuf` display; Unicode/space paths are tested, non-UTF-8 Unix paths
   are a documented boundary.
-- **Live Microsoft authentication (existing):** remains pending M2; CI never
-  uses real accounts, tokens, client secrets, or production keyring entries.
+- **Live Microsoft authentication (existing):** the project owner later
+  confirmed live Microsoft authentication on Linux x86_64 with the bundled
+  public client ID in M2.1; automatic token rotation, GUI sign-in, authenticated
+  Minecraft launch, and Windows/macOS live authentication remain unverified; CI
+  never uses real accounts, tokens, client secrets, or production keyring
+  entries.
 - **Argument-file cleanup failure:** temporary non-secret argfiles are deleted
   after spawn/exit; a crash before cleanup could leave non-secret argument
   files under `data_dir/tmp`, never auth tokens. No data-dir cleanup sweep was

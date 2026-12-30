@@ -110,7 +110,11 @@ fn test_path(dir: &Path, service: &str, account: &str) -> PathBuf {
 }
 
 fn test_dir_ready(dir: &Path) -> io::Result<bool> {
-    match fs::metadata(dir) {
+    match fs::symlink_metadata(dir) {
+        Ok(metadata) if metadata.file_type().is_symlink() => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "keyring test directory must not be a symlink",
+        )),
         Ok(metadata) if metadata.is_dir() => Ok(true),
         Ok(_) => Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -126,13 +130,24 @@ fn test_set(dir: &Path, service: &str, account: &str, secret: &str) -> io::Resul
         fs::create_dir_all(dir)?;
     }
     let path = test_path(dir, service, account);
-    fs::write(&path, secret.as_bytes())?;
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        let mut permissions = fs::metadata(&path)?.permissions();
+        use std::io::Write;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&path)?;
+        file.write_all(secret.as_bytes())?;
+        let mut permissions = file.metadata()?.permissions();
         permissions.set_mode(0o600);
-        fs::set_permissions(&path, permissions)?;
+        file.set_permissions(permissions)?;
+    }
+    #[cfg(not(unix))]
+    {
+        fs::write(&path, secret.as_bytes())?;
     }
     Ok(())
 }
@@ -255,6 +270,12 @@ mod tests {
                 .collect();
             assert_eq!(names.len(), 1);
             assert!(!names[0].contains("secret-value"));
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = fs::metadata(dir.join(&names[0]))?.permissions().mode() & 0o777;
+                assert_eq!(mode, 0o600);
+            }
             assert!(delete_secret("sigilnest-test", "account:test")?);
             assert!(!delete_secret("sigilnest-test", "account:test")?);
             assert_eq!(get_secret("sigilnest-test", "account:test")?, None);
@@ -269,6 +290,23 @@ mod tests {
         let get_blocked = get_secret("sigilnest-test", "account:test");
         let set_blocked = set_secret("sigilnest-test", "account:test", "secret");
         let delete_blocked = delete_secret("sigilnest-test", "account:test");
+        #[cfg(unix)]
+        let (symlink_error, symlink_path) = {
+            let real = std::env::temp_dir().join(format!(
+                "sigilnest-keyring-real-{}-{nonce}",
+                std::process::id()
+            ));
+            fs::create_dir_all(&real).unwrap();
+            let link = std::env::temp_dir().join(format!(
+                "sigilnest-keyring-link-{}-{nonce}",
+                std::process::id()
+            ));
+            let _ = fs::remove_file(&link);
+            std::os::unix::fs::symlink(&real, &link).unwrap();
+            env::set_var("SIGILNEST_KEYRING_TEST_DIR", &link);
+            let error = get_secret("sigilnest-test", "account:test");
+            (error, (link, real))
+        };
         env::remove_var("SIGILNEST_KEYRING_TEST_DIR");
         let _ = fs::remove_file(&blocked);
         let _ = fs::remove_dir_all(&dir);
@@ -276,5 +314,11 @@ mod tests {
         assert!(get_blocked.is_err());
         assert!(set_blocked.is_err());
         assert!(delete_blocked.is_err());
+        #[cfg(unix)]
+        {
+            assert!(symlink_error.is_err());
+            let _ = fs::remove_file(&symlink_path.0);
+            let _ = fs::remove_dir_all(&symlink_path.1);
+        }
     }
 }

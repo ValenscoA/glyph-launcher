@@ -65,6 +65,8 @@ export component SettingsView inherits Rectangle {
     callback account-select(uuid: string);
     callback account-logout(uuid: string);
     callback account-rename(selector: string, name: string);
+    callback account-refresh(selector: string);
+    callback account-reauthenticate(selector: string);
     callback appearance-changed();
     callback refresh-avatars();
 
@@ -936,35 +938,11 @@ export component SettingsView inherits Rectangle {
                                 alignment: start;
 
                                 Text { text: "Microsoft Authentication"; color: Theme.text; font-size: Theme.font-size-section; font-weight: 600; }
-
-                                Rectangle {
-                                    border-radius: Theme.radius-lg;
-                                    background: Theme.bg-panel;
-                                    border-width: 1px;
-                                    border-color: Theme.border;
-
-                                    VerticalLayout {
-                                        padding-left: 18px;
-                                        padding-right: 18px;
-                                        padding-top: 16px;
-                                        padding-bottom: 16px;
-                                        spacing: 12px;
-                                        alignment: start;
-
-                                        Text { text: "Entra Application (Client) ID"; color: Theme.text-muted; font-size: Theme.font-size-caption; }
-                                        TextField {
-                                            label: "Microsoft Entra client ID";
-                                            placeholder: "00000000-0000-0000-0000-000000000000";
-                                            monospace: true;
-                                            text <=> root.config-client-id;
-                                        }
-                                        Text {
-                                            text: "Use your own Entra public client application with Minecraft services approval. SigilNest does not bundle or share a client ID. Client ID changes are saved with Save Changes.";
-                                            color: Theme.text-faint;
-                                            font-size: Theme.font-size-caption;
-                                            wrap: word-wrap;
-                                        }
-                                    }
+                                Text {
+                                    text: "Sign in with Microsoft using your browser. SigilNest uses its bundled public application, so no client ID setup is required. To use your own Entra application, set the optional override in Settings → Advanced.";
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-size-caption;
+                                    wrap: word-wrap;
                                 }
                             }
 
@@ -997,7 +975,7 @@ export component SettingsView inherits Rectangle {
                                         Avatar { avatar-size: 54px; muted: true; }
                                         Text { text: "Not signed in"; color: Theme.text; font-size: 16px; font-weight: 600; horizontal-alignment: center; }
                                         Text {
-                                            text: "Sign in with Microsoft when your Entra application and Minecraft API access are approved. You can also run 'sigilnest login' in a terminal.";
+                                            text: "Sign in with Microsoft in your browser to verify Minecraft ownership. You can also run 'sigilnest login' in a terminal.";
                                             color: Theme.text-muted;
                                             font-size: Theme.font-size-body;
                                             horizontal-alignment: center;
@@ -1005,18 +983,19 @@ export component SettingsView inherits Rectangle {
                                         }
                                         HorizontalLayout {
                                             spacing: 8px;
+                                            alignment: center;
                                             TextButton {
-                                                label: "Add Account";
+                                                label: "Add Microsoft Account";
                                                 icon: "login";
                                                 primary: true;
-                                                min-button-width: 136px;
+                                                min-button-width: 176px;
                                                 enabled: !root.busy;
                                                 clicked => { root.add-account(); }
                                             }
                                             TextButton {
                                                 label: "Add Offline Account";
                                                 icon: "plus";
-                                                min-button-width: 160px;
+                                                min-button-width: 164px;
                                                 enabled: !root.busy;
                                                 clicked => { root.add-offline-account(); }
                                             }
@@ -1034,7 +1013,7 @@ export component SettingsView inherits Rectangle {
                                         padding: 6px;
 
                                         for account in root.accounts : Rectangle {
-                                            height: 68px;
+                                            height: 112px;
                                             border-radius: Theme.radius-md;
                                             border-width: 1px;
                                             border-color: account.active ? Theme.accent.with-alpha(0.24) : transparent;
@@ -1042,7 +1021,7 @@ export component SettingsView inherits Rectangle {
 
                                             Avatar {
                                                 x: 12px;
-                                                y: (parent.height - self.height) / 2;
+                                                y: 12px;
                                                 avatar-size: 40px;
                                                 muted: !account.active;
                                                 avatar-image: account.avatar;
@@ -1052,8 +1031,8 @@ export component SettingsView inherits Rectangle {
 
                                             Text {
                                                 x: 64px;
-                                                y: 12px;
-                                                width: parent.width - 350px;
+                                                y: 10px;
+                                                width: parent.width - 64px - (account.active ? 82px : 12px);
                                                 height: 20px;
                                                 text: account.name;
                                                 color: account.active ? Theme.accent-text : Theme.text;
@@ -1063,36 +1042,11 @@ export component SettingsView inherits Rectangle {
                                                 overflow: elide;
                                             }
 
-                                            Text {
-                                                x: 64px;
-                                                y: 34px;
-                                                width: parent.width - 350px;
-                                                height: 18px;
-                                                text: account.account-type == "offline"
-                                                    ? "Local offline account · no Microsoft identity or entitlement"
-                                                    : account.status + (account.owned-minecraft ? " · Minecraft owned" : " · No entitlement recorded");
-                                                color: Theme.text-muted;
-                                                font-size: Theme.font-size-caption;
-                                                vertical-alignment: center;
-                                                overflow: elide;
-                                            }
-
-                                            if account.account-type == "offline" : TextButton {
-                                                x: parent.width - 330px;
-                                                y: 18px;
-                                                label: "Rename";
-                                                button-height: 32px;
-                                                min-button-width: 96px;
-                                                enabled: !root.busy;
-                                                tooltip: "Rename this local offline account";
-                                                clicked => { root.account-rename(account.uuid, account.name); }
-                                            }
-
                                             if account.active : Rectangle {
-                                                x: parent.width - 234px;
-                                                y: (parent.height - self.height) / 2;
+                                                x: parent.width - 70px;
+                                                y: 10px;
                                                 width: 58px;
-                                                height: 24px;
+                                                height: 22px;
                                                 border-radius: Theme.radius-sm;
                                                 background: Theme.accent.with-alpha(0.14);
                                                 border-width: 1px;
@@ -1112,73 +1066,141 @@ export component SettingsView inherits Rectangle {
                                                 }
                                             }
 
-                                            if !account.active : TextButton {
-                                                x: parent.width - 174px;
-                                                y: 18px;
-                                                label: "Use";
-                                                button-height: 32px;
-                                                min-button-width: 64px;
-                                                enabled: !root.busy;
-                                                clicked => { root.account-select(account.uuid); }
+                                            Text {
+                                                x: 64px;
+                                                y: 32px;
+                                                width: parent.width - 76px;
+                                                height: 36px;
+                                                text: account.account-type == "offline"
+                                                    ? "Offline account · " + account.status + " · " + (account.offline-eligible ? "Offline ready" : "Offline unavailable")
+                                                    : (account.needs-reauth
+                                                        ? "Microsoft account · Sign-in required · " + (account.owned-minecraft ? "Minecraft owned" : "Ownership not recorded") + " · Offline unavailable"
+                                                        : "Microsoft account · " + account.status
+                                                            + (account.owned-minecraft ? " · Minecraft owned" : " · Ownership not recorded")
+                                                            + " · " + (account.offline-eligible ? "Offline ready" : "Offline unavailable"));
+                                                color: account.needs-reauth ? Theme.warning : Theme.text-muted;
+                                                font-size: Theme.font-size-caption;
+                                                vertical-alignment: top;
+                                                wrap: word-wrap;
                                             }
 
-                                            TextButton {
-                                                x: parent.width - 100px;
-                                                y: 18px;
-                                                label: account.account-type == "offline" ? "Remove" : "Sign Out";
-                                                danger: true;
-                                                button-height: 32px;
-                                                min-button-width: 84px;
-                                                enabled: !root.busy;
-                                                tooltip: account.account-type == "offline" ? "Remove this local offline account; worlds are not deleted" : "Remove stored Microsoft credentials and account";
-                                                clicked => { root.account-logout(account.uuid); }
+                                            HorizontalLayout {
+                                                x: 64px;
+                                                y: 72px;
+                                                width: parent.width - 76px;
+                                                height: 32px;
+                                                spacing: 6px;
+                                                alignment: end;
+
+                                                if !account.active : TextButton {
+                                                    label: "Use";
+                                                    accessible-name: "Switch to account " + account.name;
+                                                    accessible-hint: "Make this the active account";
+                                                    button-height: 32px;
+                                                    min-button-width: 64px;
+                                                    enabled: !root.busy;
+                                                    tooltip: "Make this the active account";
+                                                    clicked => { root.account-select(account.uuid); }
+                                                }
+
+                                                if account.account-type == "offline" : TextButton {
+                                                    label: "Rename";
+                                                    accessible-name: "Rename offline account " + account.name;
+                                                    accessible-hint: "Rename this local offline account";
+                                                    button-height: 32px;
+                                                    min-button-width: 84px;
+                                                    enabled: !root.busy;
+                                                    tooltip: "Rename this local offline account";
+                                                    clicked => { root.account-rename(account.uuid, account.name); }
+                                                }
+
+                                                if account.account-type != "offline" : TextButton {
+                                                    label: account.needs-reauth ? "Sign In Again" : "Reauthenticate";
+                                                    accessible-name: account.needs-reauth ? "Sign in again as " + account.name : "Reauthenticate account " + account.name;
+                                                    accessible-hint: "Sign in with Microsoft again to refresh this account";
+                                                    primary: account.needs-reauth;
+                                                    button-height: 32px;
+                                                    min-button-width: account.needs-reauth ? 118px : 124px;
+                                                    enabled: !root.busy;
+                                                    tooltip: "Sign in with Microsoft again to refresh this account";
+                                                    clicked => { root.account-reauthenticate(account.uuid); }
+                                                }
+
+                                                if account.account-type != "offline" : TextButton {
+                                                    label: "Refresh";
+                                                    accessible-name: "Refresh account " + account.name;
+                                                    accessible-hint: "Refresh the Microsoft session and Minecraft profile";
+                                                    icon: "refresh";
+                                                    icon-size: 14px;
+                                                    button-height: 32px;
+                                                    min-button-width: 92px;
+                                                    enabled: !root.busy;
+                                                    tooltip: "Refresh the Microsoft session and Minecraft profile";
+                                                    clicked => { root.account-refresh(account.uuid); }
+                                                }
+
+                                                TextButton {
+                                                    label: account.account-type == "offline" ? "Remove" : "Sign Out";
+                                                    accessible-name: account.account-type == "offline" ? "Remove offline account " + account.name : "Sign out account " + account.name;
+                                                    accessible-hint: account.account-type == "offline" ? "Remove this local offline account; worlds are not deleted" : "Remove stored Microsoft credentials and account";
+                                                    danger: true;
+                                                    button-height: 32px;
+                                                    min-button-width: 88px;
+                                                    enabled: !root.busy;
+                                                    tooltip: account.account-type == "offline" ? "Remove this local offline account; worlds are not deleted" : "Remove stored Microsoft credentials and account";
+                                                    clicked => { root.account-logout(account.uuid); }
+                                                }
                                             }
                                         }
 
                                         Rectangle { height: 1px; background: Theme.divider; }
 
-                                        HorizontalLayout {
+                                        VerticalLayout {
                                             padding-left: 12px;
                                             padding-right: 12px;
                                             padding-top: 10px;
                                             padding-bottom: 10px;
                                             spacing: 8px;
-                                            cross-axis-alignment: center;
 
                                             Text {
                                                 text: root.signed-in ? "Active: " + root.account-name + " · " + root.account-status : "No active account";
                                                 color: Theme.text-muted;
                                                 font-size: Theme.font-size-caption;
-                                                vertical-alignment: center;
-                                                horizontal-stretch: 1;
-                                                overflow: elide;
+                                                wrap: word-wrap;
                                             }
 
-                                            TextButton {
-                                                label: "Refresh Avatars";
-                                                icon: "refresh";
-                                                button-height: 36px;
-                                                min-button-width: 152px;
-                                                enabled: !root.busy;
-                                                tooltip: "Re-download cached skin previews from stored profile skin URLs";
-                                                clicked => { root.refresh-avatars(); }
-                                            }
+                                            HorizontalLayout {
+                                                spacing: 8px;
+                                                alignment: end;
 
-                                            TextButton {
-                                                label: "Add Account";
-                                                icon: "login";
-                                                button-height: 36px;
-                                                min-button-width: 136px;
-                                                enabled: !root.busy;
-                                                clicked => { root.add-account(); }
-                                            }
-                                            TextButton {
-                                                label: "Add Offline";
-                                                icon: "plus";
-                                                button-height: 36px;
-                                                min-button-width: 132px;
-                                                enabled: !root.busy;
-                                                clicked => { root.add-offline-account(); }
+                                                TextButton {
+                                                    label: "Refresh Avatars";
+                                                    icon: "refresh";
+                                                    button-height: 36px;
+                                                    min-button-width: 152px;
+                                                    enabled: !root.busy;
+                                                    tooltip: "Re-download cached skin previews from stored profile skin URLs";
+                                                    clicked => { root.refresh-avatars(); }
+                                                }
+
+                                                TextButton {
+                                                    label: "Add Microsoft Account";
+                                                    accessible-name: "Add Microsoft Account";
+                                                    icon: "login";
+                                                    button-height: 36px;
+                                                    min-button-width: 176px;
+                                                    enabled: !root.busy;
+                                                    clicked => { root.add-account(); }
+                                                }
+                                                TextButton {
+                                                    label: "Add Offline Account";
+                                                    accessible-name: "Add Offline Account";
+                                                    icon: "plus";
+                                                    button-height: 36px;
+                                                    min-button-width: 164px;
+                                                    enabled: !root.busy;
+                                                    clicked => { root.add-offline-account(); }
+                                                }
                                             }
                                         }
                                     }
@@ -1318,6 +1340,64 @@ export component SettingsView inherits Rectangle {
                                         placeholder: "-Xmx4G\n-XX:+UseG1GC";
                                         label: "Global JVM arguments";
                                         area-height: 110px;
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                border-radius: Theme.radius-lg;
+                                background: Theme.bg-panel;
+                                border-width: 1px;
+                                border-color: Theme.border;
+
+                                VerticalLayout {
+                                    padding-left: 16px;
+                                    padding-right: 16px;
+                                    padding-top: 14px;
+                                    padding-bottom: 16px;
+                                    spacing: 10px;
+                                    alignment: start;
+
+                                    Text { text: "Microsoft client ID override (optional)"; color: Theme.text; font-size: 13px; font-weight: 600; }
+                                    Text {
+                                        text: "Leave empty to use SigilNest's bundled public application (recommended). Only set this if you registered your own Microsoft Entra application with Minecraft API approval.";
+                                        color: Theme.text-muted;
+                                        font-size: 12px;
+                                        wrap: word-wrap;
+                                    }
+
+                                    TextField {
+                                        label: "Microsoft client ID override (optional)";
+                                        placeholder: "Default (SigilNest)";
+                                        monospace: true;
+                                        text <=> root.config-client-id;
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 10px;
+                                        cross-axis-alignment: center;
+
+                                        TextButton {
+                                            label: "Reset to Default";
+                                            accessible-name: "Reset Microsoft client ID to default";
+                                            icon: "refresh";
+                                            button-height: 34px;
+                                            min-button-width: 152px;
+                                            enabled: !root.busy;
+                                            tooltip: "Clear the custom client ID and save so SigilNest uses its bundled public application";
+                                            clicked => {
+                                                root.config-client-id = "";
+                                                root.save-requested();
+                                            }
+                                        }
+                                        Text {
+                                            text: "Saved with Save Changes. Reset to Default clears the field and saves immediately.";
+                                            color: Theme.text-faint;
+                                            font-size: 12px;
+                                            vertical-alignment: center;
+                                            horizontal-stretch: 1;
+                                            wrap: word-wrap;
+                                        }
                                     }
                                 }
                             }

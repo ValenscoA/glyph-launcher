@@ -21,6 +21,7 @@ pub enum UiEvent {
     DeviceCode {
         verification_uri: String,
         user_code: String,
+        expires_in: i64,
     },
 }
 
@@ -104,10 +105,11 @@ pub(crate) fn emit_status(message: &str) {
     });
 }
 
-pub(crate) fn emit_device_code(verification_uri: &str, user_code: &str) {
+pub(crate) fn emit_device_code(verification_uri: &str, user_code: &str, expires_in: i64) {
     emit(UiEvent::DeviceCode {
         verification_uri: verification_uri.to_string(),
         user_code: user_code.to_string(),
+        expires_in,
     });
 }
 
@@ -128,7 +130,7 @@ mod tests {
         emit_progress(2, 4, "working");
         emit_status("ready");
         emit_log("stdout", "hello");
-        emit_device_code("https://example.invalid/device", "ABCD-EFGH");
+        emit_device_code("https://example.invalid/device", "ABCD-EFGH", 600);
         let events: Vec<UiEvent> = rx.try_iter().collect();
         assert_eq!(events.len(), 4);
         assert_eq!(
@@ -156,7 +158,8 @@ mod tests {
             events[3],
             UiEvent::DeviceCode {
                 verification_uri: "https://example.invalid/device".to_string(),
-                user_code: "ABCD-EFGH".to_string()
+                user_code: "ABCD-EFGH".to_string(),
+                expires_in: 600,
             }
         );
         clear_sink();

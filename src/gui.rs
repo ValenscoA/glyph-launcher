@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Context as _, Result};
 use rune::runtime::RuntimeContext;
@@ -75,6 +75,7 @@ struct AccountRecord {
     offline_state: String,
     offline_reason: String,
     owned_minecraft: bool,
+    needs_reauth: bool,
     avatar_path: String,
 }
 
@@ -255,6 +256,8 @@ struct Shared {
     pending_id: AtomicU64,
     pending_action: Mutex<String>,
     busy: AtomicBool,
+    login_deadline: Mutex<Option<Instant>>,
+    login_cancelled: AtomicBool,
 }
 
 pub(crate) struct GuiApp {
@@ -294,6 +297,8 @@ impl GuiApp {
             pending_id: AtomicU64::new(0),
             pending_action: Mutex::new(String::new()),
             busy: AtomicBool::new(false),
+            login_deadline: Mutex::new(None),
+            login_cancelled: AtomicBool::new(false),
         });
         wire_callbacks(&ui, &state, &shared);
 
@@ -461,7 +466,12 @@ fn send_action(ui: &MainWindow, shared: &Arc<Shared>, request: Value, action: &s
     if action == "launch" {
         ui.set_launching(true);
     }
-    ui.set_status_text(format!("Working: {action}...").into());
+    if action == "account_login" || action == "account_reauthenticate" {
+        shared.login_cancelled.store(false, Ordering::SeqCst);
+        ui.set_status_text("Requesting Microsoft device code...".into());
+    } else {
+        ui.set_status_text(format!("Working: {action}...").into());
+    }
     if let Err(error) = shared.worker_tx.send(WorkerCommand {
         id,
         request_json: request.to_string(),
@@ -519,12 +529,42 @@ fn poll_impl(
             Ok(UiEvent::DeviceCode {
                 verification_uri,
                 user_code,
+                expires_in,
             }) => {
+                if shared.login_cancelled.load(Ordering::SeqCst) {
+                    continue;
+                }
+                let expires_in = expires_in.clamp(0, 86_400);
                 ui.set_login_uri(verification_uri.into());
                 ui.set_login_code(user_code.into());
+                ui.set_login_error("".into());
+                ui.set_login_copy_status("".into());
+                ui.set_login_expires_in(expires_in as i32);
+                let deadline = if expires_in > 0 {
+                    Some(Instant::now() + Duration::from_secs(expires_in as u64))
+                } else {
+                    None
+                };
+                *shared.login_deadline.lock().unwrap() = deadline;
                 ui.set_login_dialog_open(true);
             }
             Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => break,
+        }
+    }
+    {
+        let mut deadline = shared.login_deadline.lock().unwrap();
+        if ui.get_login_dialog_open() {
+            if let Some(target) = *deadline {
+                let remaining = target.saturating_duration_since(Instant::now());
+                let seconds = remaining.as_secs() + u64::from(remaining.subsec_nanos() > 0);
+                ui.set_login_expires_in(seconds.min(i32::MAX as u64) as i32);
+                if remaining.is_zero() {
+                    *deadline = None;
+                    ui.set_login_expires_in(0);
+                }
+            }
+        } else {
+            *deadline = None;
         }
     }
     if log_changed {
@@ -559,7 +599,7 @@ fn handle_response(
     }
     match response.result {
         Err(error) => {
-            finish_error(ui, state, &action, &error);
+            finish_error(ui, state, shared, &action, &error);
         }
         Ok(text) => match serde_json::from_str::<Value>(&text) {
             Err(error) => {
@@ -586,29 +626,46 @@ fn handle_response(
                     if let Some(state_value) = value.get("state") {
                         apply_state(ui, state, state_value);
                     }
-                    handle_action_success(ui, state, &action, &value, message);
+                    handle_action_success(ui, state, shared, &action, &value, message);
                 } else {
                     let error = value
                         .get("error")
                         .and_then(Value::as_str)
                         .unwrap_or("unknown error")
                         .to_string();
-                    finish_error(ui, state, &action, &error);
+                    finish_error(ui, state, shared, &action, &error);
                 }
             }
         },
     }
 }
 
-fn finish_error(ui: &MainWindow, state: &Rc<RefCell<AppState>>, action: &str, error: &str) {
+fn finish_error(
+    ui: &MainWindow,
+    state: &Rc<RefCell<AppState>>,
+    shared: &Arc<Shared>,
+    action: &str,
+    error: &str,
+) {
     if action == "loader_versions" {
         ui.set_loader_versions_loading(false);
     }
-    ui.set_status_text(format!("{action} failed: {error}").into());
-    if action == "account_login" {
-        ui.set_login_dialog_open(false);
+    if action == "account_login" || action == "account_reauthenticate" {
+        *shared.login_deadline.lock().unwrap() = None;
+        ui.set_login_expires_in(0);
         ui.set_login_uri("".into());
         ui.set_login_code("".into());
+        if shared.login_cancelled.load(Ordering::SeqCst) {
+            ui.set_login_dialog_open(false);
+            ui.set_login_error("".into());
+            ui.set_status_text("Sign-in cancelled.".into());
+        } else {
+            ui.set_login_error(error.into());
+            ui.set_login_dialog_open(true);
+            ui.set_status_text(format!("Microsoft sign-in failed: {error}").into());
+        }
+    } else {
+        ui.set_status_text(format!("{action} failed: {error}").into());
     }
     append_console_error(ui, state, error);
 }
@@ -625,6 +682,7 @@ fn append_console_error(ui: &MainWindow, state: &Rc<RefCell<AppState>>, error: &
 fn handle_action_success(
     ui: &MainWindow,
     state: &Rc<RefCell<AppState>>,
+    shared: &Arc<Shared>,
     action: &str,
     value: &Value,
     message: Option<String>,
@@ -825,11 +883,20 @@ fn handle_action_success(
         "launch" => {
             ui.set_status_text(message.unwrap_or_else(|| "Minecraft exited".into()).into());
         }
-        "account_login" => {
+        "account_login" | "account_reauthenticate" => {
+            *shared.login_deadline.lock().unwrap() = None;
+            ui.set_login_expires_in(0);
             ui.set_login_dialog_open(false);
             ui.set_login_uri("".into());
             ui.set_login_code("".into());
+            ui.set_login_error("".into());
+            ui.set_login_copy_status("".into());
+            ui.set_login_target("".into());
+            ui.set_login_reauth(false);
             ui.set_status_text(message.unwrap_or_else(|| "Signed in".into()).into());
+        }
+        "account_refresh" => {
+            ui.set_status_text(message.unwrap_or_else(|| "Account refreshed".into()).into());
         }
         "open_url" => {
             // Keep the login dialog's current status visible while the browser opens.
@@ -1362,6 +1429,10 @@ fn apply_state(ui: &MainWindow, state: &Rc<RefCell<AppState>>, value: &Value) {
                             .get("owned_minecraft")
                             .and_then(Value::as_bool)
                             .unwrap_or(false),
+                        needs_reauth: item
+                            .get("needs_reauth")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false),
                         avatar_path: value_string(item, "avatar"),
                     });
                 }
@@ -1424,6 +1495,12 @@ fn apply_state(ui: &MainWindow, state: &Rc<RefCell<AppState>>, value: &Value) {
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
         );
+        ui.set_account_needs_reauth(
+            account
+                .get("needs_reauth")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        );
         ui.set_account_offline_eligible(
             account
                 .get("offline_eligible")
@@ -1449,6 +1526,7 @@ fn apply_state(ui: &MainWindow, state: &Rc<RefCell<AppState>>, value: &Value) {
                 offline_state: account.offline_state.clone().into(),
                 offline_reason: account.offline_reason.clone().into(),
                 owned_minecraft: account.owned_minecraft,
+                needs_reauth: account.needs_reauth,
                 avatar: head.clone().unwrap_or_default(),
                 has_avatar: head.is_some(),
                 avatar_variant: avatar_fallback_variant(&account.name, &account.uuid),
@@ -2529,9 +2607,15 @@ fn wire_callbacks(ui: &MainWindow, state: &Rc<RefCell<AppState>>, shared: &Arc<S
     }
     {
         let weak = ui.as_weak();
+        let shared = shared.clone();
         ui.on_cancel_task(move || {
             if let Some(ui) = weak.upgrade() {
                 native_ui::request_cancel();
+                if ui.get_login_dialog_open() {
+                    shared.login_cancelled.store(true, Ordering::SeqCst);
+                    *shared.login_deadline.lock().unwrap() = None;
+                    ui.set_login_expires_in(0);
+                }
                 ui.set_status_text("Cancelling current task...".into());
             }
         });
@@ -2884,6 +2968,13 @@ fn wire_callbacks(ui: &MainWindow, state: &Rc<RefCell<AppState>>, shared: &Arc<S
             if let Some(ui) = weak.upgrade() {
                 ui.set_login_uri("".into());
                 ui.set_login_code("".into());
+                ui.set_login_error("".into());
+                ui.set_login_copy_status("".into());
+                ui.set_login_expires_in(0);
+                ui.set_login_target("".into());
+                ui.set_login_reauth(false);
+                *shared.login_deadline.lock().unwrap() = None;
+                shared.login_cancelled.store(false, Ordering::SeqCst);
                 ui.set_login_dialog_open(true);
                 if !send_action(
                     &ui,
@@ -2891,7 +2982,9 @@ fn wire_callbacks(ui: &MainWindow, state: &Rc<RefCell<AppState>>, shared: &Arc<S
                     json!({"action": "account_login"}),
                     "account_login",
                 ) {
-                    ui.set_login_dialog_open(false);
+                    ui.set_login_error(
+                        "Another task is running; cancel it or wait for completion.".into(),
+                    );
                 }
             }
         });
@@ -2915,6 +3008,106 @@ fn wire_callbacks(ui: &MainWindow, state: &Rc<RefCell<AppState>>, shared: &Arc<S
                     json!({"action": "avatar_cache", "refresh": true}),
                     "avatar_cache",
                 );
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_copy_login_code(move || {
+            if let Some(ui) = weak.upgrade() {
+                let code = ui.get_login_code().trim().to_string();
+                if code.is_empty() {
+                    ui.set_login_copy_status("No device code to copy.".into());
+                    return;
+                }
+                match crate::native::platform::copy_to_clipboard(&code) {
+                    Ok(()) => ui.set_login_copy_status("Copied to clipboard".into()),
+                    Err(error) => {
+                        ui.set_login_copy_status(format!("Could not copy code: {error}").into())
+                    }
+                }
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        ui.on_retry_login(move || {
+            if let Some(ui) = weak.upgrade() {
+                if shared.busy.load(Ordering::SeqCst) {
+                    return;
+                }
+                ui.set_login_uri("".into());
+                ui.set_login_code("".into());
+                ui.set_login_error("".into());
+                ui.set_login_copy_status("".into());
+                ui.set_login_expires_in(0);
+                *shared.login_deadline.lock().unwrap() = None;
+                shared.login_cancelled.store(false, Ordering::SeqCst);
+                let reauth = ui.get_login_reauth();
+                let target = ui.get_login_target().to_string();
+                let sent = if reauth && !target.is_empty() {
+                    send_action(
+                        &ui,
+                        &shared,
+                        json!({"action": "account_reauthenticate", "selector": target}),
+                        "account_reauthenticate",
+                    )
+                } else {
+                    send_action(
+                        &ui,
+                        &shared,
+                        json!({"action": "account_login"}),
+                        "account_login",
+                    )
+                };
+                if !sent {
+                    ui.set_login_error(
+                        "Another task is running; cancel it or wait for completion.".into(),
+                    );
+                }
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        ui.on_account_refresh(move |selector| {
+            if let Some(ui) = weak.upgrade() {
+                send_action(
+                    &ui,
+                    &shared,
+                    json!({"action": "account_refresh", "selector": selector.to_string()}),
+                    "account_refresh",
+                );
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        ui.on_account_reauthenticate(move |selector| {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_login_uri("".into());
+                ui.set_login_code("".into());
+                ui.set_login_error("".into());
+                ui.set_login_copy_status("".into());
+                ui.set_login_expires_in(0);
+                ui.set_login_target(selector.clone());
+                ui.set_login_reauth(true);
+                *shared.login_deadline.lock().unwrap() = None;
+                shared.login_cancelled.store(false, Ordering::SeqCst);
+                ui.set_login_dialog_open(true);
+                if !send_action(
+                    &ui,
+                    &shared,
+                    json!({"action": "account_reauthenticate", "selector": selector.to_string()}),
+                    "account_reauthenticate",
+                ) {
+                    ui.set_login_error(
+                        "Another task is running; cancel it or wait for completion.".into(),
+                    );
+                }
             }
         });
     }
@@ -3719,17 +3912,30 @@ mod tests {
         wait_for_idle(&app);
         capture_visual(&app.ui, "accounts-dialog", 1000.0, 900.0);
         assert!(app.ui.get_status_text().contains("Cached"));
-        click_accessible(&app.ui, "Use");
+        click_accessible(&app.ui, "Switch to account Beta");
         wait_for_idle(&app);
         assert_eq!(app.ui.get_account_name(), "Beta");
         let accounts_after: Value =
             serde_json::from_str(&fs::read_to_string(data_dir.join("accounts.json")).unwrap())
                 .unwrap();
         assert_eq!(accounts_after["active"], "22222222222222222222222222222222");
-        click_accessible(&app.ui, "Add Account");
+        app.ui.set_config_offline_mode(true);
+        click_accessible(&app.ui, "Save Changes");
         wait_for_idle(&app);
-        assert!(!app.ui.get_login_dialog_open());
+        click_accessible(&app.ui, "Add Microsoft Account");
+        wait_for_idle(&app);
+        assert!(app.ui.get_login_dialog_open());
+        assert!(app.ui.get_login_error().contains("offline mode"));
         assert!(app.ui.get_status_text().contains("failed"));
+        click_accessible(&app.ui, "Retry Microsoft sign-in");
+        wait_for_idle(&app);
+        assert!(app.ui.get_login_dialog_open());
+        click_accessible(&app.ui, "Cancel Microsoft sign-in");
+        assert!(!app.ui.get_login_dialog_open());
+        assert_eq!(app.ui.get_login_error(), "");
+        app.ui.set_config_offline_mode(false);
+        click_accessible(&app.ui, "Save Changes");
+        wait_for_idle(&app);
         app.ui.set_login_uri("file:///etc/passwd".into());
         app.ui.invoke_open_login_url();
         assert!(app.ui.get_status_text().contains("Could not open browser"));
@@ -3854,7 +4060,7 @@ mod tests {
 
         app.ui.set_settings_section("accounts".into());
         wait_for_idle(&app);
-        click_accessible(&app.ui, "Add Offline");
+        click_accessible(&app.ui, "Add Offline Account");
         capture_visual(&app.ui, "offline-account-dialog", 1000.0, 900.0);
         assert!(app.ui.get_offline_account_open());
         app.ui.set_offline_account_username("LocalGui".into());
@@ -3890,7 +4096,7 @@ mod tests {
             .as_str()
             .unwrap()
             .to_string();
-        click_accessible(&app.ui, "Rename");
+        click_accessible(&app.ui, "Rename offline account LocalGui");
         assert!(app.ui.get_offline_account_open());
         app.ui.set_offline_account_username("LocalRenamed".into());
         click_accessible(&app.ui, "Rename Account");
@@ -3902,7 +4108,7 @@ mod tests {
             .expect("renamed offline account appears in GUI");
         assert_eq!(renamed.account_type, "offline");
         assert_eq!(renamed.account_id.to_string(), local_id);
-        click_accessible(&app.ui, "Remove");
+        click_accessible(&app.ui, "Remove offline account LocalRenamed");
         wait_for_idle(&app);
         let accounts = app.ui.get_accounts();
         assert!(!(0..accounts.row_count())

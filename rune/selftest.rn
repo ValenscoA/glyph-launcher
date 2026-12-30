@@ -169,6 +169,17 @@ pub fn run(data_dir) {
     check(counter, accounts::temporary_auth_error("request to https://example.invalid/token failed: connection timed out"), "temporary auth outage classified")?;
     check(counter, !accounts::temporary_auth_error("refresh token expired or revoked"), "revoked auth is not temporary")?;
     check(counter, !accounts::temporary_auth_error("Minecraft ownership was rejected"), "entitlement rejection is not temporary")?;
+    check(counter, accounts::is_reauth_error("Microsoft refresh token is expired or revoked; run 'sigilnest login' again"), "expired or revoked classified as reauth")?;
+    check(counter, accounts::is_reauth_error("invalid_grant"), "invalid_grant classified as reauth")?;
+    check(counter, accounts::is_reauth_error("interaction_required"), "interaction_required classified as reauth")?;
+    check(counter, accounts::is_reauth_error("consent_required"), "consent_required classified as reauth")?;
+    check(counter, accounts::is_reauth_error("authorization_declined"), "authorization_declined classified as reauth")?;
+    check(counter, accounts::is_reauth_error("authorization was denied"), "authorization was denied classified as reauth")?;
+    check(counter, !accounts::is_reauth_error("invalid_client"), "invalid_client is not reauth")?;
+    check(counter, !accounts::is_reauth_error("Microsoft sign-in is temporarily unavailable; try again later"), "temporary service failure is not reauth")?;
+    check(counter, !accounts::is_reauth_error("request to https://example.invalid/token failed: connection timed out"), "network failure is not reauth")?;
+    check(counter, !accounts::is_reauth_error("Minecraft profile changed during token refresh; run 'sigilnest login'"), "profile mismatch is not reauth")?;
+    check(counter, !accounts::is_reauth_error("Minecraft ownership was rejected"), "entitlement failure is not reauth")?;
 
     // Metadata, library, classifier, and launch spec fixture
     let paths = metadata::data_paths(root);
@@ -650,12 +661,47 @@ pub fn run(data_dir) {
     check(counter, auth::form_body([("a", "b c")]) == "a=b%20c", "form body encoding")?;
     check(counter, auth::validate_client_id("00001111-aaaa-2222-bbbb-3333cccc4444")? == "00001111-aaaa-2222-bbbb-3333cccc4444", "valid Microsoft client ID")?;
     check(counter, is_err(auth::validate_client_id("not-a-guid")), "invalid Microsoft client ID rejected")?;
-    let device = auth::parse_device_response("{\"device_code\":\"dev\",\"user_code\":\"CODE-1234\",\"verification_uri\":\"https://example.invalid/device\",\"expires_in\":600,\"interval\":5}")?;
+    let bundled_id = "5754860b-7eec-470b-9c2f-87a49f5e1160";
+    check(counter, auth::bundled_client_id() == bundled_id, "bundled Microsoft client ID matches official application")?;
+    let auth_defaults = config::defaults(root.clone());
+    check(counter, auth::resolve_client_id("", auth_defaults.clone())? == bundled_id, "default client ID resolves to bundled official ID")?;
+    check(counter, auth::client_id_source("", auth_defaults.clone()) == "bundled", "client ID source reports bundled")?;
+    let auth_config = config::defaults(root.clone());
+    auth_config["microsoft_client_id"] = "00001111-aaaa-2222-bbbb-3333cccc4444";
+    check(counter, auth::resolve_client_id("", auth_config.clone())? == "00001111-aaaa-2222-bbbb-3333cccc4444", "configured client ID overrides bundled default")?;
+    check(counter, auth::client_id_source("", auth_config.clone()) == "config", "client ID source reports config")?;
+    check(counter, auth::resolve_client_id(" 11111111-aaaa-2222-bbbb-3333cccc4444 ", auth_config.clone())? == "11111111-aaaa-2222-bbbb-3333cccc4444", "explicit client ID override is trimmed and wins")?;
+    check(counter, auth::client_id_source("11111111-aaaa-2222-bbbb-3333cccc4444", auth_config.clone()) == "flag", "client ID source reports flag")?;
+    check(counter, is_err(auth::resolve_client_id("not-a-guid", auth_defaults.clone())), "invalid client ID override rejected without fallback")?;
+    let invalid_auth_config = config::defaults(root.clone());
+    invalid_auth_config["microsoft_client_id"] = "not-a-guid";
+    check(counter, is_err(auth::resolve_client_id("", invalid_auth_config)), "invalid configured client ID rejected without fallback")?;
+    let device = auth::parse_device_response("{\"device_code\":\"dev\",\"user_code\":\"CODE-1234\",\"verification_uri\":\"https://example.invalid/device\",\"expires_in\":600,\"interval\":5}", false)?;
     check(counter, device["device_code"] == "dev" && device["interval"] == 5, "device authorization response parsed")?;
-    check(counter, is_err(auth::parse_device_response("{\"error\":\"authorization_declined\"}")), "device authorization error rejected")?;
-    check(counter, is_err(auth::parse_device_response("{\"device_code\":\"dev\"}")), "incomplete device authorization rejected")?;
-    check(counter, is_err(auth::parse_device_response("{\"device_code\":\"dev\",\"user_code\":\"CODE\",\"verification_uri\":\"https://example.invalid/device\\n\",\"expires_in\":600}")), "device response control characters rejected")?;
-    check(counter, is_err(auth::parse_device_response("{\"device_code\":\"dev\",\"user_code\":\"CODE\",\"verification_uri\":\"file:///etc/passwd\",\"expires_in\":600}")), "device response non-HTTP verification URI rejected")?;
+    check(counter, is_err(auth::parse_device_response("{\"error\":\"authorization_declined\"}", true)), "device authorization error rejected")?;
+    check(counter, is_err(auth::parse_device_response("{\"device_code\":\"dev\"}", true)), "incomplete device authorization rejected")?;
+    check(counter, is_err(auth::parse_device_response("{\"device_code\":\"dev\",\"user_code\":\"CODE\",\"verification_uri\":\"https://example.invalid/device\\n\",\"expires_in\":600}", true)), "device response control characters rejected")?;
+    check(counter, is_err(auth::parse_device_response("{\"device_code\":\"dev\",\"user_code\":\"CODE\",\"verification_uri\":\"file:///etc/passwd\",\"expires_in\":600}", true)), "device response non-HTTP verification URI rejected")?;
+    check(counter, is_err(auth::parse_device_response("{\"device_code\":\"dev\",\"user_code\":\"CODE\",\"verification_uri\":\"http://127.0.0.1:1/device\",\"expires_in\":600,\"interval\":1}", false)), "http verification URI rejected for production endpoints")?;
+    let device_test_http = auth::parse_device_response("{\"device_code\":\"dev\",\"user_code\":\"CODE\",\"verification_uri\":\"http://127.0.0.1:1/device\",\"expires_in\":600,\"interval\":1}", true)?;
+    check(counter, device_test_http["verification_uri"] == "http://127.0.0.1:1/device", "http verification URI allowed for test endpoints")?;
+    let device_clamped = auth::parse_device_response("{\"device_code\":\"dev\",\"user_code\":\"CODE\",\"verification_uri\":\"https://example.invalid/device\",\"expires_in\":600,\"interval\":999}", false)?;
+    check(counter, device_clamped["interval"] == 300, "device polling interval clamped to 300")?;
+    let device_zero_interval = auth::parse_device_response("{\"device_code\":\"dev\",\"user_code\":\"CODE\",\"verification_uri\":\"https://example.invalid/device\",\"expires_in\":600,\"interval\":0}", false)?;
+    check(counter, device_zero_interval["interval"] >= 1 && device_zero_interval["interval"] <= 300, "device polling interval clamped to positive range")?;
+    check(counter, is_err(auth::parse_device_response("{\"device_code\":\"dev\",\"user_code\":\"CODE\",\"verification_uri\":\"https://example.invalid/device\",\"expires_in\":0}", false)), "device response non-positive expiry rejected")?;
+    let device_max_expiry = auth::parse_device_response("{\"device_code\":\"dev\",\"user_code\":\"CODE\",\"verification_uri\":\"https://example.invalid/device\",\"expires_in\":86400}", false)?;
+    check(counter, device_max_expiry["expires_in"] == 86400, "device response maximum expiry accepted")?;
+    check(counter, is_err(auth::parse_device_response("{\"device_code\":\"dev\",\"user_code\":\"CODE\",\"verification_uri\":\"https://example.invalid/device\",\"expires_in\":86401}", false)), "device response excessive expiry rejected")?;
+    let non_string_account = #{"uuid": "11111111111111111111111111111111", "name": "Bad", "client_id": 123};
+    check(counter, is_err(auth::resolve_account_client_id(non_string_account, auth_defaults.clone())), "non-string stored client ID rejected")?;
+    let production_endpoints = auth::endpoints();
+    match sigilnest::platform::env_var("SIGILNEST_AUTH_TEST_BASE_URL") {
+        None => {
+            check(counter, production_endpoints["is_test"] == false && production_endpoints["device_code"].starts_with("https://") && production_endpoints["token"].starts_with("https://") && production_endpoints["xbox_user"].starts_with("https://") && production_endpoints["xsts"].starts_with("https://") && production_endpoints["minecraft_login"].starts_with("https://") && production_endpoints["entitlements"].starts_with("https://") && production_endpoints["profile"].starts_with("https://"), "production auth endpoints are fixed HTTPS")?;
+        }
+        Some(_) => {}
+    }
     let ms_token = auth::parse_ms_token_response("{\"access_token\":\"ms\",\"refresh_token\":\"refresh\",\"expires_in\":3600}", true)?;
     check(counter, ms_token["access_token"] == "ms" && ms_token["refresh_token"] == "refresh", "Microsoft token response parsed")?;
     check(counter, is_err(auth::parse_ms_token_response("{\"access_token\":\"ms\",\"expires_in\":3600}", true)), "missing refresh token rejected for login")?;
@@ -716,6 +762,15 @@ pub fn run(data_dir) {
     store["active"] = account_a["uuid"];
     accounts::save_store(root.clone(), store.clone())?;
     let loaded_store = accounts::load_store(root.clone())?;
+    check(counter, loaded_store["accounts"][0]["client_id"] == "00001111-aaaa-2222-bbbb-3333cccc4444", "Microsoft client_id preserved on load")?;
+    let account_stored = account_a.clone();
+    check(counter, auth::resolve_account_client_id(account_stored.clone(), auth_defaults.clone())? == "00001111-aaaa-2222-bbbb-3333cccc4444", "stored account client_id wins for refresh")?;
+    let account_legacy = account_a.clone();
+    account_legacy["client_id"] = "";
+    check(counter, auth::resolve_account_client_id(account_legacy, auth_defaults.clone())? == bundled_id, "legacy account without client_id uses bundled default")?;
+    let account_bad_client = account_a.clone();
+    account_bad_client["client_id"] = "not-a-guid";
+    check(counter, is_err(auth::resolve_account_client_id(account_bad_client, auth_defaults.clone())), "invalid stored account client_id rejected")?;
     let active_before = accounts::active_account(loaded_store.clone())?;
     check(counter, match active_before { Some(value) => value["name"] == "Alpha", None => false }, "active account loaded")?;
     let selected_beta = accounts::find_account(loaded_store.clone(), "beta")?;
@@ -737,6 +792,7 @@ pub fn run(data_dir) {
     check(counter, microsoft_ready["offline_eligible"] == true && microsoft_ready["offline_state"] == "expired_credentials", "verified Microsoft profile is eligible offline with expired token")?;
     let microsoft_reauth = accounts::account_status_at(account_b.clone(), 100)?;
     check(counter, microsoft_reauth["offline_eligible"] == false && microsoft_reauth["offline_state"] == "needs_reauth", "re-authentication blocks Microsoft offline play")?;
+    check(counter, is_err(accounts::offline_launch_profile(account_b.clone(), 100)), "needs_reauth blocks offline launch profile")?;
     let no_entitlement = account_a.clone();
     no_entitlement["owned_minecraft"] = false;
     let no_entitlement_status = accounts::account_status_at(no_entitlement, 100)?;
@@ -770,6 +826,31 @@ pub fn run(data_dir) {
     let removed_offline = accounts::remove_account(accounts::load_store(root.clone())?, offline_renamed["account_id"])?;
     check(counter, removed_offline["accounts"].len() == 1 && removed_offline["active"] == account_a["uuid"], "offline account removal preserves remaining Microsoft account")?;
     accounts::save_store(root.clone(), removed_offline)?;
+    let invalid_client_store = accounts::load_store(root.clone())?;
+    let invalid_client_accounts = util::req_vec(invalid_client_store.clone(), "accounts")?;
+    let invalid_client_account = invalid_client_accounts[0];
+    invalid_client_account["client_id"] = "not-a-guid";
+    invalid_client_accounts[0] = invalid_client_account;
+    invalid_client_store["accounts"] = invalid_client_accounts;
+    check(counter, is_err(accounts::save_store(root.clone(), invalid_client_store)), "invalid stored Microsoft client_id rejected on save")?;
+    let legacy_client_store = #{
+        "schema": 1,
+        "active": "33333333333333333333333333333333",
+        "accounts": [ #{
+            "uuid": "33333333333333333333333333333333",
+            "name": "LegacyClient",
+            "xuid": "",
+            "user_type": "msa",
+            "client_id": "",
+            "minecraft_expires_at": 0,
+            "owned_minecraft": true,
+            "needs_reauth": false,
+            "added_at": 7,
+        } ],
+    };
+    fs::write_string(accounts::accounts_path(root.clone()), json::to_string(legacy_client_store)?)?;
+    let migrated_legacy = accounts::load_store(root.clone())?;
+    check(counter, migrated_legacy["schema"] == 2 && migrated_legacy["accounts"][0]["client_id"] == "" && migrated_legacy["accounts"][0]["account_type"] == "microsoft" && migrated_legacy["accounts"][0]["added_at"] == 7, "legacy schema 1 Microsoft account migrates preserving empty client_id")?;
 
     check(counter, java::normalize_runtime_arch("AMD64") == "x86_64" && java::normalize_runtime_arch("aarch64") == "arm64" && java::normalize_runtime_arch("i386") == "x86", "Java runtime architectures normalize consistently")?;
     let expected_suffix = "";
