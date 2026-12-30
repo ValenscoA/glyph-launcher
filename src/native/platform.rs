@@ -2,7 +2,7 @@ use std::env;
 use std::fs;
 use std::io;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -123,18 +123,16 @@ pub fn process_arch() -> String {
     normalize_mc_arch(env::consts::ARCH)
 }
 
+// macOS hardware architecture (Apple Silicon vs Intel hardware) is owned by the
+// native macOS primitives so process arch (Rosetta-aware) and hardware arch
+// stay separate.
+#[cfg(target_os = "macos")]
 pub(crate) fn native_arch() -> String {
-    #[cfg(target_os = "macos")]
-    {
-        if let Ok(output) = Command::new("sysctl")
-            .args(["-in", "hw.optional.arm64"])
-            .output()
-        {
-            if output.status.success() && String::from_utf8_lossy(&output.stdout).trim() == "1" {
-                return "arm64".to_string();
-            }
-        }
-    }
+    crate::native::macos::native_arch()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn native_arch() -> String {
     #[cfg(target_os = "windows")]
     {
         for key in ["PROCESSOR_ARCHITEW6432", "PROCESSOR_ARCHITECTURE"] {
@@ -167,12 +165,100 @@ fn home_dir() -> Option<PathBuf> {
     non_empty_env_path("HOME").or_else(|| non_empty_env_path("USERPROFILE"))
 }
 
+/// Returns true when `path` has any component ending in `.app`
+/// (case-insensitively), for example `SigilNest.app/Contents/MacOS/sigilnest`.
+///
+/// macOS application bundles are code-signed, immutable directories; mutable
+/// user data must never resolve inside one. This is a purely lexical check that
+/// does not touch the filesystem or follow symlinks. It deliberately does not
+/// let `..` components "escape" a bundle lexically because symlink resolution
+/// can make such paths resolve back inside or outside unpredictably. Use
+/// [`path_resolves_inside_app_bundle`] for symlink-aware validation.
+pub(crate) fn path_is_inside_app_bundle(path: &Path) -> bool {
+    path.components().any(|component| match component {
+        Component::Normal(segment) => {
+            let bytes = segment.as_encoded_bytes();
+            bytes.len() >= 4 && bytes[bytes.len() - 4..].eq_ignore_ascii_case(b".app")
+        }
+        _ => false,
+    })
+}
+
+/// Like [`path_is_inside_app_bundle`], but also resolves symlinks in the
+/// longest existing prefix of `path` so a symlinked home/cache/temp directory
+/// that points into a bundle is caught. Resolution errors (missing permission,
+/// symlink loop) fall back to the lexical check and never panic.
+pub(crate) fn path_resolves_inside_app_bundle(path: &Path) -> bool {
+    if path_is_inside_app_bundle(path) {
+        return true;
+    }
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        match env::current_dir() {
+            Ok(cwd) => cwd.join(path),
+            Err(_) => return false,
+        }
+    };
+    let mut current = absolute.as_path();
+    let mut suffix: Vec<std::ffi::OsString> = Vec::new();
+    loop {
+        if let Ok(canonical) = fs::canonicalize(current) {
+            let mut resolved = canonical;
+            for part in suffix.iter().rev() {
+                resolved.push(part);
+            }
+            return path_is_inside_app_bundle(&resolved);
+        }
+        let Some(name) = current.file_name() else {
+            return false;
+        };
+        suffix.push(name.to_os_string());
+        match current.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() && parent != current => {
+                current = parent;
+            }
+            _ => return false,
+        }
+    }
+}
+
+/// Home directory for macOS defaults, refusing a home that resolves inside an
+/// application bundle. Non-macOS platforms keep the existing precedence.
+fn home_dir_for_macos() -> Option<PathBuf> {
+    for name in ["HOME", "USERPROFILE"] {
+        if let Some(home) = non_empty_env_path(name) {
+            if !cfg!(target_os = "macos") || !path_resolves_inside_app_bundle(&home) {
+                return Some(home);
+            }
+        }
+    }
+    None
+}
+
+/// Fallback base when no platform data directory is usable. On macOS prefer the
+/// working directory unless it resolves inside an application bundle, then the
+/// per-user temp directory (or `/tmp` if even that is inside a bundle).
+fn default_data_fallback_base() -> PathBuf {
+    let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    if !cfg!(target_os = "macos") || !path_resolves_inside_app_bundle(&cwd) {
+        return cwd;
+    }
+    let temp = env::temp_dir();
+    if !path_resolves_inside_app_bundle(&temp) {
+        return temp;
+    }
+    PathBuf::from("/tmp")
+}
+
 fn os_config_base() -> Option<PathBuf> {
     if cfg!(target_os = "windows") {
         non_empty_env_path("APPDATA")
             .or_else(|| home_dir().map(|home| home.join("AppData").join("Roaming")))
     } else if cfg!(target_os = "macos") {
-        home_dir().map(|home| home.join("Library").join("Application Support"))
+        home_dir_for_macos()
+            .map(|home| home.join("Library").join("Application Support"))
+            .filter(|base| !path_resolves_inside_app_bundle(base))
     } else {
         non_empty_env_path("XDG_CONFIG_HOME")
             .or_else(|| home_dir().map(|home| home.join(".config")))
@@ -184,7 +270,9 @@ fn os_cache_base() -> Option<PathBuf> {
         non_empty_env_path("LOCALAPPDATA")
             .or_else(|| home_dir().map(|home| home.join("AppData").join("Local")))
     } else if cfg!(target_os = "macos") {
-        home_dir().map(|home| home.join("Library").join("Caches"))
+        home_dir_for_macos()
+            .map(|home| home.join("Library").join("Caches"))
+            .filter(|base| !path_resolves_inside_app_bundle(base))
     } else {
         non_empty_env_path("XDG_CACHE_HOME").or_else(|| home_dir().map(|home| home.join(".cache")))
     }
@@ -208,18 +296,27 @@ pub(crate) fn default_data_dirs() -> (PathBuf, PathBuf) {
         non_empty_env_path("APPDATA")
             .or_else(|| home_dir().map(|home| home.join("AppData").join("Roaming")))
     } else if cfg!(target_os = "macos") {
-        home_dir().map(|home| home.join("Library").join("Application Support"))
+        home_dir_for_macos()
+            .map(|home| home.join("Library").join("Application Support"))
+            .filter(|base| !path_resolves_inside_app_bundle(base))
     } else {
         non_empty_env_path("XDG_DATA_HOME")
             .or_else(|| home_dir().map(|home| home.join(".local").join("share")))
     };
     if let Some(base) = base {
-        return (base.join(new_name), base.join(legacy_name));
+        let new_dir = base.join(new_name);
+        let legacy_dir = base.join(legacy_name);
+        if !cfg!(target_os = "macos")
+            || (!path_resolves_inside_app_bundle(&new_dir)
+                && !path_resolves_inside_app_bundle(&legacy_dir))
+        {
+            return (new_dir, legacy_dir);
+        }
     }
-    let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let base = default_data_fallback_base();
     (
-        cwd.join(format!("{}-data", new_name)),
-        cwd.join(format!("{}-data", legacy_name)),
+        base.join(format!("{}-data", new_name)),
+        base.join(format!("{}-data", legacy_name)),
     )
 }
 
@@ -245,7 +342,14 @@ pub fn standard_dir(kind: &str) -> std::io::Result<String> {
                 ))
             }
         },
-        "temp" => env::temp_dir(),
+        "temp" => {
+            let temp = env::temp_dir();
+            if cfg!(target_os = "macos") && path_resolves_inside_app_bundle(&temp) {
+                PathBuf::from("/tmp")
+            } else {
+                temp
+            }
+        }
         _ => {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
@@ -309,23 +413,166 @@ pub fn detect_os_version() -> String {
     String::new()
 }
 
+fn macos_bundle_java_path(root: &Path, exe: &str) -> PathBuf {
+    root.join("Contents").join("Home").join("bin").join(exe)
+}
+
+fn normalize_lexical_path(path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                normalized.pop();
+            }
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    normalized
+}
+
+fn is_macos_java_stub(path: &Path) -> bool {
+    // `/usr/bin/java` on macOS is a launcher stub that delegates to
+    // `/usr/libexec/java_home`; it cannot run a JVM on its own.
+    normalize_lexical_path(path) == Path::new("/usr/bin/java")
+}
+
+fn parse_java_home_output(output: &str) -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let candidate = if trimmed.starts_with('/') {
+            trimmed
+        } else if let Some(index) = trimmed.rfind("\" /") {
+            trimmed[index + 2..].trim()
+        } else if let Some(index) = trimmed.rfind(" /") {
+            trimmed[index + 1..].trim()
+        } else {
+            continue;
+        };
+        if !candidate.starts_with('/') || candidate.contains('\0') {
+            continue;
+        }
+        let path = PathBuf::from(candidate);
+        if !roots.contains(&path) {
+            roots.push(path);
+        }
+    }
+    roots
+}
+
+#[cfg(unix)]
+#[derive(Clone, PartialEq, Eq)]
+enum FileIdentity {
+    Inode { dev: u64, ino: u64 },
+    Canonical(String),
+}
+
+#[cfg(not(unix))]
+#[derive(Clone, PartialEq, Eq)]
+struct FileIdentity(String);
+
+fn file_identity(path: &Path, metadata: &fs::Metadata) -> FileIdentity {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let (dev, ino) = (metadata.dev(), metadata.ino());
+        if ino != 0 {
+            FileIdentity::Inode { dev, ino }
+        } else {
+            FileIdentity::Canonical(
+                fs::canonicalize(path)
+                    .unwrap_or_else(|_| path.to_path_buf())
+                    .to_string_lossy()
+                    .to_ascii_lowercase(),
+            )
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = metadata;
+        FileIdentity(
+            fs::canonicalize(path)
+                .unwrap_or_else(|_| path.to_path_buf())
+                .to_string_lossy()
+                .to_ascii_lowercase(),
+        )
+    }
+}
+
+fn metadata_is_executable(metadata: &fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = metadata;
+        true
+    }
+}
+
+#[derive(Default)]
+struct JavaCandidateList {
+    paths: Vec<String>,
+    identities: Vec<FileIdentity>,
+}
+
+impl JavaCandidateList {
+    fn push_if_file(&mut self, path: PathBuf) {
+        if self.paths.len() >= MAX_CANDIDATES {
+            return;
+        }
+        if cfg!(target_os = "macos") && is_macos_java_stub(&path) {
+            return;
+        }
+        let Ok(metadata) = fs::metadata(&path) else {
+            return;
+        };
+        if !metadata.is_file() {
+            return;
+        }
+        if cfg!(target_os = "macos") && !metadata_is_executable(&metadata) {
+            return;
+        }
+        let identity = file_identity(&path, &metadata);
+        if self.identities.contains(&identity) {
+            return;
+        }
+        let value = path.to_string_lossy().into_owned();
+        if self.paths.contains(&value) {
+            return;
+        }
+        self.identities.push(identity);
+        self.paths.push(value);
+    }
+}
+
 fn java_candidates() -> Vec<String> {
     let exe = if cfg!(target_os = "windows") {
         "java.exe"
     } else {
         "java"
     };
-    let mut candidates = Vec::new();
+    let mut candidates = JavaCandidateList::default();
 
     for env_name in ["SIGILNEST_JAVA_HOME", "GLYPH_JAVA_HOME", "JAVA_HOME"] {
         if let Some(home) = env::var_os(env_name) {
-            push_if_file(&mut candidates, PathBuf::from(home).join("bin").join(exe));
+            let home = PathBuf::from(home);
+            if cfg!(target_os = "macos") {
+                candidates.push_if_file(macos_bundle_java_path(&home, exe));
+            }
+            candidates.push_if_file(home.join("bin").join(exe));
         }
     }
 
     if let Some(path) = env::var_os("PATH") {
         for dir in env::split_paths(&path) {
-            push_if_file(&mut candidates, dir.join(exe));
+            candidates.push_if_file(dir.join(exe));
         }
     }
 
@@ -334,7 +581,7 @@ fn java_candidates() -> Vec<String> {
         walk_for_java(&root, exe, 0, &mut candidates);
     }
 
-    candidates
+    candidates.paths
 }
 
 fn platform_java_roots() -> Vec<PathBuf> {
@@ -374,10 +621,7 @@ fn platform_java_roots() -> Vec<PathBuf> {
                 home.join(".jdks"),
             ]);
         }
-        #[cfg(target_os = "macos")]
-        {
-            roots.extend(macos_java_home_roots());
-        }
+        roots.extend(macos_java_home_roots());
     } else if cfg!(target_os = "windows") {
         for env_name in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"] {
             if let Some(base) = env::var_os(env_name) {
@@ -411,22 +655,28 @@ fn platform_java_roots() -> Vec<PathBuf> {
     roots
 }
 
-#[cfg(target_os = "macos")]
 fn macos_java_home_roots() -> Vec<PathBuf> {
     let mut roots = Vec::new();
+    let mut identities: Vec<FileIdentity> = Vec::new();
     if let Ok(output) = Command::new("/usr/libexec/java_home").arg("-V").output() {
         let combined = format!(
             "{}\n{}",
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         );
-        for token in combined.split_whitespace() {
-            if token.starts_with('/') {
-                let path = PathBuf::from(token);
-                if path.is_dir() && !roots.contains(&path) {
-                    roots.push(path);
-                }
+        for path in parse_java_home_output(&combined) {
+            let Ok(metadata) = fs::metadata(&path) else {
+                continue;
+            };
+            if !metadata.is_dir() {
+                continue;
             }
+            let identity = file_identity(&path, &metadata);
+            if identities.contains(&identity) {
+                continue;
+            }
+            identities.push(identity);
+            roots.push(path);
         }
     }
     roots
@@ -468,9 +718,13 @@ fn windows_registry_java_roots() -> Vec<PathBuf> {
     roots
 }
 
-fn walk_for_java(dir: &Path, exe: &str, depth: usize, out: &mut Vec<String>) {
-    if depth > MAX_SCAN_DEPTH || out.len() >= MAX_CANDIDATES {
+fn walk_for_java(dir: &Path, exe: &str, depth: usize, out: &mut JavaCandidateList) {
+    if depth > MAX_SCAN_DEPTH || out.paths.len() >= MAX_CANDIDATES {
         return;
+    }
+    if cfg!(target_os = "macos") {
+        out.push_if_file(macos_bundle_java_path(dir, exe));
+        out.push_if_file(dir.join("bin").join(exe));
     }
     let Ok(entries) = fs::read_dir(dir) else {
         return;
@@ -482,7 +736,7 @@ fn walk_for_java(dir: &Path, exe: &str, depth: usize, out: &mut Vec<String>) {
     paths.sort();
 
     for path in paths {
-        if out.len() >= MAX_CANDIDATES {
+        if out.paths.len() >= MAX_CANDIDATES {
             break;
         }
         let Ok(metadata) = fs::metadata(&path) else {
@@ -492,7 +746,10 @@ fn walk_for_java(dir: &Path, exe: &str, depth: usize, out: &mut Vec<String>) {
             continue;
         }
 
-        push_if_file(out, path.join("bin").join(exe));
+        if cfg!(target_os = "macos") {
+            out.push_if_file(macos_bundle_java_path(&path, exe));
+        }
+        out.push_if_file(path.join("bin").join(exe));
 
         let is_symlink = fs::symlink_metadata(&path)
             .map(|meta| meta.file_type().is_symlink())
@@ -507,15 +764,6 @@ fn walk_for_java(dir: &Path, exe: &str, depth: usize, out: &mut Vec<String>) {
         );
         if depth < MAX_SCAN_DEPTH && !is_symlink && !skip && !name.starts_with('.') {
             walk_for_java(&path, exe, depth + 1, out);
-        }
-    }
-}
-
-fn push_if_file(out: &mut Vec<String>, path: PathBuf) {
-    if out.len() < MAX_CANDIDATES && path.is_file() {
-        let value = path.to_string_lossy().into_owned();
-        if !out.contains(&value) {
-            out.push(value);
         }
     }
 }
@@ -682,14 +930,17 @@ fn open_path(path: &str) -> std::io::Result<()> {
             "open path must be non-empty and contain no control characters",
         ));
     }
-    let program = if cfg!(target_os = "macos") {
+    spawn_opener(opener_program(), &[path])
+}
+
+fn opener_program() -> &'static str {
+    if cfg!(target_os = "macos") {
         "open"
     } else if cfg!(target_os = "windows") {
         "explorer"
     } else {
         "xdg-open"
-    };
-    spawn_opener(program, &[path])
+    }
 }
 
 #[cfg(test)]
@@ -756,24 +1007,221 @@ mod tests {
         assert!(copy_to_clipboard(&oversized).is_err());
     }
 
-    #[test]
-    fn walks_java_candidates_in_nested_roots() {
-        let root = std::env::temp_dir().join(format!("sigilnest-platform-{}", std::process::id()));
+    fn temp_root(tag: &str) -> PathBuf {
+        let root =
+            std::env::temp_dir().join(format!("sigilnest-platform-{}-{tag}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
-        let exe = if cfg!(target_os = "windows") {
+        fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    fn java_exe_for_test() -> &'static str {
+        if cfg!(target_os = "windows") {
             "java.exe"
         } else {
             "java"
-        };
+        }
+    }
+
+    #[cfg(unix)]
+    fn make_executable(path: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[cfg(not(unix))]
+    fn make_executable(_path: &Path) {}
+
+    #[test]
+    fn walks_java_candidates_in_nested_roots() {
+        let root = temp_root("nested");
+        let exe = java_exe_for_test();
         let jdk = root.join("vendor").join("jdk-25");
         fs::create_dir_all(jdk.join("bin")).unwrap();
-        fs::write(jdk.join("bin").join(exe), b"").unwrap();
+        let java = jdk.join("bin").join(exe);
+        fs::write(&java, b"").unwrap();
+        make_executable(&java);
+        let bundle_jdk = root.join("vendor").join("jdk-21.jdk");
+        let bundle_java = bundle_jdk
+            .join("Contents")
+            .join("Home")
+            .join("bin")
+            .join(exe);
+        fs::create_dir_all(bundle_java.parent().unwrap()).unwrap();
+        fs::write(&bundle_java, b"").unwrap();
+        make_executable(&bundle_java);
         fs::create_dir_all(root.join("not-a-jdk")).unwrap();
 
-        let mut found = Vec::new();
+        let mut found = JavaCandidateList::default();
         walk_for_java(&root, exe, 0, &mut found);
-        assert!(found.contains(&jdk.join("bin").join(exe).to_string_lossy().into_owned()));
-        assert_eq!(found.len(), 1);
+        assert!(found.paths.contains(&java.to_string_lossy().into_owned()));
+        assert!(found
+            .paths
+            .contains(&bundle_java.to_string_lossy().into_owned()));
+        assert_eq!(found.paths.len(), 2);
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn detects_paths_inside_app_bundles() {
+        assert!(path_is_inside_app_bundle(Path::new(
+            "/Applications/SigilNest.app/Contents/MacOS/sigilnest"
+        )));
+        assert!(path_is_inside_app_bundle(Path::new(
+            "/Applications/SigilNest.app"
+        )));
+        assert!(path_is_inside_app_bundle(Path::new(
+            "/Applications/SIGILNEST.APP/Contents/Resources"
+        )));
+        assert!(path_is_inside_app_bundle(Path::new(
+            "relative/SigilNest.app/Contents/Home"
+        )));
+        // Conservative: `..` is not trusted to escape a bundle lexically.
+        assert!(path_is_inside_app_bundle(Path::new(
+            "/Applications/SigilNest.app/../Other"
+        )));
+        assert!(!path_is_inside_app_bundle(Path::new(
+            "/Users/me/Library/Application Support/SigilNest"
+        )));
+        assert!(!path_is_inside_app_bundle(Path::new(
+            "/tmp/SigilNest.app-data/data"
+        )));
+        assert!(!path_is_inside_app_bundle(Path::new(
+            "/tmp/apple/SigilNest"
+        )));
+        assert!(!path_is_inside_app_bundle(Path::new(
+            "/Applications/MyApp.apple"
+        )));
+        assert!(!path_is_inside_app_bundle(Path::new("")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn detects_non_utf8_app_bundle_components() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        let path = Path::new(OsStr::from_bytes(b"/tmp/Bad\xff.app/Contents/data"));
+        assert!(path_is_inside_app_bundle(path));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolves_symlinked_paths_inside_app_bundles() {
+        use std::os::unix::fs::symlink;
+        let root = temp_root("app-bundle-link");
+        let bundle = root.join("Real").join("Inner.app");
+        fs::create_dir_all(bundle.join("Contents")).unwrap();
+        let alias = root.join("alias");
+        symlink(&bundle, &alias).unwrap();
+        let alias_data = alias.join("Contents").join("data");
+        assert!(!path_is_inside_app_bundle(&alias_data));
+        assert!(path_resolves_inside_app_bundle(&alias_data));
+        assert!(path_resolves_inside_app_bundle(&alias.join("Contents")));
+        assert!(!path_resolves_inside_app_bundle(
+            &root.join("plain").join("data")
+        ));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn normalizes_lexical_paths_and_detects_macos_java_stub() {
+        assert_eq!(
+            normalize_lexical_path(Path::new("/usr/./bin/../bin/java")),
+            PathBuf::from("/usr/bin/java")
+        );
+        assert_eq!(
+            normalize_lexical_path(Path::new("a/b/../c")),
+            PathBuf::from("a/c")
+        );
+        assert!(is_macos_java_stub(Path::new("/usr/bin/java")));
+        assert!(is_macos_java_stub(Path::new("/usr/bin/../bin/java")));
+        assert!(!is_macos_java_stub(Path::new("/usr/local/bin/java")));
+        assert!(!is_macos_java_stub(Path::new("/usr/bin/java2")));
+        assert!(!is_macos_java_stub(Path::new("usr/bin/java")));
+        assert_eq!(
+            macos_bundle_java_path(Path::new("/Library/Java/Foo.jdk"), "java"),
+            PathBuf::from("/Library/Java/Foo.jdk/Contents/Home/bin/java")
+        );
+    }
+
+    #[test]
+    fn parses_java_home_output_with_spaces_and_unicode() {
+        let output = "\
+Matching Java Virtual Machines (3):
+    21.0.5 (arm64) \"Eclipse Adoptium\" - \"OpenJDK 21.0.5\" /Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home
+    17.0.12 (arm64) \"Home\" - \"JDK\" /Users/Jane Doe/Library/Java/JDK Ünïcode.jdk/Contents/Home
+/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Home
+/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home
+not a path line
+";
+        assert_eq!(
+            parse_java_home_output(output),
+            vec![
+                PathBuf::from("/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home"),
+                PathBuf::from("/Users/Jane Doe/Library/Java/JDK Ünïcode.jdk/Contents/Home"),
+                PathBuf::from("/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Home"),
+            ]
+        );
+    }
+
+    #[test]
+    fn dedups_java_candidates_by_file_identity() {
+        let root = temp_root("java-dedup");
+        let exe = java_exe_for_test();
+        let bundle_java = root
+            .join("vendor")
+            .join("jdk-25")
+            .join("Contents")
+            .join("Home")
+            .join("bin")
+            .join(exe);
+        fs::create_dir_all(bundle_java.parent().unwrap()).unwrap();
+        fs::write(&bundle_java, b"").unwrap();
+        make_executable(&bundle_java);
+
+        let mut found = JavaCandidateList::default();
+        found.push_if_file(bundle_java.clone());
+        found.push_if_file(bundle_java.clone());
+        #[cfg(unix)]
+        {
+            let link = root.join("linked-java");
+            std::os::unix::fs::symlink(&bundle_java, &link).unwrap();
+            found.push_if_file(link);
+        }
+        assert_eq!(found.paths.len(), 1);
+        assert_eq!(found.paths[0], bundle_java.to_string_lossy().into_owned());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn detects_executable_metadata() {
+        let root = temp_root("exec-bit");
+        let file = root.join("java");
+        fs::write(&file, b"").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+            assert!(!metadata_is_executable(&fs::metadata(&file).unwrap()));
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(metadata_is_executable(&fs::metadata(&file).unwrap()));
+        }
+        #[cfg(not(unix))]
+        {
+            assert!(metadata_is_executable(&fs::metadata(&file).unwrap()));
+        }
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn selects_platform_opener_command() {
+        let expected = if cfg!(target_os = "macos") {
+            "open"
+        } else if cfg!(target_os = "windows") {
+            "explorer"
+        } else {
+            "xdg-open"
+        };
+        assert_eq!(opener_program(), expected);
     }
 }

@@ -144,7 +144,28 @@ pub fn normalize_runtime_arch(arch) {
     lower
 }
 
+// A runtime can execute only if its architecture matches the launcher process
+// architecture (env["arch"], supplied from the host process architecture).
+// On Apple Silicon this means:
+//   * native arm64 launcher process -> arm64 JDK (Adoptium aarch64/mac)
+//   * x86_64 launcher process under Rosetta -> x86_64 JDK (Adoptium x64/mac)
+// The hardware's native_arch is deliberately not used: Java runs inside the
+// launcher process architecture, so an x86_64 process needs x86_64 Java even
+// when the physical CPU is arm64. Unknown/empty values are tolerated because
+// they cannot be classified; known mismatches are rejected.
+pub fn runtime_arch_compatible(runtime_arch, host_arch) {
+    let runtime = normalize_runtime_arch(runtime_arch);
+    let host = normalize_runtime_arch(host_arch);
+    if runtime == "" || host == "" {
+        return true;
+    }
+    runtime == host
+}
+
 pub fn launch_executable(java_path, prefer_gui, os) {
+    // Windows GUI launch prefers javaw.exe when present; macOS/Linux and all
+    // probed/captured/launched commands keep the platform java executable
+    // (macOS runtimes live at Contents/Home/bin/java and have no javaw).
     if !prefer_gui || os != "windows" {
         return Ok(java_path);
     }
@@ -158,7 +179,43 @@ pub fn launch_executable(java_path, prefer_gui, os) {
     Ok(java_path)
 }
 
+fn bounded_text(text, limit) {
+    if text.len() <= limit {
+        return text;
+    }
+    let cut = limit;
+    while cut > 0 {
+        match text.get(0..cut) {
+            Some(value) => return value,
+            None => cut -= 1,
+        }
+    }
+    ""
+}
+
+fn first_output_line(text) {
+    for line in text.split("\n") {
+        let trimmed = line.trim();
+        if trimmed != "" {
+            return bounded_text(trimmed.clone(), 200);
+        }
+    }
+    ""
+}
+
 pub async fn probe(java_path) {
+    probe_runtime(java_path, true).await
+}
+
+// Discovery of already-detected candidates keeps the fast path: a complete
+// `release` file (JAVA_VERSION + OS_ARCH) is sufficient to describe a
+// non-managed JDK without executing every candidate. Explicit probes,
+// managed runtime health checks, and installer validation force execution.
+async fn probe_detected(java_path) {
+    probe_runtime(java_path, false).await
+}
+
+async fn probe_runtime(java_path, require_execution) {
     let canonical = match fs::canonicalize(java_path) {
         Ok(value) => value,
         Err(error) => return Err(`cannot resolve Java path '${java_path}': ${error}`),
@@ -197,15 +254,24 @@ pub async fn probe(java_path) {
         }
     }
 
-    if major <= 0 || arch == "" {
+    // Execute the binary when metadata is incomplete or when full validation is
+    // required: release metadata alone cannot prove the runtime is runnable.
+    // macOS ships /usr/bin/java as a stub when no JDK is installed (no release
+    // file, exits nonzero), and managed/copied JDKs can lose execute permission
+    // or have the wrong architecture, so nonfunctional stubs are never healthy.
+    if require_execution || major <= 0 || arch == "" {
         let output = match process::run_captured(canonical.clone(), ["-XshowSettings:properties", "-version"], None, [], 10).await {
             Ok(value) => value,
             Err(error) => return Err(`cannot execute '${canonical}': ${error}`),
         };
-        if !output.1 {
-            return Err(`'${canonical} -version' exited with an unsuccessful status`);
-        }
         let combined = output.2 + "\n" + output.3;
+        if !output.1 {
+            let detail = first_output_line(combined.clone());
+            if detail != "" {
+                return Err(`'${canonical} -version' exited with an unsuccessful status (exit ${output.0}): ${detail}`);
+            }
+            return Err(`'${canonical} -version' exited with an unsuccessful status (exit ${output.0})`);
+        }
         if major <= 0 {
             let discovered = match quoted_version(combined.clone()) {
                 Some(value) => value,
@@ -388,7 +454,7 @@ pub fn parse_adoptium_asset(text, expected_major, expected_os, expected_arch) {
         return Err("Adoptium metadata response must be an array");
     }
     if parsed.len() == 0 {
-        return Err(`no Adoptium Temurin JDK is available for Java ${expected_major} (${expected_os}/${expected_arch})`);
+        return Err(`no Adoptium Temurin JDK is available for Java ${expected_major} (${expected_os}/${expected_arch}); upstream may not publish a build for this architecture, so install a matching JDK and pass --java <path> or use a Java major with a ${expected_os}/${expected_arch} build`);
     }
     let last_error = "";
     for entry in parsed {
@@ -637,6 +703,18 @@ async fn managed_runtime_info(root, expected_major) {
     if info["healthy"] != true {
         return Ok(info);
     }
+    // Managed runtimes must match the launcher process architecture (env["arch"]).
+    // An x86_64 process under Rosetta on Apple Silicon requires an x86_64 JDK;
+    // a native arm64 process requires arm64. Reject mismatches so they are never
+    // selected and repair downloads the correct architecture.
+    let host_arch = normalize_runtime_arch(platform::process_arch());
+    let marker_arch = normalize_runtime_arch(info["arch"]);
+    if !runtime_arch_compatible(marker_arch.clone(), host_arch.clone()) {
+        info["healthy"] = false;
+        info["status"] = "needs repair";
+        info["reason"] = `runtime architecture '${marker_arch}' does not match launcher process architecture '${host_arch}'; run 'sigilnest java repair ${expected_major}'`;
+        return Ok(info);
+    }
     let path = info["path"];
     match probe(path.clone()).await {
         Ok(probed) => {
@@ -644,6 +722,14 @@ async fn managed_runtime_info(root, expected_major) {
                 info["healthy"] = false;
                 info["status"] = "needs repair";
                 info["reason"] = `runtime reports Java ${probed["major"]}, expected Java ${expected_major}`;
+                return Ok(info);
+            }
+            let probed_arch = normalize_runtime_arch(probed["arch"]);
+            if !runtime_arch_compatible(probed_arch.clone(), host_arch.clone()) {
+                info["arch"] = probed_arch.clone();
+                info["healthy"] = false;
+                info["status"] = "needs repair";
+                info["reason"] = `runtime reports architecture '${probed_arch}', expected '${host_arch}' for this launcher process; run 'sigilnest java repair ${expected_major}'`;
                 return Ok(info);
             }
             probed["managed"] = true;
@@ -710,7 +796,7 @@ pub async fn discover(data_dir) {
         found.push(info);
     }
     for candidate in raw {
-        let outcome = probe(candidate).await;
+        let outcome = probe_detected(candidate).await;
         match outcome {
             Ok(info) => {
                 let path = info["path"];
@@ -848,7 +934,10 @@ pub async fn resolve_offline_for(required_major, override_path, config, env) {
         path = config["java_path"];
     }
     if path != "" {
-        let info = probe(path).await?;
+        // Launch-time resolution keeps the metadata fast path; missing or
+        // incomplete release metadata still executes the runtime, rejecting
+        // macOS /usr/bin/java stubs and damaged installs.
+        let info = probe_detected(path).await?;
         ensure_compatible(info, required_major)?;
         return Ok(info);
     }
@@ -873,7 +962,11 @@ pub async fn resolve_for(required_major, override_path, config, env) {
         path = config["java_path"];
     }
     if path != "" {
-        let info = probe(path).await?;
+        // Launch-time resolution (stored config path or launch override) uses
+        // probe_detected so a complete release file does not spawn the JDK
+        // during every plan/launch; incomplete metadata still executes and
+        // rejects stubs/damaged runtimes.
+        let info = probe_detected(path).await?;
         ensure_compatible(info, required_major)?;
         return Ok(info);
     }
@@ -926,6 +1019,42 @@ pub fn describe_listing(info) {
     text
 }
 
+fn cleanup_stale_java_work(java_root) {
+    if !fs::is_dir(java_root.clone()) {
+        return Ok(0);
+    }
+    for entry in fs::list_dir(java_root.clone())? {
+        if fs::is_symlink(entry.clone()) || !fs::is_dir(entry.clone()) {
+            continue;
+        }
+        let name = path_name(entry.clone());
+        if name.starts_with(".work-") || name.starts_with(".backup-") {
+            let stale = match fs::modified_unix(entry.clone()) {
+                Ok(modified) => platform::now_unix() - modified > 3600,
+                Err(_) => false,
+            };
+            if !stale {
+                continue;
+            }
+            if name.starts_with(".work-") {
+                let _ = fs::remove_dir_all(entry);
+                continue;
+            }
+            // A leftover `.backup-<major>-<uuid>` is only removed once the
+            // replacement runtime for that major exists; otherwise keep it in
+            // case it is the only surviving copy after an interrupted swap.
+            let parts = name.split("-").collect::<Vec>();
+            if parts.len() >= 3 && is_numeric_name(parts[1]) {
+                let target = fs::join_path(java_root.clone(), parts[1]);
+                if fs::is_dir(target) {
+                    let _ = fs::remove_dir_all(entry);
+                }
+            }
+        }
+    }
+    Ok(0)
+}
+
 fn acquire_java_lock(java_root) {
     let lock_path = fs::join_path(java_root, ".lock");
     let attempt = 0;
@@ -963,6 +1092,7 @@ pub async fn install_runtime(env, config, major, refresh) {
     }
     fs::create_dir_all(java_root.clone())?;
     let lock = acquire_java_lock(java_root.clone())?;
+    let _ = cleanup_stale_java_work(java_root.clone());
     let outcome = install_runtime_locked(env, config, major, refresh, data_dir, target, java_root).await;
     let _ = fs::remove_dir_all(lock);
     outcome
@@ -989,15 +1119,15 @@ async fn install_runtime_locked(env, config, major, refresh, data_dir, target, j
 async fn install_runtime_work(env, config, major, data_dir, target, work_dir) {
     util::check_cancelled()?;
     let api_url = adoptium_url(config.clone(), major, env.clone())?;
+    let expected_os = api_os(env["os"])?;
+    let expected_arch = api_arch(env["arch"])?;
     ui::status(`Fetching Temurin metadata for Java ${major}`);
     let http_timeout = util::req_i64(config.clone(), "http_timeout_secs")?;
     let retries = util::req_i64(config.clone(), "download_retries")?;
     let metadata_text = match remote::fetch_text(api_url.clone(), http_timeout, retries).await {
         Ok(value) => value,
-        Err(error) => return Err(`cannot fetch Adoptium metadata for Java ${major}: ${error}`),
+        Err(error) => return Err(`cannot fetch Adoptium metadata for Java ${major} (${expected_os}/${expected_arch}): ${error}; upstream may not publish a Temurin build for this OS/architecture, or check network access and adoptium_api_url`),
     };
-    let expected_os = api_os(env["os"])?;
-    let expected_arch = api_arch(env["arch"])?;
     let asset = parse_adoptium_asset(metadata_text, major, expected_os, expected_arch)?;
     if api_url.starts_with("https://") && !asset["url"].starts_with("https://") {
         return Err("Adoptium HTTPS metadata referenced a non-HTTPS package URL");
@@ -1101,6 +1231,10 @@ async fn install_runtime_work(env, config, major, data_dir, target, work_dir) {
     if probed["major"] != major {
         return Err(`downloaded JDK reports Java ${probed["major"]}, expected Java ${major}`);
     }
+    // The managed runtime must match the launcher process architecture
+    // (env["arch"]): arm64 on native Apple Silicon and x86_64 for an Intel-built
+    // launcher process running under Rosetta. Never accept a different upstream
+    // architecture as a fallback.
     let expected_runtime_arch = normalize_runtime_arch(env["arch"]);
     let probed_runtime_arch = normalize_runtime_arch(probed["arch"]);
     if probed_runtime_arch != "" && probed_runtime_arch != expected_runtime_arch {

@@ -1,3 +1,4 @@
+use crate::java;
 use crate::util;
 
 pub fn evaluate(rules, context) {
@@ -35,18 +36,36 @@ pub fn evaluate(rules, context) {
     Ok(allowed)
 }
 
+fn normalize_os_token(value) {
+    let lower = value.trim().to_lowercase();
+    if lower == "macos" || lower == "darwin" || lower == "osx" {
+        return "osx";
+    }
+    lower
+}
+
+fn normalize_arch_token(value) {
+    java::normalize_runtime_arch(value)
+}
+
 fn rule_matches(rule, context) {
     if let Some(os_rule) = rule.get("os") {
         if !(os_rule is Object) {
             return Err("rule.os must be an object");
         }
         if let Some(expected_name) = os_rule.get("name") {
-            if expected_name != context["os"] {
+            if !(expected_name is String) {
+                return Ok(false);
+            }
+            if normalize_os_token(expected_name) != normalize_os_token(context["os"]) {
                 return Ok(false);
             }
         }
         if let Some(expected_arch) = os_rule.get("arch") {
-            if expected_arch != context["arch"] {
+            if !(expected_arch is String) {
+                return Ok(false);
+            }
+            if normalize_arch_token(expected_arch) != normalize_arch_token(context["arch"]) {
                 return Ok(false);
             }
         }

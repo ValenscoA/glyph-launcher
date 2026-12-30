@@ -29,6 +29,43 @@ fn has_string(items, needle) {
     false
 }
 
+fn count_string(items, needle) {
+    let total = 0;
+    for item in items {
+        if item == needle {
+            total += 1;
+        }
+    }
+    total
+}
+
+fn arg_after(items, flag) {
+    let index = 0;
+    while index + 1 < items.len() {
+        if items[index] == flag {
+            return items[index + 1];
+        }
+        index += 1;
+    }
+    ""
+}
+
+fn classifier_arch(classifier) {
+    match metadata::classifier_target(classifier) {
+        Some(target) => target["arch"],
+        None => "",
+    }
+}
+
+fn fake_artifact(path) {
+    #{
+        "path": path,
+        "url": "http://example.invalid/" + path,
+        "sha1": "1234567890123456789012345678901234567890",
+        "size": 10,
+    }
+}
+
 fn is_err(result) {
     match result {
         Ok(_) => false,
@@ -881,6 +918,299 @@ pub fn run(data_dir) {
     let win_javaw = fs::join_path(win_bin.clone(), "javaw.exe");
     check(counter, java::launch_executable(win_java.clone(), true, "windows")? == win_javaw, "Windows GUI launch prefers javaw when available")?;
     check(counter, java::launch_executable(win_java.clone(), false, "windows")? == win_java && java::launch_executable(win_java.clone(), true, "linux")? == win_java, "CLI launch and non-Windows keep java executable")?;
+
+    // M4.4.3 macOS rules, native classifier selection, first-thread injection, and diagnostics
+    let osx_arm_ctx = #{"os": "osx", "arch": "arm64", "os_version": "15.0", "features": #{}};
+    let osx_x64_ctx = #{"os": "osx", "arch": "x86_64", "os_version": "15.0", "features": #{}};
+    let linux_x64_ctx = #{"os": "linux", "arch": "x86_64", "os_version": "6.0", "features": #{}};
+    let windows_x64_ctx = #{"os": "windows", "arch": "x86_64", "os_version": "10.0.19045", "features": #{}};
+    check(counter, rules::evaluate([#{"action": "allow", "os": #{"name": "osx"}}], osx_arm_ctx.clone())? == true && rules::evaluate([#{"action": "allow", "os": #{"name": "osx"}}], osx_x64_ctx.clone())? == true, "osx allow rule matches both macOS architectures")?;
+    check(counter, rules::evaluate([#{"action": "allow", "os": #{"name": "osx"}}], linux_x64_ctx.clone())? == false, "osx allow rule rejects linux")?;
+    check(counter, rules::evaluate([#{"action": "allow", "os": #{"name": "macos"}}], osx_arm_ctx.clone())? == true, "macos os name alias matches osx context")?;
+    check(counter, rules::evaluate([#{"action": "allow", "os": #{"name": "osx", "arch": "arm64"}}], osx_arm_ctx.clone())? == true && rules::evaluate([#{"action": "allow", "os": #{"name": "osx", "arch": "arm64"}}], osx_x64_ctx.clone())? == false, "osx arch rule distinguishes arm64 and x86_64")?;
+    check(counter, rules::evaluate([#{"action": "allow", "os": #{"name": "osx", "arch": "aarch64"}}], osx_arm_ctx.clone())? == true && rules::evaluate([#{"action": "allow", "os": #{"arch": "x86"}}], osx_x64_ctx.clone())? == false, "rule architecture aliases normalize without equating x86 and x86_64")?;
+
+    check(counter, classifier_arch("natives-macos") == "x86_64" && classifier_arch("natives-macos-arm64") == "arm64" && classifier_arch("natives-macos-patch") == "x86_64" && classifier_arch("osx-aarch_64") == "arm64" && classifier_arch("osx-x86_64") == "x86_64", "macOS native classifier tokens map to runtime architectures")?;
+    check(counter, metadata::classifier_matches_context("natives-macos-arm64", osx_arm_ctx.clone())? == true && metadata::classifier_matches_context("natives-macos-arm64", osx_x64_ctx.clone())? == false && metadata::classifier_matches_context("natives-macos", osx_x64_ctx.clone())? == true && metadata::classifier_matches_context("natives-macos", osx_arm_ctx.clone())? == false, "macOS classifier gating selects one architecture per osx rule")?;
+    check(counter, metadata::classifier_matches_context("osx-aarch_64", osx_arm_ctx.clone())? == true && metadata::classifier_matches_context("osx-x86_64", osx_arm_ctx.clone())? == false && metadata::classifier_matches_context("natives-linux", linux_x64_ctx.clone())? == true, "netty macOS classifiers and non-macOS classifiers behave correctly")?;
+
+    let mac_version = #{
+        "id": "mac-test",
+        "type": "release",
+        "mainClass": "net.minecraft.client.main.Main",
+        "javaVersion": #{"majorVersion": 17},
+        "assetIndex": #{
+            "id": "mac-assets",
+            "url": "http://example.invalid/mac-assets.json",
+            "sha1": "3333333333333333333333333333333333333333",
+            "size": 5,
+        },
+        "downloads": #{
+            "client": #{
+                "url": "http://example.invalid/mac-client.jar",
+                "sha1": "4444444444444444444444444444444444444444",
+                "size": 7,
+            },
+        },
+        "arguments": #{
+            "default-user-jvm": ["-XX:DefaultFlag=2"],
+            "jvm": [
+                #{
+                    "rules": [#{"action": "allow", "os": #{"name": "osx"}}],
+                    "value": ["-XstartOnFirstThread"],
+                },
+                "-Djava.library.path=${natives_directory}",
+                "-cp",
+                "${classpath}",
+            ],
+            "game": [
+                "--username", "${auth_player_name}",
+                "--gameDir", "${game_directory}",
+            ],
+        },
+        "libraries": [
+            #{
+                "name": "a:b:1",
+                "downloads": #{"artifact": fake_artifact("a/b/1/b-1.jar")},
+            },
+            #{
+                "name": "org.lwjgl:lwjgl:3.3.3",
+                "downloads": #{"artifact": fake_artifact("org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3.jar")},
+            },
+            #{
+                "name": "org.lwjgl:lwjgl:3.3.3:natives-macos",
+                "rules": [#{"action": "allow", "os": #{"name": "osx"}}],
+                "downloads": #{"artifact": fake_artifact("org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-natives-macos.jar")},
+            },
+            #{
+                "name": "org.lwjgl:lwjgl:3.3.3:natives-macos-arm64",
+                "rules": [#{"action": "allow", "os": #{"name": "osx"}}],
+                "downloads": #{"artifact": fake_artifact("org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-natives-macos-arm64.jar")},
+            },
+            #{
+                "name": "io.netty:netty-transport-native-kqueue:4.4.1.Final:osx-aarch_64",
+                "rules": [#{"action": "allow", "os": #{"name": "osx"}}],
+                "downloads": #{"artifact": fake_artifact("io/netty/netty-transport-native-kqueue/4.4.1.Final/netty-transport-native-kqueue-4.4.1.Final-osx-aarch_64.jar")},
+            },
+            #{
+                "name": "io.netty:netty-transport-native-kqueue:4.4.1.Final:osx-x86_64",
+                "rules": [#{"action": "allow", "os": #{"name": "osx"}}],
+                "downloads": #{"artifact": fake_artifact("io/netty/netty-transport-native-kqueue/4.4.1.Final/netty-transport-native-kqueue-4.4.1.Final-osx-x86_64.jar")},
+            },
+            #{
+                "name": "legacy:native:1",
+                "natives": #{"osx": "natives-macos"},
+                "extract": #{"exclude": ["META-INF/"]},
+                "downloads": #{"classifiers": #{"natives-macos": fake_artifact("n/l/n.jar")}},
+            },
+        ],
+    };
+    let mac_arm_base = metadata::build_base_plan(mac_version.clone(), paths.clone(), osx_arm_ctx.clone())?;
+    let mac_x64_base = metadata::build_base_plan(mac_version.clone(), paths.clone(), osx_x64_ctx.clone())?;
+    let mac_linux_base = metadata::build_base_plan(mac_version.clone(), paths.clone(), linux_x64_ctx.clone())?;
+    let mac_windows_base = metadata::build_base_plan(mac_version.clone(), paths.clone(), windows_x64_ctx.clone())?;
+    let arm_has_arm64 = false;
+    let arm_excludes_x64 = true;
+    for item in mac_arm_base["classpath_libraries"] {
+        if item.contains("lwjgl-3.3.3-natives-macos-arm64.jar") || item.contains("osx-aarch_64.jar") {
+            arm_has_arm64 = true;
+        }
+        if item.contains("lwjgl-3.3.3-natives-macos.jar") || item.contains("osx-x86_64.jar") {
+            arm_excludes_x64 = false;
+        }
+    }
+    check(counter, mac_arm_base["classpath_libraries"].len() == 4 && arm_has_arm64 && arm_excludes_x64 && mac_arm_base["native_jars"].len() == 1, "macOS arm64 selects only arm64 native classifiers")?;
+    let x64_has_x64 = false;
+    let x64_excludes_arm64 = true;
+    for item in mac_x64_base["classpath_libraries"] {
+        if item.contains("lwjgl-3.3.3-natives-macos.jar") || item.contains("osx-x86_64.jar") {
+            x64_has_x64 = true;
+        }
+        if item.contains("lwjgl-3.3.3-natives-macos-arm64.jar") || item.contains("osx-aarch_64.jar") {
+            x64_excludes_arm64 = false;
+        }
+    }
+    check(counter, mac_x64_base["classpath_libraries"].len() == 4 && x64_has_x64 && x64_excludes_arm64, "macOS x86_64 selects only x86_64 native classifiers")?;
+    check(counter, mac_linux_base["classpath_libraries"].len() == 2 && mac_linux_base["native_jars"].len() == 0 && mac_windows_base["classpath_libraries"].len() == 2, "non-macOS classifier selection remains unchanged")?;
+
+    let legacy_mac_version = #{
+        "id": "legacy-mac",
+        "type": "release",
+        "mainClass": "net.minecraft.client.main.Main",
+        "javaVersion": #{"majorVersion": 8},
+        "assetIndex": #{
+            "id": "legacy-mac-assets",
+            "url": "http://example.invalid/legacy-mac-assets.json",
+            "sha1": "5555555555555555555555555555555555555555",
+            "size": 3,
+        },
+        "downloads": #{
+            "client": #{
+                "url": "http://example.invalid/legacy-mac-client.jar",
+                "sha1": "6666666666666666666666666666666666666666",
+                "size": 3,
+            },
+        },
+        "minecraftArguments": "--username ${auth_player_name} --gameDir ${game_directory}",
+        "libraries": [
+            #{
+                "name": "org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209",
+                "downloads": #{"artifact": fake_artifact("org/lwjgl/lwjgl/lwjgl/2.9.4-nightly-20150209/lwjgl-2.9.4-nightly-20150209.jar")},
+            },
+            #{
+                "name": "org.lwjgl.lwjgl:lwjgl-platform:2.9.4-nightly-20150209",
+                "natives": #{"linux": "natives-linux", "osx": "natives-osx", "windows": "natives-windows"},
+                "extract": #{"exclude": ["META-INF/"]},
+                "downloads": #{"classifiers": #{
+                    "natives-linux": fake_artifact("org/lwjgl/lwjgl/lwjgl-platform/2.9.4-nightly-20150209/lwjgl-platform-2.9.4-nightly-20150209-natives-linux.jar"),
+                    "natives-osx": fake_artifact("org/lwjgl/lwjgl/lwjgl-platform/2.9.4-nightly-20150209/lwjgl-platform-2.9.4-nightly-20150209-natives-osx.jar"),
+                    "natives-windows": fake_artifact("org/lwjgl/lwjgl/lwjgl-platform/2.9.4-nightly-20150209/lwjgl-platform-2.9.4-nightly-20150209-natives-windows.jar"),
+                }},
+            },
+        ],
+    };
+    let legacy_arm_diags = metadata::macos_native_diagnostics(legacy_mac_version.clone(), osx_arm_ctx.clone())?;
+    let legacy_x64_diags = metadata::macos_native_diagnostics(legacy_mac_version.clone(), osx_x64_ctx.clone())?;
+    check(counter, legacy_arm_diags.len() == 1 && legacy_arm_diags[0].contains("no arm64 macOS native libraries") && legacy_arm_diags[0].contains("Rosetta"), "arm64 macOS legacy metadata produces actionable native architecture diagnostic")?;
+    check(counter, legacy_x64_diags.len() == 0, "x86_64 macOS legacy metadata has no native architecture diagnostic")?;
+    check(counter, metadata::macos_native_diagnostics(mac_version.clone(), osx_arm_ctx.clone())?.len() == 0, "arm64-capable macOS metadata has no native architecture diagnostic")?;
+
+    let osx_arm_platform = #{
+        "os": "osx",
+        "arch": "arm64",
+        "os_version": "15.0",
+        "launcher_name": "SigilNest",
+        "launcher_version": "0.1.0",
+    };
+    let linux_platform = #{
+        "os": "linux",
+        "arch": "x86_64",
+        "os_version": "6.0",
+        "launcher_name": "SigilNest",
+        "launcher_version": "0.1.0",
+    };
+    let windows_platform = #{
+        "os": "windows",
+        "arch": "x86_64",
+        "os_version": "10.0.19045",
+        "launcher_name": "SigilNest",
+        "launcher_version": "0.1.0",
+    };
+    let mac_arm_spec = launch::build_spec(mac_version.clone(), spec_cfg.clone(), osx_arm_platform.clone(), paths.clone(), layout.clone(), mac_arm_base.clone(), "/usr/bin/java", auth.clone(), #{"width": 0, "height": 0})?;
+    check(counter, count_string(mac_arm_spec["jvm_args"], "-XstartOnFirstThread") == 1, "osx LWJGL3 metadata adds -XstartOnFirstThread once")?;
+    let mac_arm_classpath = arg_after(mac_arm_spec["command_args"], "-cp");
+    check(counter, launch::classpath_separator("osx") == ":" && launch::classpath_separator("windows") == ";" && mac_arm_classpath.contains(":") && !mac_arm_classpath.contains(";"), "macOS classpath uses colon separators")?;
+    let linux_spec = launch::build_spec(mac_version.clone(), spec_cfg.clone(), linux_platform.clone(), paths.clone(), layout.clone(), mac_linux_base.clone(), "/usr/bin/java", auth.clone(), #{"width": 0, "height": 0})?;
+    check(counter, count_string(linux_spec["jvm_args"], "-XstartOnFirstThread") == 0, "non-macOS LWJGL3 launch omits -XstartOnFirstThread")?;
+    let windows_spec = launch::build_spec(mac_version.clone(), spec_cfg.clone(), windows_platform.clone(), paths.clone(), layout.clone(), mac_windows_base.clone(), "/usr/bin/java", auth.clone(), #{"width": 0, "height": 0})?;
+    let windows_classpath = arg_after(windows_spec["command_args"], "-cp");
+    check(counter, windows_classpath.contains(";") && !windows_classpath.contains(":"), "Windows classpath uses semicolon separators")?;
+
+    let legacy_arm_base = metadata::build_base_plan(legacy_mac_version.clone(), paths.clone(), osx_arm_ctx.clone())?;
+    let legacy_arm_spec = launch::build_spec(legacy_mac_version.clone(), spec_cfg.clone(), osx_arm_platform.clone(), paths.clone(), layout.clone(), legacy_arm_base.clone(), "/usr/bin/java", auth.clone(), #{"width": 0, "height": 0})?;
+    check(counter, legacy_arm_base["native_jars"].len() == 1 && !has_string(legacy_arm_spec["jvm_args"], "-XstartOnFirstThread"), "legacy LWJGL2 macOS launch omits -XstartOnFirstThread")?;
+
+    let no_flag_version = mac_version.clone();
+    no_flag_version["arguments"]["jvm"] = ["-Djava.library.path=${natives_directory}", "-cp", "${classpath}"];
+    let no_flag_base = metadata::build_base_plan(no_flag_version.clone(), paths.clone(), osx_arm_ctx.clone())?;
+    let no_flag_spec = launch::build_spec(no_flag_version.clone(), spec_cfg.clone(), osx_arm_platform.clone(), paths.clone(), layout.clone(), no_flag_base.clone(), "/usr/bin/java", auth.clone(), #{"width": 0, "height": 0})?;
+    check(counter, count_string(no_flag_spec["jvm_args"], "-XstartOnFirstThread") == 1, "missing metadata osx flag is injected for LWJGL3")?;
+    let custom_flag_options = #{"width": 0, "height": 0, "jvm_args": ["-XstartOnFirstThread", "-Xmx1G"]};
+    let custom_flag_spec = launch::build_spec(no_flag_version.clone(), spec_cfg.clone(), osx_arm_platform.clone(), paths.clone(), layout.clone(), no_flag_base.clone(), "/usr/bin/java", auth.clone(), custom_flag_options)?;
+    check(counter, count_string(custom_flag_spec["jvm_args"], "-XstartOnFirstThread") == 1 && has_string(custom_flag_spec["jvm_args"], "-Xmx1G"), "existing -XstartOnFirstThread is not duplicated")?;
+
+    let loader_child = #{
+        "id": "mac-loader",
+        "inheritsFrom": "mac-test",
+        "mainClass": "net.example.LoaderMain",
+        "arguments": #{
+            "game": ["--loader-marker"],
+            "jvm": ["-DloaderFixture=true"],
+        },
+        "libraries": [
+            #{
+                "name": "example:loader:1.0",
+                "downloads": #{"artifact": fake_artifact("example/loader/1.0/loader-1.0.jar")},
+            },
+        ],
+    };
+    let merged_mac = metadata::merge_versions(no_flag_version.clone(), loader_child.clone(), "mac-test")?;
+    let merged_mac_again = metadata::merge_versions(no_flag_version.clone(), loader_child, "mac-test")?;
+    let merged_jvm = merged_mac["arguments"]["jvm"];
+    check(counter, merged_jvm.len() == 4 && merged_jvm[0] == "-Djava.library.path=${natives_directory}" && merged_jvm[3] == "-DloaderFixture=true" && merged_mac["libraries"].len() == 8 && merged_mac["mainClass"] == "net.example.LoaderMain" && merged_mac_again["arguments"]["jvm"][3] == "-DloaderFixture=true", "macOS loader inheritance merge remains deterministic")?;
+    let merged_base = metadata::build_base_plan(merged_mac.clone(), paths.clone(), osx_arm_ctx.clone())?;
+    let merged_spec = launch::build_spec(merged_mac.clone(), spec_cfg.clone(), osx_arm_platform.clone(), paths.clone(), layout.clone(), merged_base, "/usr/bin/java", auth.clone(), #{"width": 0, "height": 0})?;
+    check(counter, count_string(merged_spec["jvm_args"], "-XstartOnFirstThread") == 1 && has_string(merged_spec["jvm_args"], "-DloaderFixture=true"), "merged loader LWJGL3 launch injects -XstartOnFirstThread once")?;
+
+    let spaced_root = fs::join_path(root.clone(), "space dir");
+    let spaced_paths = metadata::data_paths(spaced_root.clone());
+    let spaced_layout = #{
+        "instance_dir": fs::join_path(spaced_root.clone(), "instance dir"),
+        "game_dir": fs::join_path(fs::join_path(spaced_root.clone(), "instance dir"), "minecraft dir"),
+        "natives_dir": fs::join_path(fs::join_path(spaced_root.clone(), "instance dir"), "natives dir"),
+        "logs_dir": fs::join_path(spaced_root.clone(), "logs dir"),
+        "metadata_path": fs::join_path(spaced_root.clone(), "instance.json"),
+    };
+    let spaced_base = metadata::build_base_plan(no_flag_version.clone(), spaced_paths.clone(), osx_arm_ctx.clone())?;
+    let spaced_spec = launch::build_spec(no_flag_version.clone(), spec_cfg.clone(), osx_arm_platform.clone(), spaced_paths.clone(), spaced_layout.clone(), spaced_base, "/usr/bin/java", auth.clone(), #{"width": 0, "height": 0})?;
+    let spaced_classpath = arg_after(spaced_spec["command_args"], "-cp");
+    let expected_game_dir = spaced_layout["game_dir"];
+    let found_game_dir = false;
+    for arg in spaced_spec["game_args"] {
+        if arg == expected_game_dir {
+            found_game_dir = true;
+        }
+    }
+    check(counter, spaced_classpath.contains("space dir") && spaced_classpath.contains("lwjgl-3.3.3.jar") && spaced_classpath.contains(":") && found_game_dir && has_string(spaced_spec["jvm_args"], "-Djava.library.path=" + spaced_layout["natives_dir"]), "paths with spaces remain single argv values without shell quoting")?;
+    // M4.4.3 macOS native Java runtime checks (Agent 10). Insert before the final
+    // root cleanup in selftest::run().
+    check(counter, java::api_os("osx")? == "mac" && java::api_os("macos")? == "mac" && java::api_arch("arm64")? == "aarch64" && java::api_arch("x86_64")? == "x64", "macOS Adoptium OS/architecture mapping")?;
+    check(counter, java::runtime_arch_compatible("aarch64", "arm64") && java::runtime_arch_compatible("x86_64", "x86_64") && !java::runtime_arch_compatible("arm64", "x86_64") && !java::runtime_arch_compatible("x86_64", "arm64") && java::runtime_arch_compatible("", "arm64") && !java::runtime_arch_compatible("arm64", "AMD64"), "managed Java architecture compatibility matches launcher process architecture")?;
+    let mac_jdk_home = fs::join_path(root.clone(), "managed-java-macos-test");
+    let mac_contents = fs::join_path(mac_jdk_home.clone(), "Contents/Home");
+    fs::create_dir_all(fs::join_path(mac_contents.clone(), "bin"))?;
+    fs::write_string(fs::join_path(mac_contents.clone(), "release"), "JAVA_VERSION=\"21.0.5\"\nOS_ARCH=\"aarch64\"\n")?;
+    fs::write_string(fs::join_path(fs::join_path(mac_contents.clone(), "bin"), "java"), "fake-macos-java")?;
+    let mac_release_hash = crypto::sha256_file(fs::join_path(mac_contents.clone(), "release"))?;
+    let mac_exe_hash = crypto::sha256_file(fs::join_path(fs::join_path(mac_contents.clone(), "bin"), "java"))?;
+    let mac_marker = #{
+        "schema": 1,
+        "major": 21,
+        "version": "21.0.5",
+        "vendor": "Eclipse Adoptium",
+        "arch": "arm64",
+        "home": "Contents/Home",
+        "executable": "bin/java",
+        "archive_url": "https://example.invalid/jdk-aarch64-mac.tar.gz",
+        "archive_sha256": hash,
+        "archive_size": 1234,
+        "archive_format": "tar.gz",
+        "file_count": 3,
+        "release_sha256": mac_release_hash,
+        "executable_sha256": mac_exe_hash,
+    };
+    let mac_checked = java::validate_marker(mac_marker.clone(), 21)?;
+    check(counter, mac_checked["home"] == "Contents/Home" && mac_checked["executable"] == "bin/java", "macOS Contents/Home runtime marker validated")?;
+    let bad_home_marker = mac_marker.clone();
+    bad_home_marker["home"] = "../escape";
+    check(counter, is_err(java::validate_marker(bad_home_marker, 21)), "unsafe macOS runtime home rejected")?;
+    let mac_new_marker = fs::join_path(mac_jdk_home.clone(), ".sigilnest-java.json");
+    let mac_legacy_marker = fs::join_path(mac_jdk_home.clone(), ".glyph-java.json");
+    fs::write_string(mac_new_marker.clone(), json::to_string(mac_marker.clone())?)?;
+    let mac_inspected = java::inspect_managed_home(mac_jdk_home.clone(), 21)?;
+    let mac_expected_path = fs::join_path(mac_contents.clone(), "bin/java");
+    check(counter, mac_inspected["healthy"] == true && mac_inspected["home"] == mac_contents && mac_inspected["path"] == mac_expected_path && mac_inspected["arch"] == "arm64", "macOS managed Contents/Home layout marker and hashes verified")?;
+    let _ = fs::remove_file(mac_new_marker.clone());
+    fs::write_string(mac_legacy_marker.clone(), json::to_string(mac_marker.clone())?)?;
+    let mac_legacy = java::inspect_managed_home(mac_jdk_home.clone(), 21)?;
+    check(counter, mac_legacy["healthy"] == true && mac_legacy["path"] == mac_expected_path, "legacy macOS Contents/Home runtime marker recognized")?;
+    let _ = fs::remove_file(mac_legacy_marker);
+    fs::write_string(mac_new_marker, json::to_string(mac_marker.clone())?)?;
+    fs::write_string(fs::join_path(mac_contents.clone(), "release"), "tampered")?;
+    let mac_damaged = java::inspect_managed_home(mac_jdk_home.clone(), 21)?;
+    check(counter, mac_damaged["healthy"] == false && mac_damaged["status"] == "needs repair", "tampered macOS Contents/Home runtime detected")?;
+    let mac_java = fs::join_path(mac_contents.clone(), "bin/java");
+    check(counter, java::launch_executable(mac_java.clone(), true, "osx")? == mac_java, "macOS launch keeps Contents/Home java executable")?;
     if fs::is_dir(root) {
         fs::remove_dir_all(root)?;
     }

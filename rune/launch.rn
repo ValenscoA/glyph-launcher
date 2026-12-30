@@ -2,7 +2,6 @@ use crate::download;
 use crate::rules;
 use crate::util;
 use sigilnest::fs;
-use sigilnest::platform;
 
 pub fn substitute(text, tokens) {
     let out = text;
@@ -16,6 +15,56 @@ pub fn substitute(text, tokens) {
         return Err(`unresolved placeholder in launch argument '${text}'`);
     }
     Ok(out)
+}
+
+pub fn classpath_separator(os) {
+    if os == "windows" {
+        return ";";
+    }
+    ":"
+}
+
+pub fn version_requires_first_thread(version_json, context) {
+    let libraries = match version_json.get("libraries") {
+        Some(value) => value,
+        None => return Ok(false),
+    };
+    if !(libraries is Vec) {
+        return Ok(false);
+    }
+    for library in libraries {
+        if !(library is Object) {
+            continue;
+        }
+        if !rules::evaluate(library.get("rules"), context)? {
+            continue;
+        }
+        let name = match util::opt_str(library, "name") {
+            Some(value) => value,
+            None => continue,
+        };
+        let coordinate = match crate::metadata::maven_coordinate(name) {
+            Ok(value) => value,
+            Err(_) => continue,
+        };
+        let group = coordinate["group"];
+        if group != "org.lwjgl" && group != "org.lwjgl3" {
+            continue;
+        }
+        let artifact = coordinate["artifact"];
+        if artifact != "lwjgl" && !artifact.starts_with("lwjgl-") {
+            continue;
+        }
+        // LWJGL 3 drives GLFW on macOS, whose Cocoa windowing requires the
+        // JVM's main thread to be thread 0 (-XstartOnFirstThread). Legacy
+        // Minecraft (1.12.2 and older) uses LWJGL 2 (group org.lwjgl.lwjgl,
+        // versions 2.x) and breaks if the flag is added.
+        let version = coordinate["version"];
+        if version.starts_with("3.") {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 pub fn validate_quick_play(server, world) {
@@ -347,7 +396,7 @@ pub fn build_spec(version_json, config, platform_info, paths, instance_layout, b
         classpath_items.push(item);
     }
     classpath_items.push(base_plan["client_jar"]);
-    let separator = platform::path_separator();
+    let separator = classpath_separator(platform_info["os"]);
     let classpath = util::join_with_separator(classpath_items, separator);
 
     fs::create_dir_all(instance_layout["game_dir"])?;
@@ -484,6 +533,21 @@ pub fn build_spec(version_json, config, platform_info, paths, instance_layout, b
         game_args.push(parsed["host"]);
         game_args.push("--port");
         game_args.push(`${parsed["port"]}`);
+    }
+
+    // Mojang 1.13+ metadata usually gates -XstartOnFirstThread behind an
+    // os.name=osx rule, but loader/third-party metadata can omit it while
+    // still shipping LWJGL 3. Add it exactly once on macOS when LWJGL 3 is
+    // present, and never for legacy LWJGL 2 versions or other platforms.
+    if platform_info["os"] == "osx" && !util::contains_string(jvm_args, "-XstartOnFirstThread") {
+        let requires_first_thread = version_requires_first_thread(version_json, lib_context.clone())?;
+        if requires_first_thread {
+            let annotated = ["-XstartOnFirstThread"];
+            for arg in jvm_args {
+                annotated.push(arg);
+            }
+            jvm_args = annotated;
+        }
     }
 
     jvm_args = ensure_client_jar_ignored(jvm_args, base_plan["client_jar"])?;

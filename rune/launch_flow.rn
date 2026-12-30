@@ -155,9 +155,26 @@ pub async fn prepare(data_dir, cfg, env, instance_name, options) {
     } else {
         env["arch"]
     };
+    let diagnostics = [];
+    let host_arch = java::normalize_runtime_arch(env["arch"]);
+    if env["os"] == "osx" && normalized_java_arch != "" && host_arch != "" && normalized_java_arch != host_arch {
+        let direction = if normalized_java_arch == "x86_64" && host_arch == "arm64" {
+            "the x86_64 JVM runs through Rosetta 2 and Minecraft will use x86_64 native libraries when metadata provides them"
+        } else {
+            "native libraries and JVM arguments follow the selected Java architecture"
+        };
+        diagnostics.push(`selected Java runtime architecture '${normalized_java_arch}' differs from this macOS host architecture '${host_arch}'; ${direction}`);
+    }
+    let runtime_context = util::platform_context(env.clone());
+    runtime_context["arch"] = runtime_arch.clone();
+    let native_diagnostics = metadata::macos_native_diagnostics(version_json.clone(), runtime_context.clone())?;
+    for message in native_diagnostics {
+        diagnostics.push(message);
+    }
+    for message in diagnostics.clone() {
+        log::warn(message);
+    }
     if runtime_arch != env["arch"] {
-        let runtime_context = util::platform_context(env.clone());
-        runtime_context["arch"] = runtime_arch.clone();
         let runtime_plans = match metadata::build_full_plans(version_json.clone(), paths.clone(), runtime_context, cfg.clone()) {
             Ok(value) => value,
             Err(error) => {
@@ -196,10 +213,14 @@ pub async fn prepare(data_dir, cfg, env, instance_name, options) {
         verify_summary = combined;
         did_verify = true;
         if verify_summary["verified"] != verify_summary["total"] {
-            if effective_offline {
-                return Err(`instance '${instance_name}' has missing or mismatched files for offline play (${verify_summary["verified"]}/${verify_summary["total"]} verified); run 'sigilnest instance prepare-offline ${instance_name}' while online`);
+            let arch_hint = "";
+            if env["os"] == "osx" && runtime_arch != env["arch"] {
+                arch_hint = `; selected Java runtime architecture '${runtime_arch}' differs from host architecture '${env["arch"]}', so ${runtime_arch} macOS native libraries are required; select a matching Java runtime or prepare the instance with a matching-architecture launcher`;
             }
-            return Err(`instance '${instance_name}' has missing or mismatched files (${verify_summary["verified"]}/${verify_summary["total"]} verified); run 'sigilnest verify ${instance_name}' or repair the loader`);
+            if effective_offline {
+                return Err(`instance '${instance_name}' has missing or mismatched files for offline play (${verify_summary["verified"]}/${verify_summary["total"]} verified)${arch_hint}; run 'sigilnest instance prepare-offline ${instance_name}' while online`);
+            }
+            return Err(`instance '${instance_name}' has missing or mismatched files (${verify_summary["verified"]}/${verify_summary["total"]} verified)${arch_hint}; run 'sigilnest verify ${instance_name}' or repair the loader`);
         }
     }
     util::check_cancelled()?;
@@ -275,6 +296,7 @@ pub async fn prepare(data_dir, cfg, env, instance_name, options) {
         "offline": effective_offline,
         "platform_os": env["os"],
         "spec": spec,
+        "diagnostics": diagnostics,
         "redaction_tokens": redaction_tokens,
     })
 }

@@ -1,3 +1,4 @@
+use crate::java;
 use crate::rules;
 use crate::util;
 use sigilnest::crypto;
@@ -48,30 +49,322 @@ fn artifact_download(artifact, kind, local_path) {
     })
 }
 
-fn selected_classifier(library, context) {
-    let natives = util::req_obj(library, "natives")?;
-    let arch = context["arch"];
-    let arch_bits = if arch == "x86" || arch == "arm32" { "32" } else { "64" };
-    let precise_key = context["os"] + "-" + arch_bits;
-    let precise = match natives.get(precise_key) {
-        Some(value) => {
-            if value is String { Some(value) } else { None }
-        }
-        None => None,
-    };
-    let template = match precise {
-        Some(value) => Some(value),
-        None => match natives.get(context["os"]) {
-            Some(value) => {
-                if value is String { Some(value) } else { None }
-            }
-            None => None,
-        },
-    };
-    match template {
-        Some(value) => Some(value.replace("${arch}", arch_bits)),
-        None => None,
+fn normalize_classifier_arch(value) {
+    let lower = value.trim().to_lowercase();
+    if lower == "aarch_64" || lower == "arm64" || lower == "aarch64" || lower == "armv8" {
+        return "arm64";
     }
+    if lower == "x86-64" || lower == "x86_64" || lower == "amd64" || lower == "x64" {
+        return "x86_64";
+    }
+    if lower == "x86" || lower == "i386" || lower == "i586" || lower == "i686" || lower == "x86-32" {
+        return "x86";
+    }
+    if lower == "arm" || lower == "arm32" || lower == "armv7" || lower == "armv7l" || lower == "aarch32" {
+        return "arm32";
+    }
+    java::normalize_runtime_arch(lower)
+}
+
+pub fn classifier_target(classifier) {
+    if !(classifier is String) || classifier == "" || classifier.contains("${") {
+        return None;
+    }
+    let lower = classifier.to_lowercase();
+    let rest = "";
+    if lower.starts_with("natives-") {
+        rest = lower[8..];
+    } else if lower.starts_with("native-") {
+        rest = lower[7..];
+    }
+    let known_os = "";
+    if rest != "" {
+        let parts = rest.split("-").collect::<Vec>();
+        if parts.len() == 0 {
+            return None;
+        }
+        let first = parts[0];
+        if first == "macos" || first == "osx" || first == "darwin" {
+            known_os = "osx";
+        } else if first == "linux" {
+            known_os = "linux";
+        } else if first == "windows" || first == "win" {
+            known_os = "windows";
+        } else {
+            return None;
+        }
+        if parts.len() == 1 {
+            // Unsuffixed legacy natives are the 64-bit x86_64 build. Other
+            // platforms keep their old rule-only behavior in our filtering.
+            let arch = if known_os == "osx" { "x86_64" } else { "" };
+            return Some(#{"os": known_os, "arch": arch});
+        }
+        if parts.len() == 2 {
+            let suffix = parts[1];
+            if suffix == "patch" && known_os == "osx" {
+                return Some(#{"os": known_os, "arch": "x86_64"});
+            }
+            let arch = normalize_classifier_arch(suffix);
+            return Some(#{"os": known_os, "arch": arch});
+        }
+        return None;
+    }
+    let parts = lower.split("-").collect::<Vec>();
+    if parts.len() == 2 {
+        let first = parts[0];
+        if first == "macos" || first == "osx" || first == "darwin" {
+            known_os = "osx";
+        } else if first == "linux" {
+            known_os = "linux";
+        } else if first == "windows" || first == "win" {
+            known_os = "windows";
+        } else {
+            return None;
+        }
+        let arch = normalize_classifier_arch(parts[1]);
+        if arch == "" {
+            return None;
+        }
+        return Some(#{"os": known_os, "arch": arch});
+    }
+    None
+}
+
+fn arch_variants_for(classifier, desired_arch) {
+    let variants = [];
+    let lower = classifier.to_lowercase();
+    if desired_arch == "arm64" {
+        if lower.ends_with("-x86_64") {
+            let base = classifier[0..classifier.len() - 7];
+            variants.push(base + "-arm64");
+            variants.push(base + "-aarch_64");
+        } else if lower.ends_with("-x86") {
+            let base = classifier[0..classifier.len() - 4];
+            variants.push(base + "-arm64");
+        } else if lower.ends_with("-patch") {
+            let base = classifier[0..classifier.len() - 6];
+            variants.push(base + "-arm64");
+        } else if lower.ends_with("-osx") || lower.ends_with("-macos") {
+            variants.push(classifier + "-arm64");
+        }
+    } else if desired_arch == "x86_64" {
+        if lower.ends_with("-arm64") {
+            variants.push(classifier[0..classifier.len() - 6]);
+        } else if lower.ends_with("-aarch_64") {
+            variants.push(classifier[0..classifier.len() - 9] + "-x86_64");
+        }
+    } else if desired_arch == "x86" {
+        if lower.ends_with("-arm64") {
+            variants.push(classifier[0..classifier.len() - 6] + "-x86");
+        }
+    }
+    Ok(variants)
+}
+
+fn native_classifier_candidates(library, context) {
+    let natives = util::req_obj(library, "natives")?;
+    let os_name = context["os"];
+    let normalized_arch = java::normalize_runtime_arch(context["arch"]);
+    let arch_bits = if normalized_arch == "x86" || normalized_arch == "arm32" { "32" } else { "64" };
+    let keys = [];
+    if os_name == "osx" {
+        if normalized_arch != "" {
+            keys.push("osx-" + normalized_arch);
+            keys.push("macos-" + normalized_arch);
+        }
+        keys.push("osx-" + arch_bits);
+        keys.push("macos-" + arch_bits);
+        keys.push("osx");
+        keys.push("macos");
+    } else {
+        keys.push(os_name + "-" + arch_bits);
+        keys.push(os_name);
+    }
+    let candidates = [];
+    for key in keys {
+        if let Some(value) = natives.get(key) {
+            if value is String {
+                let classifier = value.replace("${arch}", arch_bits);
+                if !util::contains_string(candidates, classifier.clone()) {
+                    candidates.push(classifier);
+                }
+            }
+        }
+    }
+    if os_name != "osx" || normalized_arch == "" {
+        return Ok(candidates);
+    }
+    let expanded = [];
+    for candidate in candidates {
+        if !util::contains_string(expanded, candidate.clone()) {
+            expanded.push(candidate.clone());
+        }
+        let variants = arch_variants_for(candidate, normalized_arch.clone())?;
+        for variant in variants {
+            if !util::contains_string(expanded, variant.clone()) {
+                expanded.push(variant);
+            }
+        }
+    }
+    Ok(expanded)
+}
+
+fn native_classifier_matches_context(classifier, context) {
+    let target = match classifier_target(classifier) {
+        Some(value) => value,
+        None => return true,
+    };
+    if context["os"] != "osx" {
+        return true;
+    }
+    if target["os"] != "osx" {
+        return false;
+    }
+    let runtime_arch = java::normalize_runtime_arch(context["arch"]);
+    let target_arch = target["arch"];
+    if runtime_arch == "" || target_arch == "" {
+        return true;
+    }
+    target_arch == runtime_arch
+}
+
+fn choose_native_classifier(classifiers, candidates, context) {
+    let fallback = "";
+    let chosen = "";
+    for candidate in candidates {
+        if classifiers.contains_key(candidate.clone()) {
+            if fallback == "" {
+                fallback = candidate.clone();
+            }
+            if chosen == "" && native_classifier_matches_context(candidate.clone(), context) {
+                chosen = candidate;
+            }
+        }
+    }
+    if chosen != "" {
+        return Ok(chosen);
+    }
+    Ok(fallback)
+}
+
+pub fn classifier_matches_context(classifier, context) {
+    let target = match classifier_target(classifier) {
+        Some(value) => value,
+        None => return Ok(true),
+    };
+    if context["os"] != "osx" {
+        return Ok(true);
+    }
+    if target["os"] != "osx" {
+        return Ok(false);
+    }
+    let target_arch = target["arch"];
+    if target_arch == "" {
+        return Ok(true);
+    }
+    let runtime_arch = java::normalize_runtime_arch(context["arch"]);
+    if runtime_arch == "" {
+        return Ok(true);
+    }
+    Ok(target_arch == runtime_arch)
+}
+
+pub fn macos_native_diagnostics(version_json, context) {
+    let diagnostics = [];
+    if context["os"] != "osx" {
+        return Ok(diagnostics);
+    }
+    let runtime_arch = java::normalize_runtime_arch(context["arch"]);
+    if runtime_arch != "arm64" && runtime_arch != "x86_64" {
+        return Ok(diagnostics);
+    }
+    let libraries = match version_json.get("libraries") {
+        Some(value) => value,
+        None => [],
+    };
+    if !(libraries is Vec) {
+        return Ok(diagnostics);
+    }
+    let matched = false;
+    let mismatched = [];
+    for library in libraries {
+        if !(library is Object) {
+            continue;
+        }
+        if !rules::evaluate(library.get("rules"), context)? {
+            continue;
+        }
+        let downloads_obj = match library.get("downloads") {
+            Some(value) => {
+                if value is Object { value } else { continue }
+            }
+            None => continue,
+        };
+        if library.contains_key("natives") {
+            let classifiers = match downloads_obj.get("classifiers") {
+                Some(value) => {
+                    if value is Object { value } else { continue }
+                }
+                None => continue,
+            };
+            let candidates = native_classifier_candidates(library.clone(), context)?;
+            let chosen = choose_native_classifier(classifiers, candidates, context)?;
+            if chosen == "" {
+                continue;
+            }
+            let target = classifier_target(chosen.clone());
+            let target_os = match target {
+                Some(value) => value["os"],
+                None => "",
+            };
+            if target_os != "osx" {
+                continue;
+            }
+            let target_arch = match target {
+                Some(value) => value["arch"],
+                None => "",
+            };
+            if target_arch == "" || target_arch == runtime_arch {
+                matched = true;
+            } else if !util::contains_string(mismatched, chosen.clone()) {
+                mismatched.push(chosen);
+            }
+            continue;
+        }
+        let artifact = match downloads_obj.get("artifact") {
+            Some(value) => {
+                if value is Object { value } else { continue }
+            }
+            None => continue,
+        };
+        let _ = artifact;
+        let library_name = match util::opt_str(library, "name") {
+            Some(value) => value,
+            None => continue,
+        };
+        let coordinate = maven_coordinate(library_name)?;
+        let target = match classifier_target(coordinate["classifier"]) {
+            Some(value) => value,
+            None => continue,
+        };
+        if target["os"] != "osx" {
+            continue;
+        }
+        if target["arch"] == "" || target["arch"] == runtime_arch {
+            matched = true;
+        } else if !util::contains_string(mismatched, coordinate["key"]) {
+            mismatched.push(coordinate["key"]);
+        }
+    }
+    if !matched && mismatched.len() > 0 {
+        let sample = mismatched[0];
+        if runtime_arch == "arm64" {
+            diagnostics.push(`this version has no arm64 macOS native libraries (x86_64-only, e.g. '${sample}'); arm64 Java cannot load x86_64 .dylib binaries; use an x86_64 Java runtime (Rosetta 2) or a version with arm64 natives`);
+        } else {
+            diagnostics.push(`this version has no x86_64 macOS native libraries (arm64-only, e.g. '${sample}'); use an arm64 Java runtime or a version with x86_64 natives`);
+        }
+    }
+    Ok(diagnostics)
 }
 
 fn extract_excludes(library) {
@@ -110,12 +403,13 @@ pub fn resolve_libraries(version_json, context, paths) {
         let library_name = util::opt_str(library, "name");
 
         if library.contains_key("natives") {
-            let classifier = match selected_classifier(library, context) {
-                Some(value) => value,
-                None => continue,
-            };
             let classifiers = util::req_obj(downloads_obj, "classifiers")?;
-            let artifact = match classifiers.get(classifier) {
+            let candidates = native_classifier_candidates(library.clone(), context)?;
+            let classifier = choose_native_classifier(classifiers.clone(), candidates, context)?;
+            if classifier == "" {
+                continue;
+            }
+            let artifact = match classifiers.get(classifier.clone()) {
                 Some(value) => value,
                 None => continue,
             };
@@ -130,7 +424,7 @@ pub fn resolve_libraries(version_json, context, paths) {
             let excludes = extract_excludes(library);
             let display_name = match library_name {
                 Some(value) => value,
-                None => classifier,
+                None => classifier.clone(),
             };
             native_jars.push(#{
                 "path": local_path,
@@ -140,6 +434,14 @@ pub fn resolve_libraries(version_json, context, paths) {
             continue;
         }
 
+        if context["os"] == "osx" {
+            if let Some(library_name_value) = library_name.clone() {
+                let coordinate = maven_coordinate(library_name_value)?;
+                if !classifier_matches_context(coordinate["classifier"], context)? {
+                    continue;
+                }
+            }
+        }
         let artifact = match downloads_obj.get("artifact") {
             Some(value) => value,
             None => continue,
