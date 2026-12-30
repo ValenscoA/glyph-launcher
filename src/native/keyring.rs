@@ -1,7 +1,6 @@
 use std::env;
 use std::fs;
 use std::io;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use rune::{ContextError, Module};
@@ -133,6 +132,7 @@ fn test_set(dir: &Path, service: &str, account: &str, secret: &str) -> io::Resul
     let path = test_path(dir, service, account);
     #[cfg(unix)]
     {
+        use std::io::Write;
         use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
         let mut file = fs::OpenOptions::new()
             .write(true)

@@ -928,6 +928,9 @@ fn write_response(stream: &mut TcpStream, status: u16, content_type: &str, body:
 }
 
 fn handle_connection(mut stream: TcpStream, inner: Arc<Mutex<MockInner>>, base_url: String) {
+    // Accepted sockets may inherit nonblocking mode from the listener on some
+    // platforms (macOS), which makes read timeouts return WouldBlock immediately.
+    let _ = stream.set_nonblocking(false);
     let Some((method, path, body, headers)) = read_request(&mut stream) else {
         return;
     };
