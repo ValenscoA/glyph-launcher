@@ -187,11 +187,18 @@ fi
 
 macos_require_macos
 
-# Normalize a trailing slash on the bundle path while keeping relative paths
-# intact.
+# Normalize a trailing slash on the bundle path, then resolve an existing
+# bundle to an absolute real path so isolated-cwd runtime checks and tree
+# hashing never depend on the caller's working directory.
 while [ "${app%/}" != "$app" ] && [ "$app" != "/" ]; do
     app="${app%/}"
 done
+if [ -d "$app" ]; then
+    app_abs="$(cd "$app" 2>/dev/null && pwd -P)" || app_abs=""
+    if [ -n "$app_abs" ]; then
+        app="$app_abs"
+    fi
+fi
 
 # Globals populated during checks.
 work=""
