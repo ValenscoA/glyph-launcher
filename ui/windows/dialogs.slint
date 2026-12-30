@@ -1034,114 +1034,219 @@ export component LoginDialog inherits Rectangle {
     in property <string> login-uri: "";
     in property <string> login-code: "";
     in property <string> status-text: "";
+    in property <string> error-text: "";
+    in property <string> copy-status: "";
+    in property <int> login-expires-in: 0;
+    in property <bool> reauth: false;
     in property <bool> busy: false;
 
     callback close-requested();
     callback cancel-requested();
     callback open-url-requested();
+    callback copy-code-requested();
+    callback retry-requested();
+
+    property <int> countdown-minutes: Math.floor(root.login-expires-in / 60);
+    property <int> countdown-seconds: root.login-expires-in - root.countdown-minutes * 60;
+    property <string> countdown-text: root.login-expires-in > 0
+        ? "Code expires in " + root.countdown-minutes + ":" + (root.countdown-seconds < 10 ? "0" : "") + root.countdown-seconds
+        : "";
 
     ModalFrame {
-        title: "Add Microsoft Account";
-        subtitle: "Sign in with Microsoft using the device code flow. Credentials are stored only in the OS keyring after all verification steps succeed.";
+        title: "Sign in with Microsoft";
+        subtitle: root.reauth
+            ? "Sign in again to refresh this Microsoft account. Complete verification in your browser; credentials stay in your OS keyring."
+            : "Use your browser to sign in with Microsoft. Credentials are stored only in your OS keyring after all verification steps succeed.";
         dialog-width: 480px;
-        dialog-height: 400px;
-        dismiss-enabled: false;
+        dialog-height: root.error-text != "" ? 520px : 480px;
+        dismiss-enabled: true;
         close-requested => { root.cancel-requested(); }
 
-        if root.login-code == "" : VerticalLayout {
-            vertical-stretch: 1;
-            alignment: center;
-            spacing: 10px;
-
-            SigilNestIcon { size: 30px; name: "login"; tint: Theme.accent-text; }
-            Text {
-                text: "Requesting a Microsoft device code…";
-                color: Theme.text;
-                font-size: 13px;
-                font-weight: 600;
-                horizontal-alignment: center;
-            }
-            Text {
-                text: root.status-text != "" ? root.status-text : "Make sure your Entra client ID is saved in Accounts settings.";
-                color: Theme.text-muted;
-                font-size: 12px;
-                horizontal-alignment: center;
-                wrap: word-wrap;
-            }
-        }
-
-        if root.login-code != "" : VerticalLayout {
+        VerticalLayout {
             spacing: 8px;
 
-            Text { text: "1. Open this verification page in your browser"; color: Theme.text-muted; font-size: 12px; }
+            if root.login-code == "" : VerticalLayout {
+                spacing: 8px;
+                alignment: center;
 
-            HorizontalLayout {
+                SigilNestIcon { size: 30px; name: "login"; tint: Theme.accent-text; }
+                Text {
+                    text: root.busy
+                        ? (root.status-text != "" ? root.status-text : "Requesting Microsoft device code...")
+                        : "Sign in with Microsoft";
+                    color: Theme.text;
+                    font-size: 13px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: "A one-time code will appear here. Open the verification page in your browser and enter the code to continue.";
+                    color: Theme.text-muted;
+                    font-size: 12px;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+
+            if root.login-code != "" : VerticalLayout {
                 spacing: 8px;
 
-                TextField {
-                    horizontal-stretch: 1;
-                    read-only: true;
-                    monospace: true;
-                    label: "Microsoft device verification URL";
-                    text: root.login-uri;
+                Text { text: "1. Open this verification page in your browser"; color: Theme.text-muted; font-size: 12px; wrap: word-wrap; }
+
+                HorizontalLayout {
+                    spacing: 8px;
+
+                    TextField {
+                        horizontal-stretch: 1;
+                        read-only: true;
+                        monospace: true;
+                        label: "Microsoft device verification URL";
+                        text: root.login-uri;
+                    }
+
+                    TextButton {
+                        label: "Open Browser";
+                        accessible-name: "Open verification page in browser";
+                        icon: "external";
+                        button-height: 38px;
+                        min-button-width: 122px;
+                        enabled: root.login-uri != "";
+                        tooltip: "Open the verification page";
+                        clicked => { root.open-url-requested(); }
+                    }
                 }
+
+                Text { text: "2. Enter this one-time code"; color: Theme.text-muted; font-size: 12px; }
+
+                HorizontalLayout {
+                    spacing: 8px;
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: 64px;
+                        border-radius: Theme.radius-md;
+                        background: Theme.accent.with-alpha(0.11);
+                        border-width: 1px;
+                        border-color: Theme.accent.with-alpha(0.36);
+
+                        Text {
+                            x: 0;
+                            y: 0;
+                            width: parent.width;
+                            height: parent.height;
+                            text: root.login-code;
+                            color: Theme.accent-text;
+                            font-family: Theme.font-mono;
+                            font-size: 30px;
+                            font-weight: 700;
+                            letter-spacing: 2px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    TextButton {
+                        label: "Copy Code";
+                        accessible-name: "Copy device code";
+                        accessible-hint: "Copies the one-time Microsoft device code to the clipboard";
+                        icon: "copy";
+                        button-height: 64px;
+                        min-button-width: 112px;
+                        enabled: root.login-code != "";
+                        tooltip: "Copy the one-time device code";
+                        clicked => { root.copy-code-requested(); }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    visible: root.countdown-text != "" || root.copy-status != "";
+
+                    Text {
+                        text: root.countdown-text;
+                        color: root.login-expires-in > 0 && root.login-expires-in <= 60 ? Theme.warning : Theme.text-muted;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                        visible: root.countdown-text != "";
+                    }
+                    Text {
+                        text: root.copy-status;
+                        color: root.copy-status == "Copied to clipboard" ? Theme.accent-text : Theme.warning;
+                        font-size: 11px;
+                        horizontal-alignment: right;
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                        visible: root.copy-status != "";
+                        wrap: word-wrap;
+                    }
+                }
+
+                if root.error-text == "" : HorizontalLayout {
+                    spacing: 8px;
+                    cross-axis-alignment: center;
+
+                    if root.busy : SigilNestIcon { size: 15px; name: "refresh"; tint: Theme.accent-text; }
+                    Text {
+                        text: root.status-text != "" ? root.status-text : (root.busy ? "Waiting for Microsoft authorization..." : "");
+                        color: Theme.text-muted;
+                        font-size: 12px;
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            if root.error-text != "" : Rectangle {
+                border-radius: Theme.radius-md;
+                background: Theme.danger.with-alpha(0.10);
+                border-width: 1px;
+                border-color: Theme.danger.with-alpha(0.38);
+
+                VerticalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    padding-top: 10px;
+                    padding-bottom: 10px;
+                    spacing: 4px;
+
+                    Text { text: "Sign-in failed"; color: Theme.danger; font-size: 12px; font-weight: 700; }
+                    Text {
+                        text: root.error-text;
+                        color: Theme.text;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            Rectangle { vertical-stretch: 1; background: transparent; }
+
+            HorizontalLayout {
+                height: 40px;
+                spacing: 8px;
+                alignment: end;
 
                 TextButton {
-                    label: "Open Browser";
-                    icon: "external";
-                    button-height: 38px;
-                    min-button-width: 122px;
-                    tooltip: "Open the verification page";
-                    clicked => { root.open-url-requested(); }
+                    label: "Cancel Sign-in";
+                    accessible-name: "Cancel Microsoft sign-in";
+                    icon: "close";
+                    min-button-width: 132px;
+                    tooltip: "Cancel the Microsoft device code sign-in";
+                    clicked => { root.cancel-requested(); }
                 }
-            }
-
-            Text { text: "2. Enter this one-time code"; color: Theme.text-muted; font-size: 12px; }
-
-            Rectangle {
-                height: 56px;
-                border-radius: Theme.radius-md;
-                background: Theme.accent.with-alpha(0.11);
-                border-width: 1px;
-                border-color: Theme.accent.with-alpha(0.36);
-
-                Text {
-                    x: 0;
-                    y: 0;
-                    width: parent.width;
-                    height: parent.height;
-                    text: root.login-code;
-                    color: Theme.accent-text;
-                    font-family: Theme.font-mono;
-                    font-size: 28px;
-                    font-weight: 700;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
+                if root.error-text != "" : TextButton {
+                    label: "Retry";
+                    accessible-name: "Retry Microsoft sign-in";
+                    accessible-hint: "Request a new Microsoft device code";
+                    icon: "refresh";
+                    primary: true;
+                    min-button-width: 108px;
+                    enabled: !root.busy;
+                    tooltip: "Request a new Microsoft device code";
+                    clicked => { root.retry-requested(); }
                 }
-            }
-
-            Text {
-                text: root.status-text != "" ? root.status-text : "Waiting for you to finish signing in with Microsoft…";
-                color: Theme.text-muted;
-                font-size: 12px;
-                horizontal-alignment: center;
-                wrap: word-wrap;
-            }
-        }
-
-        Rectangle { vertical-stretch: 1; background: transparent; }
-
-        HorizontalLayout {
-            height: 40px;
-            spacing: 8px;
-            Rectangle { horizontal-stretch: 1; background: transparent; }
-
-            TextButton {
-                label: "Cancel Sign-in";
-                icon: "close";
-                min-button-width: 124px;
-                tooltip: "Cancel the Microsoft device code sign-in";
-                clicked => { root.cancel-requested(); }
             }
         }
     }

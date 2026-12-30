@@ -1,9 +1,14 @@
 use crate::util;
 use sigilnest::net;
 use sigilnest::platform;
+use sigilnest::ui;
 
 pub fn oauth_scope() {
     "XboxLive.signin XboxLive.offline_access"
+}
+
+pub fn bundled_client_id() {
+    "5754860b-7eec-470b-9c2f-87a49f5e1160"
 }
 
 fn trim_trailing_slashes(value) {
@@ -75,35 +80,86 @@ pub fn endpoints() {
     }
 }
 
-pub fn client_registration_help() {
-    "No Microsoft client ID is configured. Register a public-client Microsoft Entra application for personal Microsoft accounts (Allow public client flows = Yes, no client secret), request Minecraft Java Edition API approval at https://aka.ms/mce-reviewappid if the app was created after May 2023, then set microsoft_client_id in config.toml, SIGILNEST_MICROSOFT_CLIENT_ID, or pass --client-id."
-}
 
 pub fn validate_client_id(value) {
-    let valid = sigilnest::util::regex_is_match("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", value)?;
+    let trimmed = value.trim();
+    let valid = sigilnest::util::regex_is_match("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", trimmed)?;
     if !valid {
         return Err("Microsoft client ID must be an Entra application (client) ID in GUID form");
     }
-    Ok(value)
+    Ok(trimmed)
+}
+
+fn client_id_env_selection() {
+    match platform::env_var("SIGILNEST_MICROSOFT_CLIENT_ID") {
+        Some(value) => {
+            if value.trim() != "" {
+                return #{"value": value.trim(), "source": "env"};
+            }
+        }
+        None => {}
+    }
+    match platform::env_var("GLYPH_MICROSOFT_CLIENT_ID") {
+        Some(value) => {
+            if value.trim() != "" {
+                return #{"value": value.trim(), "source": "legacy_env"};
+            }
+        }
+        None => {}
+    }
+    #{"value": "", "source": ""}
+}
+
+fn select_client_id(override_id, config) {
+    let selected = override_id.trim();
+    if selected != "" {
+        return Ok(#{"value": selected, "source": "flag"});
+    }
+    let env_selection = client_id_env_selection();
+    if env_selection["value"] != "" {
+        return Ok(env_selection);
+    }
+    match config.get("microsoft_client_id") {
+        Some(value) => {
+            if !(value is String) {
+                return Err("expected field 'microsoft_client_id' to be a string");
+            }
+            let configured = value.trim();
+            if configured != "" {
+                return Ok(#{"value": configured, "source": "config"});
+            }
+        }
+        None => {}
+    }
+    Ok(#{"value": bundled_client_id(), "source": "bundled"})
+}
+
+pub fn client_id_source(override_id, config) {
+    match select_client_id(override_id, config) {
+        Ok(selection) => selection["source"],
+        Err(_) => "",
+    }
 }
 
 pub fn resolve_client_id(override_id, config) {
-    let selected = override_id.trim();
-    if selected == "" {
-        match env_with_legacy("SIGILNEST_MICROSOFT_CLIENT_ID", "GLYPH_MICROSOFT_CLIENT_ID") {
-            Some(value) => {
-                selected = value.trim();
+    let selection = select_client_id(override_id, config)?;
+    validate_client_id(selection["value"])
+}
+
+pub fn resolve_account_client_id(account, config) {
+    let stored = match account.get("client_id") {
+        Some(value) => {
+            if !(value is String) {
+                return Err("account has an invalid Microsoft client ID");
             }
-            None => {}
+            value
         }
+        None => "",
+    };
+    if stored == "" {
+        return resolve_client_id("", config);
     }
-    if selected == "" {
-        selected = util::req_str(config, "microsoft_client_id")?.trim();
-    }
-    if selected == "" {
-        return Err(client_registration_help());
-    }
-    validate_client_id(selected)
+    validate_client_id(stored)
 }
 
 fn encode_form(pairs) {
@@ -171,7 +227,30 @@ pub fn oauth_error_message(error) {
     }
 }
 
-pub fn parse_device_response(text) {
+fn contains_unsafe_characters(value) {
+    let bytes = value.as_bytes();
+    let index = 0;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if byte <= 32 || byte == 127 {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
+fn temporary_status_message(status) {
+    if status == 429 {
+        return oauth_error_message("temporarily_unavailable");
+    }
+    if status >= 500 && status < 600 {
+        return oauth_error_message("server_error");
+    }
+    ""
+}
+
+pub fn parse_device_response(text, is_test) {
     let data = parse_json_object(text, "Microsoft device authorization endpoint")?;
     if let Some(error_value) = util::opt_str(data, "error") {
         if error_value != "" {
@@ -190,39 +269,34 @@ pub fn parse_device_response(text) {
     if device_code == "" || user_code == "" || verification_uri == "" {
         return Err("Microsoft device authorization response is missing required fields");
     }
-    if !(verification_uri.starts_with("https://") || verification_uri.starts_with("http://")) {
+    if device_code.len() > 4096 || user_code.len() > 128 || verification_uri.len() > 2048 {
+        return Err("Microsoft device authorization response contains an oversized field");
+    }
+    if contains_unsafe_characters(device_code) || contains_unsafe_characters(user_code) || contains_unsafe_characters(verification_uri) {
+        return Err("Microsoft device authorization response contains unsafe control characters");
+    }
+    let allowed_uri = false;
+    if is_test {
+        allowed_uri = verification_uri.starts_with("https://") || verification_uri.starts_with("http://");
+    } else {
+        allowed_uri = verification_uri.starts_with("https://");
+    }
+    if !allowed_uri {
         return Err("Microsoft device authorization response contains an invalid verification URI");
     }
-    let uri_bytes = verification_uri.as_bytes();
-    let uri_index = 0;
-    while uri_index < uri_bytes.len() {
-        let byte = uri_bytes[uri_index];
-        if byte < 32 || byte == 127 {
-            return Err("Microsoft device authorization response contains unsafe control characters");
-        }
-        uri_index += 1;
-    }
-    let code_bytes = user_code.as_bytes();
-    let code_index = 0;
-    while code_index < code_bytes.len() {
-        let byte = code_bytes[code_index];
-        if byte < 32 || byte == 127 {
-            return Err("Microsoft device authorization response contains unsafe control characters");
-        }
-        code_index += 1;
-    }
     let expires_in = util::req_i64(data, "expires_in")?;
-    if expires_in <= 0 {
+    if expires_in <= 0 || expires_in > 86400 {
         return Err("Microsoft device authorization response has an invalid expiry");
     }
     let interval = 5;
     if let Some(value) = util::opt_i64(data, "interval") {
-        if value > 0 {
-            interval = value;
+        interval = value;
+        if interval < 1 {
+            interval = 1;
         }
-    }
-    if interval > 300 {
-        interval = 300;
+        if interval > 300 {
+            interval = 300;
+        }
     }
     Ok(#{
         "device_code": device_code,
@@ -249,11 +323,15 @@ pub async fn request_device_code(endpoints, client_id) {
     let status = response.0;
     let text = response.1;
     if status >= 200 && status < 300 {
-        return parse_device_response(text);
+        return parse_device_response(text, endpoints["is_test"] == true);
     }
     let code = response_error_code(text);
     if code != "" {
         return Err(oauth_error_message(code));
+    }
+    let temporary = temporary_status_message(status);
+    if temporary != "" {
+        return Err(temporary);
     }
     Err(`Microsoft device authorization failed (HTTP ${status})`)
 }
@@ -306,6 +384,9 @@ pub async fn poll_device_code(endpoints, client_id, device) {
             waited += 1;
         }
         util::check_cancelled()?;
+        if platform::now_unix() >= expires_at {
+            return Err("Microsoft device code expired; run 'sigilnest login' again");
+        }
         let body = encode_form([
             ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
             ("client_id", client_id),
@@ -317,8 +398,12 @@ pub async fn poll_device_code(endpoints, client_id, device) {
         ];
         let response = match net::request("POST", endpoints["token"].clone(), headers, body, 30).await {
             Ok(value) => value,
-            Err(error) => return Err(`Microsoft token polling failed: ${error}`),
+            Err(error) => {
+                util::check_cancelled()?;
+                return Err(`Microsoft token polling failed: ${error}`);
+            }
         };
+        util::check_cancelled()?;
         let status = response.0;
         let text = response.1;
         if status >= 200 && status < 300 {
@@ -329,9 +414,16 @@ pub async fn poll_device_code(endpoints, client_id, device) {
             // Keep polling at the server-provided interval.
         } else if code == "slow_down" {
             interval += 5;
+            if interval > 300 {
+                interval = 300;
+            }
         } else if code != "" {
             return Err(oauth_error_message(code));
         } else {
+            let temporary = temporary_status_message(status);
+            if temporary != "" {
+                return Err(temporary);
+            }
             return Err(`Microsoft token polling failed (HTTP ${status})`);
         }
     }
@@ -365,6 +457,10 @@ pub async fn refresh_tokens(endpoints, client_id, refresh_token) {
     let code = response_error_code(text);
     if code != "" {
         return Err(oauth_error_message(code));
+    }
+    let temporary = temporary_status_message(status);
+    if temporary != "" {
+        return Err(temporary);
     }
     Err(`Microsoft token refresh failed (HTTP ${status})`)
 }
@@ -734,10 +830,14 @@ pub async fn fetch_profile(endpoints, mc_access_token) {
 }
 
 pub async fn authenticate_with_ms_token(endpoints, client_id, ms_access_token, refresh_token) {
+    ui::status("Connecting to Xbox Live...");
     let xbl = xbox_user_authenticate(endpoints.clone(), ms_access_token.clone()).await?;
     let xsts = xsts_authorize(endpoints.clone(), xbl.clone()).await?;
+    ui::status("Connecting to Minecraft...");
     let mc = minecraft_login(endpoints.clone(), xsts["uhs"].clone(), xsts["token"].clone()).await?;
+    ui::status("Verifying Minecraft ownership...");
     let ownership = fetch_ownership(endpoints.clone(), mc["access_token"].clone()).await?;
+    ui::status("Loading Minecraft profile...");
     let profile = fetch_profile(endpoints.clone(), mc["access_token"].clone()).await?;
     let expires_at = platform::now_unix() + mc["expires_in"];
     Ok(#{

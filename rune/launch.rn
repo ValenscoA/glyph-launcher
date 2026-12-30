@@ -130,6 +130,18 @@ pub fn session_fields(session) {
     if !uuid_valid {
         return Err("SIGILNEST_MINECRAFT_UUID must be a 32-hex or dashed UUID");
     }
+    if username.len() > 64 {
+        return Err("SIGILNEST_MINECRAFT_USERNAME is too long");
+    }
+    let name_bytes = username.as_bytes();
+    let name_index = 0;
+    while name_index < name_bytes.len() {
+        let byte = name_bytes[name_index];
+        if byte < 32 || byte == 127 {
+            return Err("SIGILNEST_MINECRAFT_USERNAME contains control characters");
+        }
+        name_index += 1;
+    }
     if user_type == "" {
         user_type = "msa";
     }

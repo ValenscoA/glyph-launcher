@@ -75,16 +75,13 @@ fn build_command(
 }
 
 fn is_sensitive_env(key: &str) -> bool {
-    AUTH_ENV_VARS.contains(&key)
-        || matches!(
-            key,
-            "SIGILNEST_KEYRING_TEST_DIR"
-                | "GLYPH_KEYRING_TEST_DIR"
-                | "SIGILNEST_AUTH_TEST_BASE_URL"
-                | "GLYPH_AUTH_TEST_BASE_URL"
-                | "SIGILNEST_MICROSOFT_CLIENT_ID"
-                | "GLYPH_MICROSOFT_CLIENT_ID"
-        )
+    // The portable Rust test helper needs its explicit SIGILNEST_TEST_* knobs;
+    // everything else carrying a SigilNest/Glyph prefix is launcher configuration
+    // or credentials and must never reach child processes.
+    if key.starts_with("SIGILNEST_TEST_") {
+        return false;
+    }
+    AUTH_ENV_VARS.contains(&key) || key.starts_with("SIGILNEST_") || key.starts_with("GLYPH_")
 }
 
 async fn run_captured(
@@ -218,6 +215,17 @@ fn redact_text(text: &str, secrets: &[String]) -> String {
     redacted
 }
 
+fn truncate_utf8(text: &str, max_bytes: usize) -> &str {
+    if text.len() <= max_bytes {
+        return text;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
 async fn emit_stream_line(
     stream: &'static str,
     bytes: &[u8],
@@ -225,15 +233,19 @@ async fn emit_stream_line(
     secrets: &[String],
     log: &Option<Arc<Mutex<tokio::fs::File>>>,
 ) -> io::Result<()> {
-    let mut text = String::from_utf8_lossy(bytes).into_owned();
-    if truncated {
-        text.push_str(" [line truncated]");
+    let text = String::from_utf8_lossy(bytes);
+    // Redact before truncating so a secret that straddles the display limit is
+    // still replaced instead of leaking a prefix at the cut boundary.
+    let redacted = redact_text(&text, secrets);
+    let overflow = truncated || redacted.len() > MAX_STREAM_LINE_BYTES;
+    let mut out = truncate_utf8(&redacted, MAX_STREAM_LINE_BYTES).to_string();
+    if overflow {
+        out.push_str(" [line truncated]");
     }
-    let text = redact_text(&text, secrets);
-    crate::native::ui::emit_log(stream, &text);
+    crate::native::ui::emit_log(stream, &out);
     if let Some(log) = log {
         let mut file = log.lock().await;
-        file.write_all(text.as_bytes()).await?;
+        file.write_all(out.as_bytes()).await?;
         file.write_all(b"\n").await?;
     }
     Ok(())
@@ -249,6 +261,13 @@ where
     R: AsyncRead + Unpin,
 {
     let mut reader = BufReader::with_capacity(16 * 1024, reader);
+    let max_secret_len = secrets
+        .iter()
+        .map(|secret| secret.len())
+        .max()
+        .unwrap_or(0)
+        .min(8192);
+    let line_cap = MAX_STREAM_LINE_BYTES.saturating_add(max_secret_len);
     let mut line = Vec::new();
     let mut truncated = false;
     loop {
@@ -267,7 +286,7 @@ where
                 line.clear();
                 truncated = false;
             } else if byte != b'\r' {
-                if line.len() < MAX_STREAM_LINE_BYTES {
+                if line.len() < line_cap {
                     line.push(byte);
                 } else {
                     truncated = true;
@@ -498,6 +517,47 @@ mod tests {
         assert!(text.contains("oops <redacted>"));
         assert!(!text.contains("secret-token"));
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn redacts_secrets_straddling_the_stream_truncation_boundary() {
+        let root = std::env::temp_dir().join(format!(
+            "sigilnest-process-redact-truncate-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let log_path = root.join("latest.log");
+        let secret = "SUPER_SECRET_TOKEN_123";
+        let prefix = "a".repeat(MAX_STREAM_LINE_BYTES - 4);
+        let code = run_streaming(
+            helper(),
+            Vec::new(),
+            None,
+            vec![format!("SIGILNEST_TEST_STDOUT={prefix}{secret}\n")],
+            vec![
+                format!("log={}", log_path.display()),
+                format!("redact={secret}"),
+            ],
+        )
+        .await
+        .unwrap();
+        assert_eq!(code, 0);
+        let text = std::fs::read_to_string(&log_path).unwrap();
+        assert!(!text.contains(secret));
+        assert!(!text.contains("SUPER_SECRET"));
+        assert!(text.contains("[line truncated]"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn strips_launcher_prefixes_except_test_helper_vars() {
+        assert!(is_sensitive_env("SIGILNEST_DATA_DIR"));
+        assert!(is_sensitive_env("GLYPH_DATA_DIR"));
+        assert!(is_sensitive_env("SIGILNEST_MICROSOFT_CLIENT_ID"));
+        assert!(is_sensitive_env("GLYPH_AUTH_TEST_BASE_URL"));
+        assert!(!is_sensitive_env("SIGILNEST_TEST_CAPTURE"));
+        assert!(!is_sensitive_env("PATH"));
     }
 
     #[tokio::test]

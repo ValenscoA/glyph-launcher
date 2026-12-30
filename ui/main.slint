@@ -13,6 +13,7 @@ import { Avatar } from "components/avatar.slint";
 import { LauncherView } from "views/launcher-view.slint";
 import { EditorView } from "views/editor-view.slint";
 import { SettingsView } from "views/settings-view.slint";
+import { ScrollArea } from "components/scroll-area.slint";
 import {
     CreateInstanceDialog,
     ImportInstanceDialog,
@@ -126,6 +127,11 @@ export component MainWindow inherits Window {
     in-out property <bool> login-dialog-open: false;
     in-out property <string> login-uri: "";
     in-out property <string> login-code: "";
+    in-out property <int> login-expires-in: 0;
+    in-out property <string> login-error: "";
+    in-out property <string> login-copy-status: "";
+    in-out property <string> login-target: "";
+    in-out property <bool> login-reauth: false;
     in-out property <bool> shortcuts-dialog-open: false;
     in-out property <bool> about-dialog-open: false;
     in-out property <bool> help-menu-open: false;
@@ -144,6 +150,7 @@ export component MainWindow inherits Window {
     in-out property <string> account-type: "";
     in-out property <string> account-status: "";
     in-out property <bool> account-owned: false;
+    in-out property <bool> account-needs-reauth: false;
     in-out property <bool> account-offline-eligible: false;
     in-out property <string> account-offline-reason: "";
     in-out property <[AccountItem]> accounts;
@@ -247,10 +254,14 @@ export component MainWindow inherits Window {
     callback log-view-width-changed(width: length);
     callback account-select(selector: string);
     callback account-logout(selector: string);
+    callback account-refresh(selector: string);
+    callback account-reauthenticate(selector: string);
     callback account-add-offline-submit(username: string);
     callback account-rename-submit(selector: string, username: string);
     callback add-account();
     callback open-login-url();
+    callback copy-login-code();
+    callback retry-login();
     callback launch-offline-instance();
     callback offline-ready-requested();
     callback offline-prepare-requested();
@@ -365,12 +376,23 @@ export component MainWindow inherits Window {
         }
     }
 
+    function clear-login-state() {
+        root.login-uri = "";
+        root.login-code = "";
+        root.login-error = "";
+        root.login-copy-status = "";
+        root.login-expires-in = 0;
+        root.login-target = "";
+        root.login-reauth = false;
+    }
+
     function close-menus-and-views-on-escape() {
         if root.login-dialog-open {
             if root.busy {
                 root.cancel-task();
             }
             root.login-dialog-open = false;
+            root.clear-login-state();
         } else if root.modal-open {
             if !root.busy {
                 root.create-dialog-open = false;
@@ -729,6 +751,10 @@ export component MainWindow inherits Window {
                         signed-in: root.signed-in;
                         account-name: root.account-name;
                         account-status: root.account-status;
+                        account-type: root.account-type;
+                        account-needs-reauth: root.account-needs-reauth;
+                        account-owned: root.account-owned;
+                        account-offline-eligible: root.account-offline-eligible;
                         offline-mode: root.offline-mode;
                         account-avatar: root.account-avatar;
                         account-has-avatar: root.account-has-avatar;
@@ -910,6 +936,8 @@ export component MainWindow inherits Window {
                         add-offline-account => { root.open-add-offline-dialog(); }
                         account-select(uuid) => { root.account-select(uuid); }
                         account-logout(uuid) => { root.account-logout(uuid); }
+                        account-refresh(selector) => { root.account-refresh(selector); }
+                        account-reauthenticate(selector) => { root.account-reauthenticate(selector); }
                         account-rename(selector, name) => { root.open-rename-offline-dialog(selector, name); }
                     }
                 }
@@ -1061,7 +1089,7 @@ export component MainWindow inherits Window {
                 x: 20px;
                 y: root.height - 82px - self.height;
                 surface-width: 316px;
-                surface-height: root.accounts.length == 0 ? 164px : min(464px, 164px + root.accounts.length * 54px);
+                surface-height: root.accounts.length == 0 ? 164px : 12px + 24px + min(root.accounts.length * 54px, 216px) + 3px + 188px + (root.signed-in && root.account-type == "microsoft" ? 76px : 0px);
 
                 Rectangle {
                     height: 24px;
@@ -1080,63 +1108,77 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                for account in root.accounts : Rectangle {
-                    height: 54px;
-                    border-radius: Theme.radius-sm;
-                    border-width: 1px;
-                    border-color: account.active ? Theme.accent.with-alpha(0.26) : transparent;
-                    background: account-touch.has-hover ? Theme.bg-elevated-hover
-                        : account.active ? Theme.accent.with-alpha(0.10) : transparent;
-                    accessible-role: button;
-                    accessible-label: "Switch to account " + account.name;
-                    accessible-description: account.status;
-                    accessible-enabled: !account.active && !root.busy;
-                    accessible-action-default => { if (!account.active && !root.busy) { root.close-all-menus(); root.account-select(account.uuid); } }
-                    Avatar {
-                        x: 8px;
-                        y: (parent.height - self.height) / 2;
-                        avatar-size: 34px;
-                        muted: !account.active;
-                        avatar-image: account.avatar;
-                        has-avatar: account.has-avatar;
-                        fallback-variant: account.avatar-variant;
-                    }
-                    Text {
-                        x: 52px;
-                        y: 8px;
-                        width: parent.width - 96px;
-                        height: 19px;
-                        text: account.name;
-                        color: account.active ? Theme.accent-text : Theme.text;
-                        font-size: Theme.font-size-body;
-                        font-weight: 600;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-                    Text {
-                        x: 52px;
-                        y: 28px;
-                        width: parent.width - 96px;
-                        height: 17px;
-                        text: account.account-type == "offline" ? "Local offline · " + account.status : account.status;
-                        color: Theme.text-muted;
-                        font-size: 11px;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-                    if account.active : SigilNestIcon {
-                        x: parent.width - 28px;
-                        y: (parent.height - self.height) / 2;
-                        size: 16px;
-                        name: "check";
-                        tint: Theme.accent-text;
-                    }
-                    account-touch := TouchArea {
+                if root.accounts.length > 0 : ScrollArea {
+                    width: 100%;
+                    height: min(root.accounts.length * 54px, 216px);
+                    vertical-scrollbar-policy: ScrollBarPolicy.as-needed;
+                    horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+
+                    VerticalLayout {
                         width: 100%;
-                        height: 100%;
-                        enabled: !account.active && !root.busy;
-                        mouse-cursor: pointer;
-                        clicked => { root.close-all-menus(); root.account-select(account.uuid); }
+                        spacing: 2px;
+
+                        for account in root.accounts : Rectangle {
+                            height: 54px;
+                            border-radius: Theme.radius-sm;
+                            border-width: 1px;
+                            border-color: account.active ? Theme.accent.with-alpha(0.26) : transparent;
+                            background: account-touch.has-hover ? Theme.bg-elevated-hover
+                                : account.active ? Theme.accent.with-alpha(0.10) : transparent;
+                            accessible-role: button;
+                            accessible-label: "Switch to account " + account.name;
+                            accessible-description: account.needs-reauth ? "Sign-in required. " + account.status : account.status;
+                            accessible-enabled: !account.active && !root.busy;
+                            accessible-action-default => { if (!account.active && !root.busy) { root.close-all-menus(); root.account-select(account.uuid); } }
+                            Avatar {
+                                x: 8px;
+                                y: (parent.height - self.height) / 2;
+                                avatar-size: 34px;
+                                muted: !account.active;
+                                avatar-image: account.avatar;
+                                has-avatar: account.has-avatar;
+                                fallback-variant: account.avatar-variant;
+                            }
+                            Text {
+                                x: 52px;
+                                y: 8px;
+                                width: parent.width - 96px;
+                                height: 19px;
+                                text: account.name;
+                                color: account.active ? Theme.accent-text : Theme.text;
+                                font-size: Theme.font-size-body;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            Text {
+                                x: 52px;
+                                y: 28px;
+                                width: parent.width - 96px;
+                                height: 17px;
+                                text: account.needs-reauth
+                                    ? "Sign-in required · " + (account.account-type == "offline" ? "Local offline" : "Microsoft account")
+                                    : (account.account-type == "offline" ? "Local offline · " + account.status : account.status);
+                                color: account.needs-reauth ? Theme.warning : Theme.text-muted;
+                                font-size: 11px;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            if account.active : SigilNestIcon {
+                                x: parent.width - 28px;
+                                y: (parent.height - self.height) / 2;
+                                size: 16px;
+                                name: "check";
+                                tint: Theme.accent-text;
+                            }
+                            account-touch := TouchArea {
+                                width: 100%;
+                                height: 100%;
+                                enabled: !account.active && !root.busy;
+                                mouse-cursor: pointer;
+                                clicked => { root.close-all-menus(); root.account-select(account.uuid); }
+                            }
+                        }
                     }
                 }
 
@@ -1153,6 +1195,18 @@ export component MainWindow inherits Window {
                     icon: "plus";
                     enabled: !root.busy;
                     clicked => { root.open-add-offline-dialog(); }
+                }
+                if root.signed-in && root.account-type == "microsoft" : MenuItem {
+                    label: "Refresh Account";
+                    icon: "refresh";
+                    enabled: !root.busy;
+                    clicked => { root.close-all-menus(); root.account-refresh(root.account-uuid); }
+                }
+                if root.signed-in && root.account-type == "microsoft" : MenuItem {
+                    label: root.account-needs-reauth ? "Sign In Again" : "Reauthenticate";
+                    icon: "login";
+                    enabled: !root.busy;
+                    clicked => { root.close-all-menus(); root.account-reauthenticate(root.account-uuid); }
                 }
                 MenuItem {
                     label: "Manage Accounts";
@@ -1381,17 +1435,25 @@ export component MainWindow inherits Window {
                 height: 100%;
                 login-uri: root.login-uri;
                 login-code: root.login-code;
+                login-expires-in: root.login-expires-in;
+                error-text: root.login-error;
+                copy-status: root.login-copy-status;
+                reauth: root.login-reauth;
                 status-text: root.status-text;
                 busy: root.busy;
                 close-requested => {
                     if root.busy { root.cancel-task(); }
                     root.login-dialog-open = false;
+                    root.clear-login-state();
                 }
                 cancel-requested => {
                     if root.busy { root.cancel-task(); }
                     root.login-dialog-open = false;
+                    root.clear-login-state();
                 }
                 open-url-requested => { root.open-login-url(); }
+                copy-code-requested => { root.copy-login-code(); }
+                retry-requested => { root.retry-login(); }
             }
 
             if root.shortcuts-dialog-open : ShortcutsDialog {

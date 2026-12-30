@@ -106,7 +106,7 @@ pub fn load(data_dir) {
         }
     }
     if parsed.contains_key("microsoft_client_id") {
-        config["microsoft_client_id"] = util::req_str(parsed, "microsoft_client_id")?;
+        config["microsoft_client_id"] = util::req_str(parsed, "microsoft_client_id")?.trim();
     }
     if parsed.contains_key("verify_on_launch") {
         let value = util::field(parsed, "verify_on_launch")?;
@@ -272,7 +272,7 @@ pub fn validate(config) {
     if !(offline is bool) {
         return Err("config field 'offline_mode' must be a boolean");
     }
-    let client_id = util::req_str(config, "microsoft_client_id")?;
+    let client_id = util::req_str(config, "microsoft_client_id")?.trim();
     if client_id != "" {
         let valid = sigilnest::util::regex_is_match("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", client_id)?;
         if !valid {
@@ -309,6 +309,7 @@ pub fn validate(config) {
 
 pub fn save(data_dir, config) {
     validate(config)?;
+    let client_id = util::req_str(config.clone(), "microsoft_client_id")?.trim();
     let stored = #{
         "manifest_url": config["manifest_url"],
         "resource_base_url": config["resource_base_url"],
@@ -324,7 +325,7 @@ pub fn save(data_dir, config) {
         "forge_maven_url": config["forge_maven_url"],
         "neoforge_maven_url": config["neoforge_maven_url"],
         "libraries_url": config["libraries_url"],
-        "microsoft_client_id": config["microsoft_client_id"],
+        "microsoft_client_id": client_id,
         "jvm_args": config["jvm_args"],
         "verify_on_launch": config["verify_on_launch"],
         "offline_mode": config["offline_mode"],

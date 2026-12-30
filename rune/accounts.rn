@@ -98,8 +98,8 @@ pub async fn cache_account_avatars(data_dir, force) {
             Ok(_) => {
                 cached_count += 1;
             }
-            Err(error) => {
-                log::warn(`failed to cache account avatar: ${error}`);
+            Err(_) => {
+                log::warn("failed to cache account avatar");
                 failed_count += 1;
             }
         }
@@ -237,6 +237,23 @@ fn validate_account_entry(account) {
     }
     let normalized = validate_cached_profile_text(name.clone(), uuid.clone(), false)?;
     account["account_type"] = "microsoft";
+    let raw_client_id = match account.get("client_id") {
+        Some(value) => {
+            if !(value is String) {
+                return Err(`account '${name}' has an invalid Microsoft client ID`);
+            }
+            value
+        }
+        None => "",
+    };
+    let client_id = raw_client_id.trim();
+    if client_id != "" {
+        let valid = sigilnest::util::regex_is_match("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", client_id)?;
+        if !valid {
+            return Err(`account '${name}' has an invalid Microsoft client ID`);
+        }
+    }
+    account["client_id"] = client_id;
     let existing_id = match util::opt_str(account.clone(), "account_id") {
         Some(value) => value,
         None => "",
@@ -334,6 +351,22 @@ fn normalize_text(value) {
 
 fn normalize_uuid_text(value) {
     normalize_text(value).replace("-", "")
+}
+
+fn session_uuid(uuid) {
+    let normalized = normalize_uuid_text(uuid);
+    let valid = sigilnest::util::regex_is_match("^[0-9a-f]{32}$", normalized)?;
+    if !valid {
+        return Err("account UUID is invalid");
+    }
+    Ok(normalized)
+}
+
+fn merge_base_store(data_dir, store) {
+    if fs::is_file(accounts_path(data_dir.clone())) {
+        return load_store(data_dir);
+    }
+    Ok(store)
 }
 
 pub fn find_account(store, selector) {
@@ -715,6 +748,25 @@ pub fn offline_launch_profile(account, now) {
     Ok((uuid, name))
 }
 
+pub fn is_reauth_error(error) {
+    let lower = error.to_lowercase();
+    if lower.contains("invalid_client")
+        || lower.contains("public-client configuration is invalid")
+    {
+        return false;
+    }
+    lower.contains("invalid_grant")
+        || lower.contains("expired or revoked")
+        || lower.contains("interaction_required")
+        || lower.contains("requires interaction")
+        || lower.contains("consent_required")
+        || lower.contains("requires consent")
+        || lower.contains("authorization_declined")
+        || lower.contains("authorization declined")
+        || lower.contains("authorization was declined")
+        || lower.contains("authorization was denied")
+}
+
 pub fn temporary_auth_error(error) {
     let lower = error.to_lowercase();
     if lower.contains("expired or revoked")
@@ -722,6 +774,18 @@ pub fn temporary_auth_error(error) {
         || lower.contains("entitlement")
         || lower.contains("suspended")
         || lower.contains("rejected")
+        || lower.contains("invalid_client")
+        || lower.contains("invalid_grant")
+        || lower.contains("public-client configuration is invalid")
+        || lower.contains("authorization was declined")
+        || lower.contains("authorization declined")
+        || lower.contains("authorization was denied")
+        || lower.contains("interaction_required")
+        || lower.contains("requires interaction")
+        || lower.contains("consent_required")
+        || lower.contains("requires consent")
+        || lower.contains("device code expired")
+        || lower.contains("device code was rejected")
     {
         return false;
     }
@@ -733,6 +797,11 @@ pub fn temporary_auth_error(error) {
         || lower.contains("network")
         || lower.contains("connection")
         || lower.contains("http 5")
+        || lower.contains("http 429")
+        || lower.contains("too many requests")
+        || lower.contains("temporarily unavailable")
+        || lower.contains("try again later")
+        || lower.contains("service returned an error")
 }
 
 fn parse_session_text(text) {
@@ -758,6 +827,7 @@ fn parse_session_text(text) {
 }
 
 fn save_session(uuid, payload) {
+    let uuid = session_uuid(uuid)?;
     let text = match json::to_string(payload) {
         Ok(value) => value,
         Err(error) => return Err(`cannot serialize session: ${error}`),
@@ -783,6 +853,7 @@ fn save_session(uuid, payload) {
 }
 
 fn load_session(uuid) {
+    let uuid = session_uuid(uuid)?;
     let account = keyring_account(uuid);
     let stored = match keyring::get_secret(keyring_service(), account.clone()) {
         Ok(value) => value,
@@ -825,6 +896,7 @@ fn load_session(uuid) {
 }
 
 pub fn delete_session(uuid) {
+    let uuid = session_uuid(uuid)?;
     let account = keyring_account(uuid);
     let primary = keyring::delete_secret(keyring_service(), account.clone());
     let legacy_service = legacy_keyring_service();
@@ -892,9 +964,31 @@ fn mark_reauth(data_dir, uuid) {
     Ok(true)
 }
 
+fn session_payload(refresh_token, minecraft_access_token) {
+    #{
+        "schema": 1,
+        "refresh_token": refresh_token,
+        "minecraft_access_token": minecraft_access_token,
+    }
+}
+
+fn existing_account_id(account, fallback) {
+    let stored = match util::opt_str(account, "account_id") {
+        Some(value) => normalize_uuid_text(value),
+        None => "",
+    };
+    if stored != "" {
+        let valid = sigilnest::util::regex_is_match("^[0-9a-f]{32}$", stored)?;
+        if valid {
+            return Ok(stored);
+        }
+    }
+    Ok(fallback)
+}
+
 pub fn save_authenticated(data_dir, store, client_id, chain) {
     let profile = chain["profile"];
-    let uuid = util::req_str(profile.clone(), "id")?;
+    let uuid = session_uuid(util::req_str(profile.clone(), "id")?)?;
     let name = util::req_str(profile.clone(), "name")?;
     let skin_url = match util::opt_str(profile.clone(), "skin_url") {
         Some(value) => value,
@@ -904,28 +998,31 @@ pub fn save_authenticated(data_dir, store, client_id, chain) {
         Some(value) => value,
         None => "",
     };
+    let validated_client_id = auth::validate_client_id(client_id.trim())?;
+    let base_store = merge_base_store(data_dir.clone(), store)?;
     let now = platform::now_unix();
     let added_at = now;
-    let accounts = util::req_vec(store, "accounts")?;
+    let stable_id = uuid.clone();
+    let accounts = util::req_vec(base_store.clone(), "accounts")?;
     let index = 0;
     while index < accounts.len() {
         let existing = accounts[index];
-        if util::req_str(existing, "uuid")? == uuid {
-            if let Some(created) = util::opt_i64(existing, "added_at") {
+        if normalize_uuid_text(util::req_str(existing.clone(), "uuid")?) == uuid {
+            if let Some(created) = util::opt_i64(existing.clone(), "added_at") {
                 added_at = created;
             }
+            stable_id = existing_account_id(existing, uuid.clone())?;
         }
         index += 1;
     }
-    let normalized_uuid = normalize_uuid_text(uuid.clone());
     let account = #{
         "account_type": "microsoft",
-        "account_id": normalized_uuid,
-        "uuid": normalized_uuid,
+        "account_id": stable_id,
+        "uuid": uuid,
         "name": name,
         "xuid": chain["xuid"],
         "user_type": "msa",
-        "client_id": client_id,
+        "client_id": validated_client_id,
         "minecraft_expires_at": chain["minecraft_expires_at"],
         "owned_minecraft": chain["owned_minecraft"],
         "needs_reauth": false,
@@ -933,13 +1030,9 @@ pub fn save_authenticated(data_dir, store, client_id, chain) {
         "skin_url": skin_url,
         "skin_variant": skin_variant,
     };
-    let payload = #{
-        "schema": 1,
-        "refresh_token": chain["refresh_token"],
-        "minecraft_access_token": chain["minecraft_access_token"],
-    };
-    save_session(uuid, payload)?;
-    let updated = upsert_account(store, account)?;
+    let payload = session_payload(chain["refresh_token"], chain["minecraft_access_token"]);
+    save_session(uuid.clone(), payload)?;
+    let updated = upsert_account(base_store, account)?;
     match save_store(data_dir, updated.clone()) {
         Ok(_) => Ok(updated),
         Err(error) => {
@@ -952,45 +1045,217 @@ pub fn save_authenticated(data_dir, store, client_id, chain) {
     }
 }
 
-pub async fn resolve_session(data_dir, config, account) {
-    let uuid = util::req_str(account, "uuid")?;
-    let name = util::req_str(account, "name")?;
-    if account_type(account.clone())? != "microsoft" {
-        return Err(`offline account '${name}' has no Microsoft session; use --offline or enable offline_mode`);
+pub fn save_reauthenticated(data_dir, store, selector, client_id, chain) {
+    let base_store = merge_base_store(data_dir.clone(), store)?;
+    let target = find_account(base_store.clone(), selector)?;
+    let kind = account_type(target.clone())?;
+    if kind != "microsoft" {
+        return Err("only Microsoft accounts can be re-authenticated");
     }
-    if let Some(needs) = util::opt_bool(account, "needs_reauth") {
-        if needs {
-            return Err(`account '${name}' needs to sign in again; run 'sigilnest login'`);
+    let target_uuid = session_uuid(util::req_str(target.clone(), "uuid")?)?;
+    let profile = chain["profile"];
+    let profile_uuid = session_uuid(util::req_str(profile.clone(), "id")?)?;
+    if profile_uuid != target_uuid {
+        return Err("signed-in Microsoft profile does not match the selected account; no account was changed");
+    }
+    let name = util::req_str(profile.clone(), "name")?;
+    let refreshed_skin = match util::opt_str(profile.clone(), "skin_url") {
+        Some(value) => value,
+        None => "",
+    };
+    let skin_url = if refreshed_skin != "" {
+        refreshed_skin
+    } else {
+        match util::opt_str(target.clone(), "skin_url") {
+            Some(value) => value,
+            None => "",
+        }
+    };
+    let refreshed_variant = match util::opt_str(profile, "skin_variant") {
+        Some(value) => value,
+        None => "",
+    };
+    let skin_variant = if refreshed_variant != "" {
+        refreshed_variant
+    } else {
+        match util::opt_str(target.clone(), "skin_variant") {
+            Some(value) => value,
+            None => "",
+        }
+    };
+    let validated_client_id = auth::validate_client_id(client_id.trim())?;
+    let stable_id = account_id(target.clone())?;
+    let added_at = match util::opt_i64(target.clone(), "added_at") {
+        Some(value) => value,
+        None => platform::now_unix(),
+    };
+    let account = #{
+        "account_type": "microsoft",
+        "account_id": stable_id,
+        "uuid": target_uuid,
+        "name": name,
+        "xuid": chain["xuid"],
+        "user_type": "msa",
+        "client_id": validated_client_id,
+        "minecraft_expires_at": chain["minecraft_expires_at"],
+        "owned_minecraft": chain["owned_minecraft"],
+        "needs_reauth": false,
+        "added_at": added_at,
+        "skin_url": skin_url,
+        "skin_variant": skin_variant,
+    };
+    let payload = session_payload(chain["refresh_token"], chain["minecraft_access_token"]);
+    save_session(target_uuid.clone(), payload)?;
+    let updated = replace_account(base_store, account.clone())?;
+    match save_store(data_dir, updated) {
+        Ok(_) => Ok(account),
+        Err(error) => {
+            match delete_session(target_uuid) {
+                Ok(_) => {}
+                Err(_) => {}
+            }
+            Err(error)
         }
     }
-    let session = match load_session(uuid)? {
+}
+
+fn lock_root(data_dir) {
+    fs::join_path(fs::join_path(data_dir, "accounts"), ".locks")
+}
+
+fn acquire_account_lock(data_dir, uuid) {
+    let normalized = session_uuid(uuid)?;
+    let root = lock_root(data_dir);
+    fs::create_dir_all(root.clone())?;
+    let lock_path = fs::join_path(root, `${normalized}.lock`);
+    let attempt = 0;
+    while attempt < 2 {
+        match fs::create_dir(lock_path.clone()) {
+            Ok(_) => return Ok(lock_path),
+            Err(error) => {
+                let detail = `${error}`;
+                let stale = match fs::modified_unix(lock_path.clone()) {
+                    Ok(modified) => platform::now_unix() - modified > 600,
+                    Err(_) => false,
+                };
+                if stale {
+                    let _ = fs::remove_dir_all(lock_path.clone());
+                } else {
+                    return Err(`account '${normalized}' is being refreshed by another SigilNest operation (${detail}); retry shortly`);
+                }
+            }
+        }
+        attempt += 1;
+    }
+    Err(`could not acquire account refresh lock for '${normalized}'`)
+}
+
+fn release_account_lock(lock_path) {
+    if fs::is_dir(lock_path.clone()) {
+        let _ = fs::remove_dir_all(lock_path);
+    }
+    Ok(true)
+}
+
+fn cached_access_token_valid(account, session, now) {
+    let access_token = match util::opt_str(session, "minecraft_access_token") {
         Some(value) => value,
-        None => return Err(`stored credentials for '${name}' are missing; run 'sigilnest login'`),
+        None => "",
     };
-    let access_token = util::req_str(session, "minecraft_access_token")?;
-    let refresh_token = util::req_str(session, "refresh_token")?;
     let expires_at = match util::opt_i64(account, "minecraft_expires_at") {
         Some(value) => value,
         None => 0,
     };
-    let now = platform::now_unix();
-    if access_token != "" && expires_at > now + 300 {
-        return to_launch_tuple(account, access_token);
+    access_token != "" && expires_at > now + 300
+}
+
+fn account_needs_reauth(account) {
+    match util::opt_bool(account, "needs_reauth") {
+        Some(value) => value,
+        None => false,
     }
-    if refresh_token == "" {
-        return Err(`session for '${name}' expired and has no refresh token; run 'sigilnest login'`);
+}
+
+async fn refresh_session(data_dir, config, account, force) {
+    let uuid = session_uuid(util::req_str(account.clone(), "uuid")?)?;
+    let name = util::req_str(account.clone(), "name")?;
+    if account_type(account.clone())? != "microsoft" {
+        return Err(`offline account '${name}' has no Microsoft session; use --offline or enable offline_mode`);
     }
-    let stored_client_id = match util::opt_str(account, "client_id") {
+    if !force {
+        if account_needs_reauth(account.clone()) {
+            return Err(`account '${name}' needs to sign in again; run 'sigilnest login'`);
+        }
+        let session = match load_session(uuid.clone())? {
+            Some(value) => value,
+            None => return Err(`stored credentials for '${name}' are missing; run 'sigilnest login'`),
+        };
+        if cached_access_token_valid(account.clone(), session.clone(), platform::now_unix()) {
+            let access_token = util::req_str(session, "minecraft_access_token")?;
+            return Ok(#{"account": account, "access_token": access_token});
+        }
+    }
+    let lock = match acquire_account_lock(data_dir.clone(), uuid.clone()) {
+        Ok(value) => value,
+        Err(error) => {
+            if !force {
+                let store = load_store(data_dir.clone())?;
+                let fresh = match find_account(store, uuid.clone()) {
+                    Ok(value) => value,
+                    Err(_) => return Err(error),
+                };
+                if !account_needs_reauth(fresh.clone()) {
+                    match load_session(uuid.clone()) {
+                        Ok(Some(session)) => {
+                            if cached_access_token_valid(fresh.clone(), session.clone(), platform::now_unix()) {
+                                let access_token = util::req_str(session, "minecraft_access_token")?;
+                                return Ok(#{"account": fresh, "access_token": access_token});
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            return Err(error);
+        }
+    };
+    let result = refresh_session_locked(data_dir, config, uuid, force).await;
+    let _released = release_account_lock(lock);
+    result
+}
+
+async fn refresh_session_locked(data_dir, config, uuid, force) {
+    let store = load_store(data_dir.clone())?;
+    let account = find_account(store.clone(), uuid.clone())?;
+    let name = util::req_str(account.clone(), "name")?;
+    if account_type(account.clone())? != "microsoft" {
+        return Err(`offline account '${name}' has no Microsoft session; use --offline or enable offline_mode`);
+    }
+    if !force && account_needs_reauth(account.clone()) {
+        return Err(`account '${name}' needs to sign in again; run 'sigilnest login'`);
+    }
+    let session = match load_session(uuid.clone())? {
+        Some(value) => value,
+        None => return Err(`stored credentials for '${name}' are missing; run 'sigilnest login'`),
+    };
+    if !force && cached_access_token_valid(account.clone(), session.clone(), platform::now_unix()) {
+        let access_token = util::req_str(session, "minecraft_access_token")?;
+        return Ok(#{"account": account, "access_token": access_token});
+    }
+    let old_refresh = match util::opt_str(session, "refresh_token") {
         Some(value) => value,
         None => "",
     };
-    let client_id = auth::resolve_client_id(stored_client_id, config)?;
+    if old_refresh == "" {
+        return Err(`session for '${name}' expired and has no refresh token; run 'sigilnest login'`);
+    }
+    let client_id = auth::resolve_account_client_id(account.clone(), config)?;
     let endpoints = auth::endpoints();
-    let refreshed = match auth::refresh_tokens(endpoints.clone(), client_id.clone(), refresh_token.clone()).await {
+    let refreshed = match auth::refresh_tokens(endpoints.clone(), client_id.clone(), old_refresh.clone()).await {
         Ok(value) => value,
         Err(error) => {
-            if error.contains("expired or revoked") {
-                match mark_reauth(data_dir, uuid.clone()) {
+            if is_reauth_error(error.clone()) {
+                match mark_reauth(data_dir.clone(), uuid.clone()) {
                     Ok(_) => {}
                     Err(store_error) => log::warn(`could not persist re-authentication state: ${store_error}`),
                 }
@@ -998,30 +1263,46 @@ pub async fn resolve_session(data_dir, config, account) {
             return Err(error);
         }
     };
-    let new_refresh = refreshed["refresh_token"];
+    let returned_refresh = match util::opt_str(refreshed.clone(), "refresh_token") {
+        Some(value) => value,
+        None => "",
+    };
+    let new_refresh = if returned_refresh == "" {
+        old_refresh
+    } else {
+        returned_refresh
+    };
+    if new_refresh != old_refresh {
+        // Persist a rotated token before downstream calls so a later failure cannot lose it.
+        save_session(uuid.clone(), session_payload(new_refresh.clone(), ""))?;
+    }
+    let ms_access = util::req_str(refreshed.clone(), "access_token")?;
     let chain = auth::authenticate_with_ms_token(
         endpoints.clone(),
         client_id.clone(),
-        refreshed["access_token"].clone(),
+        ms_access,
         new_refresh.clone(),
     ).await?;
     let profile = chain["profile"];
-    let profile_id = util::req_str(profile, "id")?;
+    let profile_id = session_uuid(util::req_str(profile.clone(), "id")?)?;
     if profile_id != uuid {
         return Err("Minecraft profile changed during token refresh; run 'sigilnest login'");
     }
-    let payload = #{
-        "schema": 1,
-        "refresh_token": new_refresh,
-        "minecraft_access_token": chain["minecraft_access_token"],
+    let new_access = util::req_str(chain.clone(), "minecraft_access_token")?;
+    save_session(uuid.clone(), session_payload(new_refresh, new_access.clone()))?;
+    let latest_store = load_store(data_dir.clone())?;
+    let existing = match find_account(latest_store.clone(), uuid.clone()) {
+        Ok(value) => value,
+        Err(_) => {
+            let _ = delete_session(uuid.clone());
+            return Err(`account '${name}' was removed during refresh; run 'sigilnest login' to add it again`);
+        }
     };
-    save_session(uuid, payload)?;
-    let store = load_store(data_dir)?;
-    let existing = find_account(store.clone(), uuid.clone())?;
     let added_at = match util::opt_i64(existing.clone(), "added_at") {
         Some(value) => value,
         None => platform::now_unix(),
     };
+    let stable_id = account_id(existing.clone())?;
     let refreshed_skin = match util::opt_str(profile.clone(), "skin_url") {
         Some(value) => value,
         None => "",
@@ -1034,7 +1315,7 @@ pub async fn resolve_session(data_dir, config, account) {
             None => "",
         }
     };
-    let refreshed_variant = match util::opt_str(profile, "skin_variant") {
+    let refreshed_variant = match util::opt_str(profile.clone(), "skin_variant") {
         Some(value) => value,
         None => "",
     };
@@ -1046,12 +1327,11 @@ pub async fn resolve_session(data_dir, config, account) {
             None => "",
         }
     };
-    let stable_id = account_id(existing.clone())?;
     let updated_account = #{
         "account_type": "microsoft",
         "account_id": stable_id,
         "uuid": uuid,
-        "name": util::req_str(chain["profile"].clone(), "name")?,
+        "name": util::req_str(profile, "name")?,
         "xuid": chain["xuid"],
         "user_type": "msa",
         "client_id": client_id,
@@ -1062,7 +1342,23 @@ pub async fn resolve_session(data_dir, config, account) {
         "skin_url": skin_url,
         "skin_variant": skin_variant,
     };
-    let updated_store = replace_account(store, updated_account.clone())?;
+    let updated_store = replace_account(latest_store, updated_account.clone())?;
     save_store(data_dir, updated_store)?;
-    to_launch_tuple(updated_account, chain["minecraft_access_token"])
+    Ok(#{"account": updated_account, "access_token": new_access})
+}
+
+pub async fn resolve_session(data_dir, config, account) {
+    let outcome = refresh_session(data_dir, config, account, false).await?;
+    to_launch_tuple(outcome["account"], outcome["access_token"])
+}
+
+pub async fn refresh_account(data_dir, config, selector) {
+    let store = load_store(data_dir.clone())?;
+    let account = find_account(store, selector)?;
+    if account_type(account.clone())? != "microsoft" {
+        let name = util::req_str(account, "name")?;
+        return Err(`offline account '${name}' has no Microsoft session to refresh`);
+    }
+    let outcome = refresh_session(data_dir, config, account, true).await?;
+    Ok(outcome["account"])
 }

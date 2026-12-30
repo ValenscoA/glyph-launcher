@@ -6,6 +6,8 @@ export component TextButton inherits Rectangle {
     in property <string> label;
     in property <string> icon: "";
     in property <string> tooltip: "";
+    in property <string> accessible-name: "";
+    in property <string> accessible-hint: "";
     in property <bool> primary: false;
     in property <bool> danger: false;
     in property <bool> ghost: false;
@@ -40,7 +42,8 @@ export component TextButton inherits Rectangle {
     animate border-color { duration: 130ms; easing: ease-out; }
 
     accessible-role: button;
-    accessible-label: root.label;
+    accessible-label: root.accessible-name != "" ? root.accessible-name : root.label;
+    accessible-description: root.accessible-hint;
     accessible-enabled: root.enabled;
     accessible-action-default => { if (root.enabled) { touch.clicked(); } }
     forward-focus: focus-scope;

@@ -1,6 +1,7 @@
 use std::env;
 use std::fs;
 use std::io;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
@@ -29,6 +30,7 @@ pub fn module() -> Result<Module, ContextError> {
     m.function("is_debug_build", is_debug_build).build()?;
     m.function("executable_path", executable_path).build()?;
     m.function("open_path", open_path).build()?;
+    m.function("copy_to_clipboard", copy_to_clipboard).build()?;
     m.function("portable_root", portable_root).build()?;
     m.function("create_windows_shortcut", create_windows_shortcut)
         .build()?;
@@ -581,6 +583,79 @@ fn spawn_opener(program: &str, args: &[&str]) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Copies a short, printable text value (for example a device code) to the OS
+/// clipboard. This is a generic OS primitive; launcher policy stays in Rune.
+pub(crate) fn copy_to_clipboard(text: &str) -> io::Result<()> {
+    if text.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "clipboard text must not be empty",
+        ));
+    }
+    if text.len() > 4096 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "clipboard text is too long",
+        ));
+    }
+    if text.bytes().any(|byte| byte < 32 || byte == 127) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "clipboard text must contain no control characters",
+        ));
+    }
+    let candidates: &[(&str, &[&str])] = if cfg!(target_os = "macos") {
+        &[("pbcopy", &[])]
+    } else if cfg!(target_os = "windows") {
+        &[("clip", &[])]
+    } else {
+        &[
+            ("wl-copy", &[]),
+            ("xclip", &["-selection", "clipboard"]),
+            ("xsel", &["--clipboard", "--input"]),
+        ]
+    };
+    let mut last_error = None;
+    for (program, args) in candidates {
+        let mut child = match Command::new(program)
+            .args(*args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                last_error = Some(error);
+                continue;
+            }
+        };
+        if let Some(mut stdin) = child.stdin.take() {
+            if let Err(error) = stdin.write_all(text.as_bytes()) {
+                last_error = Some(error);
+                let _ = child.kill();
+                let _ = child.wait();
+                continue;
+            }
+        }
+        match child.wait() {
+            Ok(status) if status.success() => return Ok(()),
+            Ok(_) => {
+                last_error = Some(io::Error::other(format!(
+                    "clipboard utility '{program}' exited unsuccessfully"
+                )));
+            }
+            Err(error) => last_error = Some(error),
+        }
+    }
+    Err(last_error.unwrap_or_else(|| {
+        io::Error::other(
+            "no OS clipboard utility is available (install wl-clipboard, xclip, or xsel)",
+        )
+    }))
+}
+
 pub(crate) fn open_http_url(url: &str) -> std::io::Result<()> {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return Err(std::io::Error::new(
@@ -674,6 +749,11 @@ mod tests {
         assert!(open_http_url("javascript:alert(1)").is_err());
         assert!(open_http_url("https://example.invalid/bad\nurl").is_err());
         assert!(open_http_url("https://example.invalid/bad\turl").is_err());
+        assert!(copy_to_clipboard("").is_err());
+        assert!(copy_to_clipboard("ABCD\nEFGH").is_err());
+        assert!(copy_to_clipboard("ABCD\0EFGH").is_err());
+        let oversized = "A".repeat(4097);
+        assert!(copy_to_clipboard(&oversized).is_err());
     }
 
     #[test]

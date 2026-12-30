@@ -1383,9 +1383,9 @@ fn handle_auth_connection(
     }
 
     let (status, response_body) = if method == "POST" && path == "/devicecode" {
-        if !body.contains("client_id=00001111-aaaa-2222-bbbb-3333cccc4444")
-            || !body.contains("scope=XboxLive.signin%20XboxLive.offline_access")
-        {
+        let accepted_client = body.contains("client_id=00001111-aaaa-2222-bbbb-3333cccc4444")
+            || body.contains("client_id=5754860b-7eec-470b-9c2f-87a49f5e1160");
+        if !accepted_client || !body.contains("scope=XboxLive.signin%20XboxLive.offline_access") {
             auth_response(400, json!({"error": "invalid_request"}))
         } else {
             auth_response(
@@ -1919,9 +1919,13 @@ fn fresh_default_install_uses_sigilnest_directory() {
     let expected = base.join(new_name);
     let help_text = String::from_utf8_lossy(&help.stdout);
     assert!(
-        help_text.contains(&format!("Data directory: {}", expected.display())),
-        "help: {help_text}"
+        !help_text.contains("Data directory:"),
+        "help must not expose user data directory: {help_text}"
     );
+    let config = run_sigilnest_default(&home, &base, &jdk, &["config"], &[]);
+    assert_success(&config, "fresh default config");
+    assert!(String::from_utf8_lossy(&config.stdout)
+        .contains(&format!("data_dir={}", expected.display())));
     assert!(!base.join(legacy_name).exists());
 
     let init = run_sigilnest_default(&home, &base, &jdk, &["config", "init"], &[]);
@@ -1948,11 +1952,11 @@ fn legacy_default_install_migrates_preserving_data_and_permissions() {
 
     let help = run_sigilnest_default(&home, &base, &jdk, &["--help"], &[]);
     assert_success(&help, "legacy migration help");
-    let help_text = String::from_utf8_lossy(&help.stdout);
-    assert!(
-        help_text.contains(&format!("Data directory: {}", current.display())),
-        "help: {help_text}"
-    );
+    assert!(!String::from_utf8_lossy(&help.stdout).contains("Data directory:"));
+    let config = run_sigilnest_default(&home, &base, &jdk, &["config"], &[]);
+    assert_success(&config, "legacy migration config");
+    assert!(String::from_utf8_lossy(&config.stdout)
+        .contains(&format!("data_dir={}", current.display())));
     assert!(!legacy.exists(), "legacy directory should be renamed");
     assert_eq!(
         fs::read_to_string(current.join("config.toml")).unwrap(),
@@ -2110,8 +2114,11 @@ fn both_default_directories_present_are_not_overwritten() {
 
     let help = run_sigilnest_default(&home, &base, &jdk, &["--help"], &[]);
     assert_success(&help, "both present help");
-    assert!(String::from_utf8_lossy(&help.stdout)
-        .contains(&format!("Data directory: {}", current.display())));
+    assert!(!String::from_utf8_lossy(&help.stdout).contains("Data directory:"));
+    let config = run_sigilnest_default(&home, &base, &jdk, &["config"], &[]);
+    assert_success(&config, "both present config");
+    assert!(String::from_utf8_lossy(&config.stdout)
+        .contains(&format!("data_dir={}", current.display())));
     assert_eq!(
         fs::read_to_string(current.join("current-marker.txt")).unwrap(),
         "new-install"
@@ -2211,16 +2218,27 @@ fn explicit_data_dir_and_environment_overrides_skip_migration_and_new_wins() {
     seed_legacy_data_dir(&legacy);
     let custom = temp.path.join("custom-data");
 
-    let explicit = run_sigilnest_default(
+    let explicit_help = run_sigilnest_default(
         &home,
         &base,
         &jdk,
         &["--data-dir", custom.to_str().unwrap(), "--help"],
         &[],
     );
-    assert_success(&explicit, "explicit --data-dir");
+    assert_success(&explicit_help, "explicit --data-dir help");
+    let explicit_help_text = String::from_utf8_lossy(&explicit_help.stdout);
+    assert!(!explicit_help_text.contains("Data directory:"));
+    assert!(!explicit_help_text.contains(&custom.display().to_string()));
+    let explicit = run_sigilnest_default(
+        &home,
+        &base,
+        &jdk,
+        &["--data-dir", custom.to_str().unwrap(), "config"],
+        &[],
+    );
+    assert_success(&explicit, "explicit --data-dir config");
     assert!(String::from_utf8_lossy(&explicit.stdout)
-        .contains(&format!("Data directory: {}", custom.display())));
+        .contains(&format!("data_dir={}", custom.display())));
     assert!(legacy.join("config.toml").is_file());
     assert!(!current.exists());
     let init = run_sigilnest_default(
@@ -2240,7 +2258,7 @@ fn explicit_data_dir_and_environment_overrides_skip_migration_and_new_wins() {
         &home,
         &base,
         &jdk,
-        &["--help"],
+        &["config"],
         &[
             ("SIGILNEST_DATA_DIR", new_override.to_str().unwrap()),
             ("GLYPH_DATA_DIR", legacy_override.to_str().unwrap()),
@@ -2248,7 +2266,7 @@ fn explicit_data_dir_and_environment_overrides_skip_migration_and_new_wins() {
     );
     assert_success(&precedence, "new env precedence");
     assert!(String::from_utf8_lossy(&precedence.stdout)
-        .contains(&format!("Data directory: {}", new_override.display())));
+        .contains(&format!("data_dir={}", new_override.display())));
     assert!(!legacy_override.exists());
     assert!(!current.exists());
     assert!(legacy.join("config.toml").is_file());
@@ -2257,12 +2275,12 @@ fn explicit_data_dir_and_environment_overrides_skip_migration_and_new_wins() {
         &home,
         &base,
         &jdk,
-        &["--help"],
+        &["config"],
         &[("GLYPH_DATA_DIR", legacy_override.to_str().unwrap())],
     );
     assert_success(&legacy_env, "legacy env fallback");
     assert!(String::from_utf8_lossy(&legacy_env.stdout)
-        .contains(&format!("Data directory: {}", legacy_override.display())));
+        .contains(&format!("data_dir={}", legacy_override.display())));
     assert!(!current.exists());
     assert!(legacy.join("config.toml").is_file());
 }
@@ -2646,19 +2664,6 @@ fn auth_login_accounts_selection_and_logout() {
         ("SIGILNEST_MICROSOFT_CLIENT_ID", TEST_CLIENT_ID),
     ];
 
-    let no_client = run_sigilnest(
-        &data_dir,
-        &jdk,
-        &["login"],
-        &[
-            ("SIGILNEST_AUTH_TEST_BASE_URL", server.base_url.as_str()),
-            ("SIGILNEST_KEYRING_TEST_DIR", keyring_str),
-        ],
-    );
-    assert_eq!(no_client.status.code(), Some(1));
-    let no_client_stderr = String::from_utf8_lossy(&no_client.stderr);
-    assert!(no_client_stderr.contains("No Microsoft client ID is configured"));
-
     server.set_decline_device(true);
     let declined = run_sigilnest(&data_dir, &jdk, &["login"], &auth_env);
     assert_eq!(declined.status.code(), Some(1));
@@ -2671,6 +2676,34 @@ fn auth_login_accounts_selection_and_logout() {
     assert_eq!(count_files(&keyring_dir), 0);
     server.set_decline_device(false);
 
+    // Zero-configuration login uses the bundled SigilNest public client ID.
+    let zero_config = run_sigilnest(
+        &data_dir,
+        &jdk,
+        &["login"],
+        &[
+            ("SIGILNEST_AUTH_TEST_BASE_URL", server.base_url.as_str()),
+            ("SIGILNEST_KEYRING_TEST_DIR", keyring_str),
+        ],
+    );
+    assert_success(&zero_config, "zero-config login");
+    let zero_all = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&zero_config.stdout),
+        String::from_utf8_lossy(&zero_config.stderr)
+    );
+    assert!(zero_all.contains("TEST-CODE"));
+    assert!(zero_all.contains("Signed in as AuthPlayer"));
+    assert!(zero_all.contains("Minecraft ownership: verified"));
+    assert_no_secrets(&zero_all, "zero-config login output");
+    let zero_store: Value =
+        serde_json::from_str(&fs::read_to_string(data_dir.join("accounts.json")).unwrap()).unwrap();
+    assert_eq!(
+        zero_store["accounts"][0]["client_id"],
+        "5754860b-7eec-470b-9c2f-87a49f5e1160"
+    );
+    assert_eq!(count_files(&keyring_dir), 1);
+
     let login = run_sigilnest(&data_dir, &jdk, &["login"], &auth_env);
     assert_success(&login, "first login");
     let login_all = format!(
@@ -2682,6 +2715,9 @@ fn auth_login_accounts_selection_and_logout() {
     assert!(login_all.contains("Signed in as AuthPlayer"));
     assert!(login_all.contains("Minecraft ownership: verified"));
     assert_no_secrets(&login_all, "login output");
+    let custom_store: Value =
+        serde_json::from_str(&fs::read_to_string(data_dir.join("accounts.json")).unwrap()).unwrap();
+    assert_eq!(custom_store["accounts"][0]["client_id"], TEST_CLIENT_ID);
 
     let accounts_text = fs::read_to_string(data_dir.join("accounts.json")).unwrap();
     assert!(accounts_text.contains("AuthPlayer"));
@@ -2745,7 +2781,10 @@ fn auth_login_accounts_selection_and_logout() {
         .map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap())
         .collect();
     assert!(keyring_text.contains("ms-refresh-secret"));
-    assert!(keyring_text.contains("mc-access-secret"));
+    assert!(
+        keyring_text.contains("mc-access-secret")
+            || keyring_text.contains("mc-access-refreshed-token")
+    );
 
     let list = run_sigilnest(&data_dir, &jdk, &["accounts"], &auth_env);
     assert_success(&list, "accounts list");
