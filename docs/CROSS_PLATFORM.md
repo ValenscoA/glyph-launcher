@@ -1,19 +1,22 @@
-# Cross-platform compatibility (M4.4.2)
+# Cross-platform compatibility (M4.4.3)
 
 M4.4.1 established the portable foundation for Linux, Windows, and macOS;
-M4.4.2 adds Windows-native integration, installer/portable distribution, and
-the Windows Distribution workflow. The development machine used for this
-milestone is Linux x86_64; hosted CI results and physical Windows/macOS
-verification are tracked separately and must not be claimed until observed.
+M4.4.2 added Windows-native integration, installer/portable distribution, and
+the Windows Distribution workflow; M4.4.3 adds macOS-native integration,
+application bundle/DMG/ZIP distribution (ad-hoc signed), and the macOS
+Distribution workflow. The development machine used for implementation is
+Linux x86_64; hosted CI results and physical Windows/macOS verification are
+tracked separately and must not be claimed until observed. M4.4.3 hosted CI
+results are pending (see [docs/MACOS-PACKAGING.md](MACOS-PACKAGING.md)).
 
 ## Supported and intended targets
 
-| Target | Rust target | Status at M4.4.2 |
+| Target | Rust target | Status at M4.4.3 |
 | --- | --- | --- |
 | Linux x86_64 | `x86_64-unknown-linux-gnu` | Primary; locally native verified and CI verified |
 | Windows x86_64 | `x86_64-pc-windows-msvc` | Primary; baseline and Windows Distribution CI verified |
-| macOS Apple Silicon | `aarch64-apple-darwin` | Primary; CI verified; physical execution pending |
-| macOS Intel | `x86_64-apple-darwin` | Primary; CI verified; physical execution pending |
+| macOS Apple Silicon | `aarch64-apple-darwin` | Primary; baseline CI verified; M4.4.3 distribution pending hosted run; physical execution pending |
+| macOS Intel | `x86_64-apple-darwin` | Primary; baseline CI verified; M4.4.3 distribution pending hosted run; physical execution pending |
 | Linux ARM64 | `aarch64-unknown-linux-gnu` | Secondary; CI verified |
 | Windows ARM64 | `aarch64-pc-windows-msvc` | Secondary; baseline and Windows Distribution CI verified |
 
@@ -386,6 +389,142 @@ Run after the last code edit for M4.4.1:
   shortcut normalization. Those fixes were subsequently resolved and hosted
   run `52349147028` passed all seven jobs.
 
+## M4.4.3 macOS integration and distribution
+
+M4.4.3 adds macOS native integration, application bundle/DMG/ZIP
+distribution, ad-hoc code signing, and a dedicated macOS Distribution
+workflow. Launcher policy stays in Rune; Rust adds only small macOS
+architecture/Mach-O/bundle-root primitives (`src/native/macos.rs`), bundle
+path guards and Java discovery additions in `src/native/platform.rs`, bundle
+GUI/native-frame host classification in `src/host.rs`, and macOS-mode window
+shortcuts in the Slint UI. End-user guide: [docs/MACOS.md](MACOS.md);
+packaging/maintainer guide: [docs/MACOS-PACKAGING.md](MACOS-PACKAGING.md);
+signing details: [docs/MACOS-SIGNING.md](MACOS-SIGNING.md).
+
+### Native dependency and platform findings
+
+- **Deployment target**: macOS 11.0 (Big Sur) — `LSMinimumSystemVersion=11.0`
+  in the bundle `Info.plist` and `MACOSX_DEPLOYMENT_TARGET=11.0` in the macOS
+  workflow. Keep both consistent and verify against Slint/winit minimum
+  requirements before changing.
+- **GUI stack**: Slint 1.19.1 software renderer via `softbuffer` 0.4.8,
+  `winit` 0.30.13; no OpenGL/Metal/femtovg/Skia stack required beyond
+  winit's native windowing. macOS uses Cocoa/AppKit through Slint/winit and
+  `objc2` crates pulled in transitively by Slint; no new direct Cargo
+  dependencies were added for M4.4.3 (`Cargo.toml`/`Cargo.lock` unchanged).
+- **Keychain**: `keyring` 4.2.0 `v1` API with `apple-native` generic password
+  store; no new keychain dependency or secret. Service names `sigilnest` and
+  legacy `glyph-launcher` migration remain Rune-owned.
+- **Native surface**: macOS arch detection via `sysctl`
+  (`hw.optional.arm64`, `sysctl.proc_translated`), bounded Mach-O/fat-binary
+  parsing (max 64 architectures, bounded prefix read), lexical app-bundle
+  root detection, and filesystem-free/symlink-aware bundle path guards. The
+  Windows crate is not linked on macOS.
+- **Java upstream availability (observed Adoptium Temurin macOS)**: `arm64`
+  (`aarch64`/`mac`) Java 8 is absent; Java 17/21/25 are available. `x86_64`
+  (`x64`/`mac`) Java 8/17/21/25 are available. CI records unavailable majors
+  as `SKIP` rather than failing.
+- **No portable mode for the macOS app distribution**: mutable user data is
+  `~/Library/Application Support/SigilNest` (legacy `Glyph` migration
+  preserved), cache `~/Library/Caches/SigilNest`; default path resolution
+  rejects paths resolving inside an `.app` bundle, and bundle verification
+  asserts the app is immutable. No macOS portable ZIP/installer exists.
+
+### macOS status matrix (M4.4.3)
+
+Statuses use the vocabulary defined in [docs/MACOS.md](MACOS.md).
+`Pending hosted run` means the script/workflow exists but no GitHub-hosted
+macOS result has been observed yet; physical items are deferred to M4.4.5.
+
+<!-- M4.4.3-CI-RESULTS: fill with observed run ID(s), job results, artifact
+     sizes, and SHA-256 values after the hosted macOS run. Replace "Pending
+     hosted run" cells with Native CI verified or actual failures. -->
+
+| Area | macOS ARM64 (`aarch64-apple-darwin`) | macOS x86_64 (`x86_64-apple-darwin`) |
+| --- | --- | --- |
+| Baseline seven-job CI | Native CI verified (prior M4.4.1/M4.4.2 runs); M4.4.3 pending hosted run | Native CI verified (prior runs); M4.4.3 pending hosted run |
+| Compilation/linking + Rust/CLI tests + Rune self-tests | Implemented, unverified (pending hosted run) | Implemented, unverified (pending hosted run) |
+| Bundle build (`build-app.sh`) and unsigned/signed `verify-bundle.sh` | Implemented, unverified (pending hosted run) | Implemented, unverified (pending hosted run) |
+| Ad-hoc signing + `verify-signature.sh` (expected `spctl` rejection) | Implemented, unverified (pending hosted run) | Implemented, unverified (pending hosted run) |
+| ZIP build + `test-zip-relocation.sh` | Implemented, unverified (pending hosted run) | Implemented, unverified (pending hosted run) |
+| DMG build + `verify-dmg.sh` (read-only mount, own-mountpoint detach) | Implemented, unverified (pending hosted run) | Implemented, unverified (pending hosted run) |
+| `test-lifecycle.sh` (install/upgrade/reinstall/removal/security regressions) | Implemented, unverified (pending hosted run) | Implemented, unverified (pending hosted run) |
+| `test-gui-startup.sh` bounded GUI launch | Implemented, unverified (pending hosted run; environment-dependent SKIP allowed only for explicit window-server unavailability) | Implemented, unverified (pending hosted run; same) |
+| Headless Slint visual regression (`test-visual.sh`) | Implemented, unverified (pending hosted run) | Implemented, unverified (pending hosted run) |
+| `test-arch-compat.sh` + `tests/macos_arch.rs` fake-JDK matrix | Automated fixture implemented; hosted execution pending | Automated fixture implemented; hosted execution pending |
+| Live Adoptium Java lifecycle (`macos-java`, trusted push/dispatch) | Implemented, unverified (pending hosted run; Java 8 SKIP) | Implemented, unverified (pending hosted run; mirrors 8/17/21/25) |
+| Disposable Keychain test (`test-keychain.sh`, trusted push/dispatch) | Implemented, unverified (pending hosted run) | Implemented, unverified (pending hosted run) |
+| Independent artifact verification (`macos-verify-artifacts`) | Implemented, unverified (pending hosted run) | Implemented, unverified (pending hosted run) |
+| Java discovery (`/usr/libexec/java_home`, system roots, `Contents/Home`, stub filtering) | Implemented, unverified (pending hosted run) | Implemented, unverified (pending hosted run) |
+| Managed Java process-arch compatibility / Rosetta rules | Automated fixture implemented; hosted execution pending | Automated fixture implemented; hosted execution pending |
+| Minecraft classifier selection / `-XstartOnFirstThread` / legacy diagnostic | Automated fixture implemented (`tests/macos_launch.rs` + Rune self-tests); hosted execution pending | Automated fixture implemented; hosted execution pending |
+| Native window default + macOS-mode shortcuts | Implemented, unverified (headless fixture exists; physical deferred to M4.4.5) | Implemented, unverified (headless fixture exists; physical deferred to M4.4.5) |
+| Live Microsoft authentication / Keychain ACL prompts | Deferred to M4.4.5 | Deferred to M4.4.5 |
+| Minecraft gameplay (vanilla + Fabric/Quilt/Forge/NeoForge) | Deferred to M4.4.5 | Deferred to M4.4.5 |
+| Retina rendering, native menu, Finder drag-install, Gatekeeper UI | Deferred to M4.4.5 | Deferred to M4.4.5 |
+| Developer ID signing / notarization / Gatekeeper acceptance | Not implemented | Not implemented |
+
+### macOS runtime and compatibility rules
+
+- **GUI launch**: double-click/LaunchServices or implicit non-TTY bundle
+  launch starts the GUI; CLI subcommands through
+  `SigilNest.app/Contents/MacOS/sigilnest` always work. Native decorated
+  window is the default on macOS (`--native-frame` forces;
+  `SIGILNEST_NATIVE_FRAME=false` disables; legacy `GLYPH_NATIVE_FRAME`
+  fallback). `Cmd` maps to `modifiers.control` in Slint; `Cmd+Q`/`W`/`M`/`,`
+  are handled in the macOS-mode key handler and `Cmd+N`/`I`/`E`/`L` through
+  the shared control path; `Cmd+F` global search is not implemented.
+- **Java architecture rule**: managed runtimes must match the launcher
+  **process architecture** (`platform::process_arch()`/`env["arch"]`):
+  native arm64 launcher -> arm64 Java; x86_64 launcher under Rosetta 2 on
+  Apple Silicon -> x86_64 Java; Intel -> x86_64 Java. A managed marker or
+  probed runtime mismatch is `[managed, needs repair]` and offline repair is
+  refused. Explicit/unmanaged `--java` mismatches are reported with a
+  diagnostic/warning in launch/plan.
+- **Rosetta/mixed-arch**: hardware arch (`sysctl hw.optional.arm64`,
+  `platform::native_arch`) is distinct from process arch
+  (`platform::process_arch`); Rosetta is reported only when
+  `sysctl.proc_translated` is `1` and `hw.optional.arm64` is `1`.
+  GLFW/LWJGL 3 `-XstartOnFirstThread` is injected once on osx only when LWJGL
+  3 is present (never for legacy LWJGL 2). Classpath separator follows
+  platform info (`:` on macOS). Loader processor paths remain Rune-owned.
+- **macOS native classifiers**: `natives-macos`/`natives-macos-patch` map to
+  x86_64, `natives-macos-arm64`/`aarch_64` to arm64, Netty
+  `osx-x86_64`/`osx-aarch_64` to the matching arch. Selection deduplicates
+  candidates and prefers matching architecture; versions with only x86_64
+  natives on arm64 fall back to the x86_64 classifier and emit an actionable
+  diagnostic (arm64 Java cannot load x86_64 `.dylib`s; use x86_64 Java via
+  Rosetta 2 or a version with arm64 natives). No third-party native
+  substitution.
+- **Authentication**: bundled public client ID
+  `5754860b-7eec-470b-9c2f-87a49f5e1160` preserved; Keychain service
+  `sigilnest`, legacy `glyph-launcher` migrated in Rune only after verified
+  write/readback; `available()` only constructs an entry, lock/denied errors
+  surface on first operation with sanitized errors. Ad-hoc CDHash Keychain
+  ACL behavior is documented but not physically verified; live macOS sign-in
+  is deferred to M4.4.5.
+
+### Limitations (M4.4.3)
+
+- Hosted M4.4.3 CI results are pending; do not mark macOS distribution
+  Native CI verified until the run is observed.
+- Ad-hoc signed development artifacts only: no Developer ID,
+  hardened runtime, entitlements, secure timestamp, notarization, or
+  stapling; `spctl` rejection is expected and never bypassed. Physical
+  Gatekeeper/Finder drag-install/Keychain prompt behavior is deferred to
+  M4.4.5.
+- Physical Retina/HiDPI rendering, macOS font rendering, native menu and
+  window behavior, live Microsoft sign-in, real managed Java installs, and
+  Minecraft gameplay/loader/Rosetta scenarios require physical Mac testing in
+  M4.4.5.
+- No universal binary, no macOS portable distribution, no
+  `Cmd+F` global search, no native file picker, no app-localization/app menu
+  beyond the platform default.
+- Closing the launcher while Minecraft is running does not terminate the
+  Java child; playtime may not be recorded for that session.
+- Minecraft access tokens remain visible in the process table during real
+  launches (Java command-line requirement; unchanged on macOS).
+
 ## Known blockers, limitations, and next milestones
 
 - Hosted GitHub Actions run `52349147028` (commit `5309531`) passed all seven
@@ -398,9 +537,11 @@ Run after the last code edit for M4.4.1:
 - Local cross-compilation checks for Windows/macOS targets were blocked by
   unavailable target C/SDK headers/toolchains (MSVC/Windows SDK and macOS SDK);
   this is not claimed as compile-only success.
-- Unsigned CI artifacts: code signing, macOS notarization, Windows installer,
-  macOS `.app`/DMG, and Linux distribution packaging are **Not implemented**
-  (planned M4.4.2–M4.4.4).
+- M4.4.2 implemented the Windows installer/portable distribution; M4.4.3
+  implements ad-hoc-signed macOS `.app`/DMG/ZIP distribution (hosted CI
+  pending, physical deferred to M4.4.5). Developer ID signing/notarization
+  and Linux distribution packaging remain **Not implemented** (future
+  milestones; M4.4.4 for Linux).
 - Legacy Minecraft versions on Apple Silicon/Windows ARM64 may lack native
   ARM64 libraries; only modern metadata with matching classifiers is
   compatible without emulation. No third-party native substitution is done.
@@ -408,9 +549,9 @@ Run after the last code edit for M4.4.1:
   Unix process-group cleanup remain unverified/unimplemented; direct child
   kill-on-timeout/cancel and handle cleanup are preserved. This is a residual
   to verify on physical Windows if processor trees become long-lived.
-- Native file dialogs, signed/notarized bundles, localized macOS app menu,
-  Windows Snap Layouts integration, and full physical-device gameplay matrix
-  are deferred to M4.4.2–M4.4.5.
+- Native file dialogs, signed/notarized bundles (Developer ID/notarization),
+  localized macOS app menu, Windows Snap Layouts integration, and full
+  physical-device gameplay matrix remain future work/deferred to M4.4.5.
 - The project owner has confirmed live Microsoft authentication on Linux
   x86_64 with the bundled public client ID; automatic token rotation, GUI
   sign-in, custom client-ID override precedence, authenticated Minecraft

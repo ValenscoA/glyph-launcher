@@ -384,6 +384,108 @@ sequenceDiagram
   physical live sign-in remains deferred to M4.4.5 (M2.1); Inno ARM64
   bootstrapper is x64 emulated, not native ARM64.
 
+### ADR-017: M4.4.3 macOS integration and distribution
+
+- **Scope and boundary:** M4.4.3 adds native Apple Silicon (`arm64` /
+  `aarch64-apple-darwin`) and Intel (`x86_64` / `x86_64-apple-darwin`)
+  macOS integration, an ad-hoc-signed `SigilNest.app` bundle, DMG/ZIP
+  distribution, and the `.github/workflows/macos.yml` distribution workflow.
+  Rust remains limited to OS/native primitives; launcher policy (classifier
+  selection, Java architecture rules, launch arguments, bundle usability
+  checks) stays in Rune. No `cfg(target_os = "macos")` policy was scattered
+  through `rune/*.rn`; the host supplies `mc_os = "osx"`, `mc_arch`, and
+  `os_version`. Windows/Linux behavior is unchanged and no new direct Cargo
+  dependencies were added.
+- **Native primitives (`src/native/macos.rs`, host-only):** bounded Mach-O /
+  universal-binary architecture parsing (thin 32/64-bit either byte order,
+  fat headers capped at 64 architectures, bounded prefix read),
+  lexical app-bundle root detection for `.../X.app/Contents/MacOS/<name>`,
+  and `sysctl` architecture queries (`hw.optional.arm64`,
+  `sysctl.proc_translated`). The module compiles on all targets with
+  conservative non-macOS fallbacks and is not installed as a Rune module.
+- **Platform path/bundle guards (`src/native/platform.rs`):** macOS default
+  data/config/cache/temp resolution refuses paths that resolve inside a
+  `.app` bundle (lexical component check plus longest-existing-prefix
+  symlink canonicalization), falling back to a safe per-user/temp base rather
+  than writing into an immutable signed bundle. Java discovery adds
+  `/usr/libexec/java_home -V` parsing (paths with spaces/Unicode,
+  deduplicated by file identity), `Contents/Home/bin/java` candidates for
+  JDK roots and `JAVA_HOME`/`SIGILNEST_JAVA_HOME`, and filtering of the
+  `/usr/bin/java` stub. Existing `sigilnest::keyring` boundary is unchanged
+  (`keyring 4.2.0` v1 `apple-native` generic password store).
+- **GUI lifecycle and native window:** `src/host.rs` classifies an invocation
+  of a `.app` bundle executable as an implicit GUI launch when there are no
+  arguments and stdin is not a TTY, or when only GUI host flags are present
+  (`--data-dir`, `--rune-dir`, `--portable`, `--native-frame`); explicit CLI
+  commands always take precedence through
+  `SigilNest.app/Contents/MacOS/sigilnest`. macOS defaults to a native
+  decorated Slint window (`resolve_native_frame`: `--native-frame` forces;
+  `SIGILNEST_NATIVE_FRAME=false` with legacy `GLYPH_NATIVE_FRAME` fallback
+  disables; default true only on macOS). Slint `macos-mode` (set from
+  `mc_os == "osx"`) handles Command via `modifiers.control`: `Cmd+Q`/`Cmd+W`
+  close, `Cmd+M` minimize, `Cmd+,` settings, plus the shared control path for
+  `Cmd+N`/`I`/`E`/`L`, clipboard actions in text inputs, and shortcut-dialog
+  labels. `Cmd+F` global search is not implemented. Slint/winit's native menu
+  may handle `Cmd+Q` before the in-window handler; physical behavior is
+  deferred to M4.4.5. Closing the launcher does not terminate a running
+  Minecraft Java child, so playtime for that session may not be recorded.
+- **Rune-side launch classifier and Java architecture policy:**
+  `rune/metadata.rn` normalizes macOS native classifiers
+  (`natives-macos`/`natives-macos-patch` -> x86_64, `natives-macos-arm64`/
+  `aarch_64` -> arm64, Netty `osx-x86_64`/`osx-aarch_64`), deduplicates and
+  selects matching architecture variants, falls back to an available
+  x86_64 classifier when no arm64 native exists, and emits an actionable
+  arm64 diagnostic (no third-party native substitution). `rune/rules.rn`
+  normalizes macOS/OSX and architecture tokens in rules.
+  `rune/launch.rn` injects `-XstartOnFirstThread` exactly once on osx when
+  the resolved version contains LWJGL 3 (`org.lwjgl`/`org.lwjgl3`
+  `lwjgl`/`lwjgl-*` version `3.*`), never for legacy LWJGL 2 or other
+  platforms, and derives the classpath separator (`:` vs `;`) from platform
+  info. `rune/launch_flow.rn` reports runtime-vs-host architecture
+  diagnostics. `rune/java.rn` requires managed runtimes to match the launcher
+  **process architecture** (`env["arch"]` / `platform::process_arch()`), not
+  merely hardware: arm64 launcher -> arm64 JDK (Adoptium `aarch64`/`mac`);
+  x86_64 launcher under Rosetta 2 or Intel -> x86_64 JDK (`x64`/`mac`).
+  Mismatched managed markers or probes are `[managed, needs repair]` and
+  offline repair is refused; legacy `.glyph-java.json` markers are checked
+  identically; explicit/unmanaged `--java` mismatches are reported. Observed
+  Adoptium macOS availability: arm64 Java 8 absent (17/21/25 available);
+  x86_64 8/17/21/25 available.
+- **Packaging and signing design:** `packaging/macos/Info.plist.in` plus
+  Bash 3.2-compatible scripts in `scripts/macos/` (shared
+  `lib/common.sh`) produce `SigilNest-<version>-macos-<arch>.dmg`, `.zip`,
+  and `-SHA256SUMS.txt` with the fixed bundle layout
+  (`Contents/{Info.plist,MacOS/sigilnest,Resources/{SigilNest.icns,LICENSE,
+  THIRD-PARTY.md}}`) and `LSMinimumSystemVersion=11.0`. Signing is ad-hoc
+  only (`codesign --sign -`, identifier `com.sigilnest.launcher`, no
+  hardened runtime/entitlements, `spctl` rejection expected and recorded as
+  informational). ZIP uses `ditto ... --sequesterRsrc`; DMG uses
+  `hdiutil` UDZO/HFS+ with an `Applications -> /Applications` symlink and
+  read-only mount/own-mountpoint detach in verification. Checksums are
+  generated last. Full details: [docs/MACOS.md](MACOS.md),
+  [docs/MACOS-PACKAGING.md](MACOS-PACKAGING.md),
+  [docs/MACOS-SIGNING.md](MACOS-SIGNING.md).
+- **CI and tests:** `.github/workflows/macos.yml` runs `macos-package`
+  (arm64 on `macos-26`, x86_64 on `macos-26-intel`, 120 min), trusted-only
+  `macos-java` (90 min, live Adoptium), and `macos-verify-artifacts`
+  (independent download/verification) with pinned actions, `contents: read`,
+  no secrets/certificates/releases, and trusted gating for live Java/Keychain
+  tests. Automated fixture coverage lives in `tests/macos_launch.rs`
+  (legacy/modern/loader classifier and flag rules), `tests/macos_arch.rs`
+  (fake-JDK process-architecture matrix, managed repair/offline-refusal,
+  legacy markers, Rosetta process-vs-hardware rule), Rune self-tests, and
+  Rust unit tests for `macos.rs`, platform bundle/Java discovery, host GUI
+  classification/native-frame defaults, and GUI macOS shortcuts.
+- **Limitations:** M4.4.3 hosted CI results are pending; artifacts are
+  ad-hoc signed without notarization, hardened runtime, or Gatekeeper trust
+  (Developer ID/notarization requirements are documented but not
+  implemented); no universal binary or macOS portable distribution; physical
+  Retina/HiDPI rendering, native menu/window behavior, Gatekeeper UI,
+  Finder drag-install, Keychain ACL prompts (ad-hoc CDHash changes on rebuild
+  may prompt), live macOS sign-in, real device Java installs, and Minecraft
+  gameplay/Rosetta scenarios are deferred to M4.4.5. Tokens remain visible in
+  the Java process table during real launches (unchanged).
+
 ## 3. Known limitations and deferred work
 
 > Post-M1 audit status: C-1 and H-1..H-7 in `docs/AUDIT-M1.md` are fixed with regression tests. Java 8/17/21/25 live metadata/plan/process compatibility was verified; actual authenticated game launch remains unverified. See `docs/AUDIT-M1.md` for medium/low residual findings and licensing evidence.
@@ -400,6 +502,7 @@ sequenceDiagram
 - `SIGILNEST_MINECRAFT_*` session loading is a temporary M1 interface and not secure long-term storage.
 
 - M4.3 offline mode and local accounts are implemented and verified on Linux x86_64 with fixtures/headless Slint; owner-confirmed live Microsoft authentication on Linux x86_64 with the bundled ID; real authenticated Minecraft startup, automatic token rotation, GUI sign-in, Windows/macOS offline paths, and custom local skins remain unverified/deferred. Offline mode blocks launcher-controlled network operations (native transport + Rune guards), not Minecraft/mod/processor network activity; no OS-level isolation is claimed.
+- M4.4.3 macOS integration and distribution is implemented (native bundle/DMG/ZIP, ad-hoc signing, macOS Distribution CI); hosted CI results are pending, and physical Retina/window/Keychain/sign-in/Java/gameplay verification is deferred to M4.4.5. Developer ID signing/notarization and Gatekeeper trust are not implemented; see ADR-017, `docs/MACOS.md`, `docs/MACOS-PACKAGING.md`, and `docs/MACOS-SIGNING.md`.
 
 ## 4. Verification record (2026-12-28, Linux x86_64)
 

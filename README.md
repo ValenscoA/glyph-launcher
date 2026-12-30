@@ -6,7 +6,7 @@ Official website: <https://sigilnest.com> (domain acquired; public website deplo
 
 SigilNest was previously known as Glyph. Launcher workflows are written in the [Rune programming language](https://github.com/rune-rs/rune) (`0.14.2`); Rust exists only for VM hosting and native OS/security primitives. SigilNest is inspired by [PrismLauncher](https://github.com/PrismLauncher/PrismLauncher).
 
-> Status: M1 CLI proof of concept audited; M2/M2.1 Microsoft authentication, OS keyring storage, and account management implemented and verified with local fixtures plus the real OS keyring on Linux; M2.1 bundles SigilNest's official public OAuth client ID (5754860b-7eec-470b-9c2f-87a49f5e1160) for zero-configuration device-code sign-in, supports optional custom Entra client IDs with documented precedence, and adds status/refresh/reauthenticate account workflows; M3/M3.1 Slint launcher redesign, instance management/settings, quick play, redacted launch log viewer, instance export/shortcuts, and playtime/verification metadata implemented and verified on Linux; M3.2 visual polish implemented and verified on Linux; M4.1 managed Java runtimes and M4.2 mod loader support implemented and verified on Linux; M4.2.1 rebranding and safe legacy migration verified on Linux; M4.3/M4.3.1 offline mode, local accounts, cached offline play, readiness/preparation, and live isolated offline gameplay (including full 26.4.1 world lifecycle) implemented and verified on Linux x86_64 (see [docs/OFFLINE.md](docs/OFFLINE.md)); M4.4.1 cross-platform compatibility foundation, embedded Rune resource loading, portable fixtures, native smoke scripts, and secured GitHub Actions CI implemented; hosted run `52349147028` passed all seven CI jobs and six platform artifacts were downloaded and checksum-verified, while physical-device GUI/credential/gameplay verification remains pending (see [docs/CROSS_PLATFORM.md](docs/CROSS_PLATFORM.md) and [docs/CI.md](docs/CI.md)); M4.4.2 Windows-native integration, installer/portable distribution, Win32 shortcuts/Job Objects, portable mode, and the Windows Distribution workflow implemented; final baseline seven-job CI run `52686255202` and Windows Distribution run `52686255145` (commit `a311fbd`) passed all jobs, with four Windows installer/portable artifacts and checksum files verified (see [docs/WINDOWS.md](docs/WINDOWS.md), [docs/WINDOWS-PACKAGING.md](docs/WINDOWS-PACKAGING.md), and [docs/CI.md](docs/CI.md)). The project owner has confirmed live Microsoft authentication on Linux x86_64 with the bundled public client ID (reported by the owner; not re-executed by agents); GUI sign-in, automatic token rotation, custom client-ID override precedence, authenticated Minecraft launch/in-game login, portable/offline-mode live checks, Linux aarch64, and Windows/macOS live authentication remain unverified (see [docs/AUTHENTICATION.md](docs/AUTHENTICATION.md)); M2.1 hosted CI runs `52676954242` and `52682843841` passed all seven jobs and six checksum-verified artifacts; modpacks and extensions remain future milestones. See [docs/AUDIT-M1.md](docs/AUDIT-M1.md), [docs/AUDIT-M4.4.1.md](docs/AUDIT-M4.4.1.md), and [ROADMAP.md](ROADMAP.md).
+> Status: M1 CLI proof of concept audited; M2/M2.1 Microsoft authentication, OS keyring storage, and account management implemented and verified with local fixtures plus the real OS keyring on Linux; M2.1 bundles SigilNest's official public OAuth client ID (5754860b-7eec-470b-9c2f-87a49f5e1160) for zero-configuration device-code sign-in, supports optional custom Entra client IDs with documented precedence, and adds status/refresh/reauthenticate account workflows; M3/M3.1 Slint launcher redesign, instance management/settings, quick play, redacted launch log viewer, instance export/shortcuts, and playtime/verification metadata implemented and verified on Linux; M3.2 visual polish implemented and verified on Linux; M4.1 managed Java runtimes and M4.2 mod loader support implemented and verified on Linux; M4.2.1 rebranding and safe legacy migration verified on Linux; M4.3/M4.3.1 offline mode, local accounts, cached offline play, readiness/preparation, and live isolated offline gameplay (including full 26.4.1 world lifecycle) implemented and verified on Linux x86_64 (see [docs/OFFLINE.md](docs/OFFLINE.md)); M4.4.1 cross-platform compatibility foundation, embedded Rune resource loading, portable fixtures, native smoke scripts, and secured GitHub Actions CI implemented; hosted run `52349147028` passed all seven CI jobs and six platform artifacts were downloaded and checksum-verified, while physical-device GUI/credential/gameplay verification remains pending (see [docs/CROSS_PLATFORM.md](docs/CROSS_PLATFORM.md) and [docs/CI.md](docs/CI.md)); M4.4.2 Windows-native integration, installer/portable distribution, Win32 shortcuts/Job Objects, portable mode, and the Windows Distribution workflow implemented; final baseline seven-job CI run `52686255202` and Windows Distribution run `52686255145` (commit `a311fbd`) passed all jobs, with four Windows installer/portable artifacts and checksum files verified (see [docs/WINDOWS.md](docs/WINDOWS.md), [docs/WINDOWS-PACKAGING.md](docs/WINDOWS-PACKAGING.md), and [docs/CI.md](docs/CI.md)). The project owner has confirmed live Microsoft authentication on Linux x86_64 with the bundled public client ID (reported by the owner; not re-executed by agents); GUI sign-in, automatic token rotation, custom client-ID override precedence, authenticated Minecraft launch/in-game login, portable/offline-mode live checks, Linux aarch64, and Windows/macOS live authentication remain unverified (see [docs/AUTHENTICATION.md](docs/AUTHENTICATION.md)); M2.1 hosted CI runs `52676954242` and `52682843841` passed all seven jobs and six checksum-verified artifacts; M4.4.3 macOS-native integration, ad-hoc-signed SigilNest.app/DMG/ZIP distribution, and the macOS Distribution workflow are implemented with hosted M4.4.3 CI results pending (placeholders in docs/CI.md and docs/MACOS-PACKAGING.md) and physical Mac verification deferred to M4.4.5 (see [docs/MACOS.md](docs/MACOS.md), [docs/MACOS-PACKAGING.md](docs/MACOS-PACKAGING.md), and [docs/MACOS-SIGNING.md](docs/MACOS-SIGNING.md)); modpacks and extensions remain future milestones. See [docs/AUDIT-M1.md](docs/AUDIT-M1.md), [docs/AUDIT-M4.4.1.md](docs/AUDIT-M4.4.1.md), and [ROADMAP.md](ROADMAP.md).
 
 ## Documentation
 
@@ -18,13 +18,17 @@ SigilNest was previously known as Glyph. Launcher workflows are written in the [
 - [docs/OFFLINE.md](docs/OFFLINE.md): M4.3 offline research, local account identity vectors, cached Microsoft eligibility, launch mode rules, network boundary, readiness/preparation, CLI/GUI surfaces, and limitations.
 - [docs/AUTHENTICATION.md](docs/AUTHENTICATION.md): Microsoft authentication and accounts, bundled public client ID and resolution precedence, optional custom Entra registration, credential storage, refresh/re-authentication lifecycle, CLI/GUI behavior, troubleshooting, and owner live verification checklist.
 - [docs/REBRANDING.md](docs/REBRANDING.md): rebranding scope, legacy compatibility guarantees, migration procedure, residual intentional references, and external repository-rename instructions.
-- [docs/CROSS_PLATFORM.md](docs/CROSS_PLATFORM.md): M4.4.1 dependency audit, platform abstractions, filesystem/Java/launch/GUI/native-library compatibility, resource distribution strategy, and status matrix.
+- [docs/CROSS_PLATFORM.md](docs/CROSS_PLATFORM.md): M4.4.1/M4.4.3 dependency audit, platform abstractions, filesystem/Java/launch/GUI/native-library compatibility, resource distribution strategy, and status matrix.
+- [docs/MACOS.md](docs/MACOS.md): macOS installation/usage, Apple Silicon/Intel support, Gatekeeper/ad-hoc signing guidance, user data paths, Java/Keychain/Minecraft compatibility, and the M4.4.5 physical checklist.
+- [docs/MACOS-PACKAGING.md](docs/MACOS-PACKAGING.md): macOS bundle/DMG/ZIP packaging scripts, ad-hoc signing/verification, macOS Distribution CI workflow, artifact downloads, and failure diagnosis.
+- [docs/MACOS-SIGNING.md](docs/MACOS-SIGNING.md): macOS ad-hoc signing details and future Developer ID/notarization requirements.
 - [docs/CI.md](docs/CI.md): GitHub Actions matrix, pinned actions, security model, artifact contents/downloads, and owner commands.
 - [docs/TESTING-LINUX.md](docs/TESTING-LINUX.md), [docs/TESTING-WINDOWS.md](docs/TESTING-WINDOWS.md), [docs/TESTING-MACOS.md](docs/TESTING-MACOS.md): manual and scripted physical-device verification guides.
 - [docs/AUDIT-M4.4.1.md](docs/AUDIT-M4.4.1.md): cross-platform security review, findings, and residual risks.
 - [docs/WINDOWS.md](docs/WINDOWS.md): Windows-native integration, executable/CLI behavior, shortcuts, portable mode, installer behavior, and M4.4.5 physical testing checklist.
 - [docs/WINDOWS-PACKAGING.md](docs/WINDOWS-PACKAGING.md): Windows installer/portable packaging, CI workflow, artifacts, checksums, and download commands.
 - [docs/AUDIT-M4.4.2.md](docs/AUDIT-M4.4.2.md): M4.4.2 Windows integration/distribution audit, verification status, and residual risks.
+- [docs/AUDIT-M4.4.3.md](docs/AUDIT-M4.4.3.md): M4.4.3 macOS integration/distribution audit, verification status, and residual risks.
 - [THIRD-PARTY.md](THIRD-PARTY.md): dependency licenses and attribution summary.
 - [assets/branding/README.md](assets/branding/README.md): original SigilNest visual identity ownership, SVG sources, and generated platform icon formats.
 
@@ -38,10 +42,10 @@ build.rs       Slint compiler, embedded Rune source map generation, portable tes
 src/host.rs    Rust host: embedded/filesystem Rune source loading, VM execution, host info, tracing, GUI dispatch
 src/native/    Minimal native modules installed as sigilnest::* into Rune (platform, fs, process, keyring, net, archive, ...)
 tests/         CLI integration tests, portable Rust test helper, and headless GUI smoke coverage
-scripts/       Native smoke scripts, shared Unix harness, CI artifact packaging, and Windows packaging/validation PowerShell scripts
-packaging/     Windows Inno Setup installer definition and packaged README
+scripts/       Native smoke scripts, shared Unix harness, CI artifact packaging, Windows packaging/validation PowerShell scripts, and macOS packaging/verification scripts (scripts/macos/)
+packaging/     Windows Inno Setup installer definition and packaged README; macOS Info.plist template (packaging/macos/Info.plist.in)
 assets/windows Windows application manifest template
-.github/       Secured CI workflows (Linux/Windows/macOS baseline matrix and Windows distribution workflow)
+.github/       Secured CI workflows (Linux/Windows/macOS baseline matrix, Windows distribution workflow, and macOS distribution workflow)
 assets/branding/ Generated SigilNest PNG/ICO/ICNS icons and asset documentation
 docs/          Research, architecture, compatibility, CI, testing, and audit documents
 ```
@@ -61,6 +65,37 @@ cargo test
 Release binaries embed all trusted Rune sources (`build.rs` + Rune's custom `SourceLoader`) and Slint UI/assets, so the executable runs from any working directory without the Git repository, Cargo target directory, or developer overrides. The current working directory is never searched. Explicit development overrides remain available via `--rune-dir <dir>`, `SIGILNEST_RUNE_DIR`, or legacy `GLYPH_RUNE_DIR` (must contain `main.rn`); they are not used automatically.
 
 Cross-platform build dependencies and the complete compatibility matrix are in [docs/CROSS_PLATFORM.md](docs/CROSS_PLATFORM.md). CI development artifacts are built by the matrix in [docs/CI.md](docs/CI.md); physical-device instructions are in the platform testing guides.
+
+## macOS installation and usage (M4.4.3)
+
+M4.4.3 provides ad-hoc-signed development packages for Apple Silicon
+(`arm64`, Rust target `aarch64-apple-darwin`) and Intel (`x86_64`, Rust target
+`x86_64-apple-darwin`), minimum macOS 11.0:
+
+- `SigilNest-<version>-macos-arm64.dmg` / `SigilNest-<version>-macos-x86_64.dmg`
+- `SigilNest-<version>-macos-arm64.zip` / `SigilNest-<version>-macos-x86_64.zip`
+- `SigilNest-<version>-macos-<arch>-SHA256SUMS.txt` (verify with
+  `shasum -a 256 -c` before running)
+
+Open the matching DMG, drag `SigilNest.app` to **Applications**, and launch it
+from Applications (ZIP: extract and move the app; it is relocatable).
+Double-clicking opens the GUI; CLI commands work through
+`SigilNest.app/Contents/MacOS/sigilnest <command>`. User data lives in
+`~/Library/Application Support/SigilNest` (legacy Glyph migration preserved)
+and caches in `~/Library/Caches/SigilNest`; never store data inside the app,
+and there is no macOS portable distribution mode.
+
+These packages are ad-hoc signed and not notarized, so Gatekeeper rejection
+on a quarantined download is expected. Do **not** disable Gatekeeper/SIP or
+remove quarantine attributes. Use Apple's normal per-app confirmation flow
+(right-click **Open**, or **System Settings → Privacy & Security → Open
+Anyway**) or build from source.
+
+See [docs/MACOS.md](docs/MACOS.md) for installation, Java/Rosetta rules,
+Keychain behavior, troubleshooting, and the M4.4.5 physical checklist;
+[docs/MACOS-PACKAGING.md](docs/MACOS-PACKAGING.md) for packaging/CI/artifact
+download commands. Hosted M4.4.3 CI results are pending; physical Mac
+verification is deferred to M4.4.5.
 
 ## Verification status (2026-12-28, Linux x86_64)
 
@@ -93,6 +128,7 @@ Not yet verified:
 - Modpacks and extensions remain pending. Mod loader installation and launch planning are verified on Linux x86_64 only; Windows/macOS loader archive/installer paths were not executed, and actual authenticated startup of modded instances remains an owner-controlled live verification item (M2.1). Forge/NeoForge installer processors execute third-party Java code from checksum-verified inputs; they are not sandboxed and run with an instance lock and processor-output backup/restore.
 - M4.1 managed Java downloads/extraction/execution were verified on Linux x86_64 only; Windows/macOS archive extraction, installation paths, and live Windows JDK zip behavior were not executed. Custom `adoptium_api_url` mirrors are trusted for metadata, while downloaded packages are still verified against the metadata SHA-256; standard HTTPS Adoptium URLs are the default.
 - Java 8 legacy argument/native compatibility is verified live with `1.12.2`; legacy `virtual` asset indexes remain unsupported. Launcher sections for Modrinth, Mods, Resource Packs, Shader Packs, Notes, Worlds, Servers, Screenshots, and Other Logs are visibly planned/disabled placeholders, not implemented features.
+- M4.4.3 macOS hosted CI results are pending, and physical Mac behavior (Retina rendering, native menu/window, Gatekeeper UI, Keychain ACL prompts, live sign-in, real Adoptium installs, Minecraft/loader gameplay and Rosetta scenarios) is deferred to M4.4.5; do not treat headless/fixture coverage as physical verification (see [docs/MACOS.md](docs/MACOS.md)).
 
 ## CLI (M1 + M2 + M3 + M4.1 + M4.2 + M4.3)
 

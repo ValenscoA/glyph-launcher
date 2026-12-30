@@ -40,8 +40,20 @@ and remain in the corresponding crate sources.
   `docs/TESTING-LINUX.md`.
 - Windows uses Win32 APIs through `winit`, `windows-native-keyring-store`,
   the scoped `windows` crate in `src/native/win32.rs`, and Rust standard
-  library. macOS uses Cocoa/Metal/AppKit through `winit`/Slint and Keychain
-  through `apple-native-keyring-store`.
+  library. macOS uses Cocoa/Metal/AppKit through `winit`/Slint (including
+  Objective-C bindings such as `objc2`/`objc2-app-kit` transitively via
+  Slint/winit) and Keychain through `apple-native-keyring-store` 1.0.3.
+- **macOS distribution (M4.4.3) adds no new direct dependencies.**
+  `Cargo.toml` and `Cargo.lock` are unchanged: the macOS build uses the
+  existing Slint 1.19.1 software renderer with `softbuffer` 0.4.8 and
+  `winit` 0.30.13, the existing `keyring` 4.2.0 `v1` `apple-native` backend,
+  and Rust `std` for the scoped macOS primitives in
+  `src/native/macos.rs`/`src/native/platform.rs`. Apple system frameworks
+  (Cocoa/AppKit/Metal and Keychain/Security) are dynamically linked from the
+  OS and are not bundled in the app. macOS packaging/verification scripts
+  (`scripts/macos/`) call system build/test tools (`codesign`, `plutil`,
+  `otool`, `lipo`, `ditto`, `hdiutil`, `shasum`, `security`) at
+  build/verification time only; none are redistributed in the artifacts.
 - `parlance` is a transitive text-layout dependency of Slint's `fontique`
   0.12.0; Cargo.lock pins 0.1.1 (MSRV 1.88) instead of 0.1.2 (MSRV 1.96) so
   the project's declared Rust 1.95 MSRV remains valid. On Linux,
@@ -71,6 +83,12 @@ and remain in the corresponding crate sources.
   terms; see `docs/WINDOWS-PACKAGING.md`.
 - PowerShell 7 (`pwsh`) is used for Windows build/test automation; it is
   provided by GitHub Windows runners and is not bundled in artifacts.
+- macOS build/test automation uses only the Bash 3.2 shell and macOS system
+  tools listed above (`codesign`, `plutil`, `otool`, `lipo`, `ditto`,
+  `hdiutil`, `shasum`, `security`, `file`, `unzip`); no third-party macOS
+  packaging or signing tool is downloaded or bundled. No Apple account,
+  Developer ID certificate, notary credential, or signing secret is required
+  for M4.4.3 ad-hoc development builds.
 - `tests/helpers/sigilnest_test_helper.rs` is an original SigilNest test
   fixture compiled by `build.rs` into the Cargo output directory for
   cross-platform fake-Java/process tests. It is not included in release

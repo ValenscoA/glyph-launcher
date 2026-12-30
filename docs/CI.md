@@ -3,11 +3,15 @@
 ## Workflow overview
 
 `.github/workflows/ci.yml` is the seven-job cross-platform baseline workflow
-introduced in M4.4.1 and preserved by M4.4.2. `.github/workflows/windows.yml`
-is the dedicated M4.4.2 Windows Distribution workflow for x86_64/ARM64
-installer/portable packaging and native Windows validation. Both are
-validation/build/development-artifact CI only; neither creates releases, tags,
-certificates, or publishes to a store.
+introduced in M4.4.1 and preserved by M4.4.2 and M4.4.3.
+`.github/workflows/windows.yml` is the dedicated M4.4.2 Windows Distribution
+workflow for x86_64/ARM64 installer/portable packaging and native Windows
+validation. `.github/workflows/macos.yml` is the dedicated M4.4.3 macOS
+Distribution workflow for arm64/x86_64 application bundle/DMG/ZIP packaging
+(ad-hoc signed), lifecycle/Java/Keychain/arch/GUI/visual verification, and
+independent artifact verification. All three are
+validation/build/development-artifact CI only; none creates releases, tags,
+certificates, signing assets, or publishes to a store.
 
 M2.1 adds a release-default authentication verification step to every platform
 job: the release binary runs `accounts status` in a fresh temporary data
@@ -56,6 +60,101 @@ superseded runs for the same PR/branch. Documentation-only changes are not
 filtered out: keeping the workflow triggers predictable avoids skipped
 required checks. The full matrix is still expected to be reviewed when editing
 docs; Cargo caching and `fail-fast: false` keep platform results visible.
+
+## macOS Distribution workflow (M4.4.3)
+
+`.github/workflows/macos.yml` triggers on `push` to `main`, `pull_request`
+targeting `main`, and `workflow_dispatch` with an optional boolean
+`extended_java` input (default `false`; extends live Adoptium Java testing to
+8/17/21/25 subject to architecture availability — arm64 Java 8 is absent
+upstream and recorded as `SKIP` if probed). Permissions are `contents: read`;
+all actions are pinned to immutable SHAs (checkout v7.0.1, rust-toolchain v1,
+rust-cache v2.9.3, upload-artifact v7.0.2, download-artifact v7.0.0); no
+secrets, signing certificates, `pull_request_target`, paid larger runners, or
+self-hosted runners are used. Concurrency cancels superseded macOS runs for
+the same ref. `MACOSX_DEPLOYMENT_TARGET=11.0` is set at workflow level.
+
+Jobs:
+
+| Job | Runner(s) | Timeout | Purpose |
+| --- | --- | --- | --- |
+| `macos-package` (`macos-<arch>-distribution`) | `macos-26` (arm64), `macos-26-intel` (x86_64) | 120 min | Full quality gates, release build, bundle build/verify/sign/verify, ZIP/DMG, relocation/DMG/lifecycle/GUI-startup/arch tests, checksums, native smoke, trusted Keychain test, artifact upload |
+| `macos-java` (`macos-java-<arch>`) | `macos-26`, `macos-26-intel` | 90 min | Trusted-context (`github.event_name != 'pull_request'`) live Adoptium Java install/execute/corruption/repair/remove through the release binary |
+| `macos-verify-artifacts` (`macos-verify-<arch>`) | `macos-26`, `macos-26-intel` | 30 min | Independent download and verification of uploaded raw artifacts (`needs: macos-package`) |
+
+`macos-package` runs runner arch diagnostics (`sw_vers`, `uname -m`,
+`hw.optional.arm64`, `sysctl.proc_translated`, assert host arch matches
+matrix), Rust 1.101.0 (`rustfmt`, `clippy`), cache key
+`macos-distribution-<arch>-<target>`, `cargo fmt --check`, Clippy
+`--locked --all-targets -- -D warnings`, `cargo test --locked`, Rune
+self-tests, headless visual-tests smoke + `test-visual.sh`, release build,
+release-default `accounts status` check (bundled client ID, no token output),
+version derivation (`cargo metadata` and binary match), `build-app.sh`,
+unsigned `verify-bundle.sh`, `sign-app.sh` (ad-hoc), `verify-signature.sh`,
+signed `verify-bundle.sh`, `build-zip.sh`, `build-dmg.sh`,
+`test-zip-relocation.sh`, `verify-dmg.sh`, `test-lifecycle.sh`,
+`test-gui-startup.sh`, `test-arch-compat.sh`, `build-checksums.sh`, native
+smoke (`scripts/test-native-macos.sh`), trusted Keychain test, uploads, and
+job summary with report tails plus artifact sizes/SHA-256. All scripts are
+Bash 3.2 compatible, isolated (temp HOME/TMPDIR/data/cwd), redact paths, and
+never disable Gatekeeper/SIP/quarantine.
+
+Trusted gating: `macos-java` jobs and the native Keychain test run only for
+non-PR events (push to `main` or manual dispatch); pull-request jobs write an
+explicit `SKIP` Keychain policy report and do not run live Java downloads.
+No secrets exist in the workflow; the artifact verification job runs on PRs
+too with read-only permissions.
+
+Artifacts (raw uploads with `archive: false`, `overwrite: true`,
+`if-no-files-found: error`, retention 14 days):
+
+| Artifact | Contents |
+| --- | --- |
+| `sigilnest-macos-<arch>-dmg` | `SigilNest-<version>-macos-<arch>.dmg` |
+| `sigilnest-macos-<arch>-zip` | `SigilNest-<version>-macos-<arch>.zip` |
+| `sigilnest-macos-<arch>-checksums` | `SigilNest-<version>-macos-<arch>-SHA256SUMS.txt` |
+| `sigilnest-macos-<arch>-diagnostics` (always, 7 days) | Visual/bundle/signature/zip/dmg/lifecycle/gui/arch/native/keychain reports + visual screenshots |
+| `sigilnest-macos-java-<arch>-diagnostics` (always, 7 days) | Java lifecycle report |
+| `sigilnest-macos-<arch>-artifact-verify` | Independent artifact verification report |
+
+`macos-verify-artifacts` downloads raw artifacts matching
+`sigilnest-macos-<arch>-*`, verifies `SHA256SUMS` and presence of `.dmg` +
+`.zip`, extracts the ZIP with `ditto`, runs `verify-bundle.sh` and
+`verify-signature.sh` on the extracted app, runs `verify-dmg.sh` on the
+downloaded DMG, writes a combined report, and fails on any `[FAIL]`. It is
+read-only, minimal, and uses no cache or secrets. The exact
+`actions/download-artifact@v7` layout for `archive: false` uploads is pending
+hosted-run observation; verification accepts both separate-directory and flat
+layouts under `dist/macos`.
+
+**Downloading raw macOS artifacts:** artifacts are uploaded with
+`archive: false`; `gh run download` tries to unzip raw files and is unreliable
+for them. Use the artifacts API (`GET .../artifacts/<id>/zip` returns raw
+uploaded bytes):
+
+```bash
+REPO=ValenscoA/sigilnest
+RUN=<run-id>
+gh api "repos/$REPO/actions/runs/$RUN/artifacts" \
+  --jq '.artifacts[] | [.id,.name,.size_in_bytes] | @tsv'
+# artifact IDs are run-specific:
+gh api "repos/$REPO/actions/artifacts/<artifact-id>/zip" \
+  > SigilNest-<version>-macos-<arch>.dmg
+gh api "repos/$REPO/actions/artifacts/<artifact-id>/zip" \
+  > SigilNest-<version>-macos-<arch>.zip
+gh api "repos/$REPO/actions/artifacts/<artifact-id>/zip" \
+  > SigilNest-<version>-macos-<arch>-SHA256SUMS.txt
+shasum -a 256 -c SigilNest-<version>-macos-<arch>-SHA256SUMS.txt
+```
+
+The full maintainer guide (script interfaces, DMG/ZIP safety, failure
+diagnosis) is [docs/MACOS-PACKAGING.md](MACOS-PACKAGING.md); user/install
+guide is [docs/MACOS.md](MACOS.md).
+
+<!-- M4.4.3-CI-RESULTS: no hosted macOS Distribution run has been observed yet.
+     Fill in run ID/URL, job results, artifact sizes, and SHA-256 values. -->
+
+**Observed M4.4.3 CI results: Pending hosted run.**
 
 ## Jobs and runner mapping
 
@@ -448,6 +547,31 @@ Artifact IDs for run `52686255145`:
 `18217055101` (x86_64 checksums), `18216052968` (x86_64 portable),
 `18215927364` (x86_64 setup), `18216400400` (arm64 checksums),
 `18214299710` (arm64 portable), `18215651748` (arm64 setup).
+
+## M4.4.3 CI results
+
+<!-- M4.4.3-CI-RESULTS: placeholder section — lead to fill with actual hosted
+     macOS Distribution run ID/URL, per-job outcomes, artifact byte sizes, and
+     SHA-256 checksums after observing the run. Do not mark Native CI verified
+     before this is filled. -->
+
+**Pending hosted run.** No hosted M4.4.3 macOS Distribution results are
+recorded yet.
+
+| Workflow / job | macOS arm64 | macOS x86_64 |
+| --- | --- | --- |
+| `macOS Distribution` / `macos-<arch>-distribution` | Pending hosted run | Pending hosted run |
+| `macOS Distribution` / `macos-java-<arch>` (trusted) | Pending hosted run | Pending hosted run |
+| `macOS Distribution` / `macos-verify-<arch>` | Pending hosted run | Pending hosted run |
+
+| Artifact | Arch | Bytes | SHA-256 |
+| --- | --- | ---: | --- |
+| `SigilNest-<version>-macos-arm64.dmg` | arm64 | Pending hosted run | Pending hosted run |
+| `SigilNest-<version>-macos-arm64.zip` | arm64 | Pending hosted run | Pending hosted run |
+| `SigilNest-<version>-macos-arm64-SHA256SUMS.txt` | arm64 | Pending hosted run | Pending hosted run |
+| `SigilNest-<version>-macos-x86_64.dmg` | x86_64 | Pending hosted run | Pending hosted run |
+| `SigilNest-<version>-macos-x86_64.zip` | x86_64 | Pending hosted run | Pending hosted run |
+| `SigilNest-<version>-macos-x86_64-SHA256SUMS.txt` | x86_64 | Pending hosted run | Pending hosted run |
 
 ## M2.1 CI results
 
