@@ -1,6 +1,9 @@
 # macOS packaging and distribution (M4.4.3)
 
-Status: **M4.4.3 implementation; hosted CI pending**. This document is the
+Status: **M4.4.3 implementation; hosted CI verified for arm64 (`30a39919`)
+and x86_64 (`3f7fa817`, identical code/scripts; Intel packaging job skipped on
+the final workflow-only commit per owner instruction); physical Mac
+verification deferred to M4.4.5**. This document is the
 maintainer guide for building, signing (ad-hoc), packaging, verifying, and
 shipping macOS development artifacts for Apple Silicon (`arm64`) and Intel
 (`x86_64`). End-user installation and runtime behavior are in
@@ -501,7 +504,8 @@ Workflow name: **macOS Distribution**.
   `workflow_dispatch` with optional boolean input `extended_java` (default
   `false`; selects extended Java majors 8/17/21/25 subject to arm64 Java 8
   being recorded as `SKIP` if probed).
-- **Permissions**: `contents: read` only.
+- **Permissions**: `contents: read` plus read-only `actions: read` for the
+  downstream verification job's artifacts-API download.
 - **Concurrency**: group `macos-<workflow>-<PR number or ref>`,
   `cancel-in-progress: true`.
 - **Environment**: `CARGO_TERM_COLOR=always`,
@@ -511,11 +515,12 @@ Workflow name: **macOS Distribution**.
   `dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31` (v1),
   `Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0` (v2.9.3),
   `actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9`
-  (v7.0.2),
-  `actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131`
-  (v7.0.0). No `pull_request_target`, no secrets, no signing certificates, no
-  releases, no self-hosted/paid larger runners, no untrusted interpolation
-  (matrix values are passed through `env:`).
+  (v7.0.2). `actions/download-artifact@v7.0.0` was evaluated and removed: it
+  failed on hosted runners with `Unable to download and extract artifact:
+  Artifact download failed after 5 retries` for `archive: false` raw
+  file-backed artifacts. No `pull_request_target`, no secrets, no signing
+  certificates, no releases, no self-hosted/paid larger runners, no untrusted
+  interpolation (matrix values are passed through `env:`).
 - The baseline seven-job `.github/workflows/ci.yml` and four-job
   `.github/workflows/windows.yml` are preserved unchanged.
 
@@ -578,15 +583,19 @@ and artifact names/sizes/SHA-256 computed from `dist/macos`.
 
 ### Independent artifact verification job
 
-`macos-verify-artifacts` (`needs: macos-package`) runs `actions/checkout` and
-downloads raw artifacts matching `sigilnest-macos-<arch>-*` into `dist/macos`
-with `actions/download-artifact` (`merge-multiple: false`). It:
+`macos-verify-artifacts` (`needs: macos-package`) runs `actions/checkout`,
+lists the run's artifacts through the read-only artifacts API
+(`gh api repos/<repo>/actions/runs/<run>/artifacts` with `GH_TOKEN`), and
+downloads the arch's `SigilNest-*-macos-<arch>.dmg`, `.zip` and
+`-SHA256SUMS.txt` file-backed artifacts via
+`gh api repos/<repo>/actions/artifacts/<id>/zip` (which returns the raw file
+for file-backed artifacts; up to three attempts per file) into `dist/macos`.
+It:
 
-- Locates `.dmg`, `.zip`, and `-SHA256SUMS.txt` under `dist/macos` (the
-  verification supports both separate-directory and flat layouts; hosted-run
-  observation will confirm layout), checks SHA-256 entries with
-  `shasum -a 256 -c`-equivalent logic, and asserts both `.dmg` and `.zip`
-  exist.
+- Locates `.dmg`, `.zip`, and `-SHA256SUMS.txt` under `dist/macos` (supports
+  separate-directory and flat layouts), checks SHA-256 entries with
+  `shasum -a 256 -c`-equivalent logic, and asserts exactly one of each for
+  the arch exists.
 - Extracts the ZIP with `ditto -x -k` into a temporary directory, runs
   `verify-bundle.sh` and `verify-signature.sh` on the extracted app.
 - Runs `verify-dmg.sh` on the downloaded DMG into a temporary payload copy.
@@ -691,33 +700,38 @@ before sharing.
 
 ## Observed CI results
 
-<!-- M4.4.3-CI-RESULTS: no hosted M4.4.3 run has been observed yet. The lead
-     must fill in actual run ID/URL, per-job results, artifact sizes, and
-     SHA-256 checksums, and replace the placeholder rows below. Do not claim
-     Native CI verified before the hosted run exists. -->
-
-**Pending hosted run.** No M4.4.3 hosted workflow results (run ID, job
-outcomes, artifact sizes, checksums) are recorded yet.
+**Observed results (see `docs/CI.md#m443-ci-results` for the full table).**
+Final functional commit `30a399192d5b7220b3b3955e896aa53097de6c64`; code and
+scripts are byte-identical to `3f7fa81732b6405e950e2a430d20504e9b72ceea`
+which carries the full both-architecture hosted results.
 
 | Workflow / job | macOS arm64 result | macOS x86_64 result |
 | --- | --- | --- |
-| `macOS Distribution` / `macos-<arch>-distribution` | Pending hosted run | Pending hosted run |
-| `macOS Distribution` / `macos-java-<arch>` (trusted) | Pending hosted run | Pending hosted run |
-| `macOS Distribution` / `macos-verify-<arch>` | Pending hosted run | Pending hosted run |
+| `macOS Distribution` / `macos-<arch>-distribution` | success on `30a39919` (run `52758822967`, 37 steps) | success on `3f7fa817` (run `52746004085`, ~73 min); cancelled/skipped on `30a39919` per owner instruction ("skip the Intel macOS job") |
+| `macOS Distribution` / `macos-java-<arch>` (trusted) | success on `30a39919` (run `52758822967`, Java 21) | success on `30a39919` (run `52758822967`, Java 21) |
+| `macOS Distribution` / `macos-verify-<arch>` | Implemented, not observed completing: skipped after the Intel package leg was cancelled per owner instruction; the download step was exercised locally for both arches and artifacts were independently checksum/bundle-verified | Implemented, not observed completing (same); x86_64 artifacts from run `52746004085` independently verified |
 
-| Artifact | Arch | Bytes | SHA-256 |
-| --- | --- | ---: | --- |
-| `SigilNest-<version>-macos-arm64.dmg` | arm64 | Pending hosted run | Pending hosted run |
-| `SigilNest-<version>-macos-arm64.zip` | arm64 | Pending hosted run | Pending hosted run |
-| `SigilNest-<version>-macos-arm64-SHA256SUMS.txt` | arm64 | Pending hosted run | Pending hosted run |
-| `SigilNest-<version>-macos-x86_64.dmg` | x86_64 | Pending hosted run | Pending hosted run |
-| `SigilNest-<version>-macos-x86_64.zip` | x86_64 | Pending hosted run | Pending hosted run |
-| `SigilNest-<version>-macos-x86_64-SHA256SUMS.txt` | x86_64 | Pending hosted run | Pending hosted run |
+The former `macos-verify-*` failure on `3f7fa817` (run `52746004085`) was
+`actions/download-artifact` failing on raw file-backed artifacts; `30a39919`
+replaced it with the artifacts-API download described above. The
+file-backed layout is flat: `gh api .../artifacts/<id>/zip` returns the raw
+file itself.
 
-Known pending item to confirm on the first hosted run: the exact layout
-produced by `actions/download-artifact@v7` for `archive: false` uploads (the
-verification job accepts both separate-directory and flat layouts under
-`dist/macos`; record the observed layout here once seen).
+| Artifact | Arch | Artifact ID | Bytes | SHA-256 |
+| --- | --- | ---: | ---: | --- |
+| `SigilNest-0.1.0-macos-arm64.dmg` | arm64 | `18244674527` | 15,892,769 | `8639336e45b8ecd77285ec63b4d969f306610152c5cb51a8eda84b77bb0d22b3` |
+| `SigilNest-0.1.0-macos-arm64.zip` | arm64 | `18244789177` | 13,816,837 | `f14baf4a8ddba85f4d5207d4d293e0bd0ddd8625d4f0790750f091ab2fa17707` |
+| `SigilNest-0.1.0-macos-arm64-SHA256SUMS.txt` | arm64 | `18245208360` | 196 | (checksum list) |
+| `SigilNest-0.1.0-macos-x86_64.dmg` | x86_64 | `18243184888` | 17,329,839 | `af21df9bff84cbe470776299ef41372a970ef1d3aca9fbd53a264d44e94cc4a5` |
+| `SigilNest-0.1.0-macos-x86_64.zip` | x86_64 | `18243023439` | 15,007,988 | `0f513f9760097139822032976d2159560e97747ff6ae50156d20845639292f09` |
+| `SigilNest-0.1.0-macos-x86_64-SHA256SUMS.txt` | x86_64 | `18244640044` | 198 | (checksum list) |
+
+arm64 artifacts are from run `52758822967` (commit `30a39919`); x86_64
+artifacts are from run `52746004085` (commit `3f7fa817`, identical code and
+scripts). All were downloaded via the artifact API, matched API byte sizes,
+passed `shasum -a 256 -c`, and their ZIPs extracted to complete
+`SigilNest.app` bundles (Mach-O arm64/x86_64, Info.plist, icon, LICENSE,
+THIRD-PARTY.md, `_CodeSignature`).
 
 ## Security boundaries
 
@@ -755,7 +769,7 @@ verification job accepts both separate-directory and flat layouts under
 | `-XstartOnFirstThread` duplicated/missing | Rune self-test/fixture diagnostics; ensure LWJGL 3 present only on osx and flag injected once; legacy LWJGL 2 must not receive it |
 | GUI startup `[SKIP]` | Explicit window-server/session unavailable message on headless runner only; any other early exit/panic is a failure. Physical window content is deferred to M4.4.5 |
 | DMG mount/detach error | A stale mount or busy volume; verify the script only detaches its own mountpoint and cleanup ran; never detach unrelated volumes manually |
-| Artifact verification download layout issue | `actions/download-artifact` raw layout; locate files under `dist/macos` and record observed layout in the placeholder section above |
+| Artifact verification download failure | `actions/download-artifact` failed for raw `archive: false` file-backed artifacts (`Artifact download failed after 5 retries`); `30a39919` uses `gh api .../artifacts/<id>/zip` with `actions: read` instead. A file-backed artifact's API zip endpoint returns the raw file itself |
 | Script syntax/paths | Run `bash -n scripts/macos/*.sh`, `--help`, and ShellCheck locally; scripts must remain `/bin/bash` 3.2 compatible |
 
 ## What is NOT done in M4.4.3

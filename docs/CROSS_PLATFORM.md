@@ -15,8 +15,8 @@ results are pending (see [docs/MACOS-PACKAGING.md](MACOS-PACKAGING.md)).
 | --- | --- | --- |
 | Linux x86_64 | `x86_64-unknown-linux-gnu` | Primary; locally native verified and CI verified |
 | Windows x86_64 | `x86_64-pc-windows-msvc` | Primary; baseline and Windows Distribution CI verified |
-| macOS Apple Silicon | `aarch64-apple-darwin` | Primary; baseline CI verified; M4.4.3 distribution pending hosted run; physical execution pending |
-| macOS Intel | `x86_64-apple-darwin` | Primary; baseline CI verified; M4.4.3 distribution pending hosted run; physical execution pending |
+| macOS Apple Silicon | `aarch64-apple-darwin` | Primary; baseline CI verified; M4.4.3 arm64 distribution + Java + Keychain CI verified (`30a39919`); physical execution pending (M4.4.5) |
+| macOS Intel | `x86_64-apple-darwin` | Primary; baseline CI verified; M4.4.3 x86_64 distribution + Java + Keychain CI verified on code-identical `3f7fa817` (Intel packaging job skipped on final workflow-only commit `30a39919` per owner instruction); physical execution pending (M4.4.5) |
 | Linux ARM64 | `aarch64-unknown-linux-gnu` | Secondary; CI verified |
 | Windows ARM64 | `aarch64-pc-windows-msvc` | Secondary; baseline and Windows Distribution CI verified |
 
@@ -433,32 +433,36 @@ signing details: [docs/MACOS-SIGNING.md](MACOS-SIGNING.md).
 ### macOS status matrix (M4.4.3)
 
 Statuses use the vocabulary defined in [docs/MACOS.md](MACOS.md).
-`Pending hosted run` means the script/workflow exists but no GitHub-hosted
-macOS result has been observed yet; physical items are deferred to M4.4.5.
-
-<!-- M4.4.3-CI-RESULTS: fill with observed run ID(s), job results, artifact
-     sizes, and SHA-256 values after the hosted macOS run. Replace "Pending
-     hosted run" cells with Native CI verified or actual failures. -->
+Observed hosted results are recorded in
+[docs/CI.md](CI.md#m443-ci-results). Final functional commit `30a39919`
+(changes only the macOS workflow's downstream verification download step
+relative to `3f7fa817`); arm64 jobs were observed on `30a39919`, x86_64
+distribution/jobs on the code-identical `3f7fa817` (run `52746004085`).
+On `30a39919` the Intel `macos-x86_64-distribution` job was cancelled/skipped
+per owner instruction ("skip the Intel macOS job"), so the downstream
+`macos-verify-*` job was not observed completing; both artifact sets were
+downloaded and checksum/contents-verified independently. Physical items
+remain deferred to M4.4.5.
 
 | Area | macOS ARM64 (`aarch64-apple-darwin`) | macOS x86_64 (`x86_64-apple-darwin`) |
 | --- | --- | --- |
-| Baseline seven-job CI | Native CI verified (prior M4.4.1/M4.4.2 runs); M4.4.3 pending hosted run | Native CI verified (prior runs); M4.4.3 pending hosted run |
-| Compilation/linking + Rust/CLI tests + Rune self-tests | Implemented, unverified (pending hosted run) | Implemented, unverified (pending hosted run) |
-| Bundle build (`build-app.sh`) and unsigned/signed `verify-bundle.sh` | Implemented, unverified (pending hosted run) | Implemented, unverified (pending hosted run) |
-| Ad-hoc signing + `verify-signature.sh` (expected `spctl` rejection) | Implemented, unverified (pending hosted run) | Implemented, unverified (pending hosted run) |
-| ZIP build + `test-zip-relocation.sh` | Implemented, unverified (pending hosted run) | Implemented, unverified (pending hosted run) |
-| DMG build + `verify-dmg.sh` (read-only mount, own-mountpoint detach) | Implemented, unverified (pending hosted run) | Implemented, unverified (pending hosted run) |
-| `test-lifecycle.sh` (install/upgrade/reinstall/removal/security regressions) | Implemented, unverified (pending hosted run) | Implemented, unverified (pending hosted run) |
-| `test-gui-startup.sh` bounded GUI launch | Implemented, unverified (pending hosted run; environment-dependent SKIP allowed only for explicit window-server unavailability) | Implemented, unverified (pending hosted run; same) |
-| Headless Slint visual regression (`test-visual.sh`) | Implemented, unverified (pending hosted run) | Implemented, unverified (pending hosted run) |
-| `test-arch-compat.sh` + `tests/macos_arch.rs` fake-JDK matrix | Automated fixture implemented; hosted execution pending | Automated fixture implemented; hosted execution pending |
-| Live Adoptium Java lifecycle (`macos-java`, trusted push/dispatch) | Implemented, unverified (pending hosted run; Java 8 SKIP) | Implemented, unverified (pending hosted run; mirrors 8/17/21/25) |
-| Disposable Keychain test (`test-keychain.sh`, trusted push/dispatch) | Implemented, unverified (pending hosted run) | Implemented, unverified (pending hosted run) |
-| Independent artifact verification (`macos-verify-artifacts`) | Implemented, unverified (pending hosted run) | Implemented, unverified (pending hosted run) |
-| Java discovery (`/usr/libexec/java_home`, system roots, `Contents/Home`, stub filtering) | Implemented, unverified (pending hosted run) | Implemented, unverified (pending hosted run) |
-| Managed Java process-arch compatibility / Rosetta rules | Automated fixture implemented; hosted execution pending | Automated fixture implemented; hosted execution pending |
-| Minecraft classifier selection / `-XstartOnFirstThread` / legacy diagnostic | Automated fixture implemented (`tests/macos_launch.rs` + Rune self-tests); hosted execution pending | Automated fixture implemented; hosted execution pending |
-| Native window default + macOS-mode shortcuts | Implemented, unverified (headless fixture exists; physical deferred to M4.4.5) | Implemented, unverified (headless fixture exists; physical deferred to M4.4.5) |
+| Baseline seven-job CI | Native CI verified (baseline CI run `52746004086`, `3f7fa817`, and `52736876623`, `fcc92c55`) | Native CI verified (same runs, `macos-x86_64`) |
+| Compilation/linking + Rust/CLI tests + Rune self-tests | Native CI verified (`30a39919`: 143 tests, 296 Rune checks) | Native CI verified (`3f7fa817`, identical code: 143 tests, 296 Rune checks) |
+| Bundle build (`build-app.sh`) and unsigned/signed `verify-bundle.sh` | Native CI verified (45 PASS / 0 FAIL each) | Native CI verified (45 PASS / 0 FAIL each) |
+| Ad-hoc signing + `verify-signature.sh` (expected `spctl` rejection) | Native CI verified (8 PASS / 3 INFO; `Signature=adhoc`, `spctl=rejected` informational) | Native CI verified (same) |
+| ZIP build + `test-zip-relocation.sh` | Native CI verified (24 PASS / 1 SKIP) | Native CI verified (24 PASS / 1 SKIP) |
+| DMG build + `verify-dmg.sh` (read-only mount, own-mountpoint detach) | Native CI verified (13 PASS / 1 SKIP: `diskutil` read-only status not reported) | Native CI verified (13 PASS / 1 SKIP) |
+| `test-lifecycle.sh` (install/upgrade/reinstall/removal/security regressions) | Native CI verified (60 PASS / 0 FAIL) | Native CI verified (60 PASS / 0 FAIL) |
+| `test-gui-startup.sh` bounded GUI launch | Native CI verified (9 PASS / 0 FAIL; exact-PID cleanup) | Native CI verified (9 PASS / 0 FAIL) |
+| Headless Slint visual regression (`test-visual.sh`) | Native CI verified (53 PASS / 0 FAIL) | Native CI verified (53 PASS / 0 FAIL) |
+| `test-arch-compat.sh` + `tests/macos_arch.rs` fake-JDK matrix | Native CI verified (18 PASS / 2 SKIP: no Rosetta host; explicit `--java` mismatch only reported as a token) | Native CI verified (18 PASS / 2 SKIP) |
+| Live Adoptium Java lifecycle (`macos-java`, trusted push/dispatch) | Native CI verified for Java 21 (`30a39919`); `--extended` majors not executed in CI | Native CI verified for Java 21 (`30a39919`); `--extended` majors not executed in CI |
+| Disposable Keychain test (`test-keychain.sh`, trusted push/dispatch) | Native CI verified (42 PASS / 0 FAIL, `30a39919`) | Native CI verified (42 PASS / 0 FAIL, `3f7fa817`, identical script) |
+| Independent artifact verification (`macos-verify-artifacts`) | Implemented, not observed completing (skipped after owner-directed Intel cancel); download step exercised locally and artifacts independently verified | Implemented, not observed completing (same); x86_64 artifacts from `52746004085` independently verified |
+| Java discovery (`/usr/libexec/java_home`, system roots, `Contents/Home`, stub filtering) | Native CI verified (`test-arch-compat.sh` / `test-java-lifecycle.sh`) | Native CI verified |
+| Managed Java process-arch compatibility / Rosetta rules | Native CI verified (`tests/macos_arch.rs` 10 passing on macOS; managed mismatch needs-repair) | Native CI verified (same) |
+| Minecraft classifier selection / `-XstartOnFirstThread` / legacy diagnostic | Native CI verified (fixture tests + Rune self-tests pass on macOS; physical gameplay deferred) | Native CI verified (same; physical gameplay deferred) |
+| Native window default + macOS-mode shortcuts | Native CI verified headless (`macos-mode` shortcut/headless tests pass; native GUI process startup verified via `test-gui-startup.sh`); physical window/menu deferred to M4.4.5 | Native CI verified (same); physical window/menu deferred to M4.4.5 |
 | Live Microsoft authentication / Keychain ACL prompts | Deferred to M4.4.5 | Deferred to M4.4.5 |
 | Minecraft gameplay (vanilla + Fabric/Quilt/Forge/NeoForge) | Deferred to M4.4.5 | Deferred to M4.4.5 |
 | Retina rendering, native menu, Finder drag-install, Gatekeeper UI | Deferred to M4.4.5 | Deferred to M4.4.5 |

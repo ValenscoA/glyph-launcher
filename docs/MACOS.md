@@ -174,8 +174,9 @@ from source or wait for a future Developer ID-signed and notarized release
 - **Uninstall**: move `SigilNest.app` to the Trash. User data under
   `~/Library/Application Support/SigilNest` and caches under
   `~/Library/Caches/SigilNest` remain until removed deliberately. Upgrading
-  by replacing the app preserves user data (covered by `test-lifecycle.sh`;
-  hosted CI pending, physical Finder upgrade deferred to M4.4.5).
+  by replacing the app preserves user data (covered by `test-lifecycle.sh`
+  in hosted CI on both architectures; physical Finder upgrade deferred to
+  M4.4.5).
 
 ## Java runtime handling
 
@@ -344,24 +345,36 @@ pipeline, checksums, DMG/ZIP construction, and local test commands.
 
 ## Verification status
 
-<!-- M4.4.3-CI-RESULTS: hosted CI results are pending. Replace placeholder cells
-     with observed run IDs, artifact sizes, and checksums after the hosted run. -->
+Observed hosted results are recorded in
+[docs/CI.md](CI.md#m443-ci-results) and
+[docs/MACOS-PACKAGING.md](MACOS-PACKAGING.md#observed-ci-results). Final
+functional commit `30a39919` runs `macos-arm64-distribution`,
+`macos-java-arm64` and `macos-java-x86_64` green; the Intel
+`macos-x86_64-distribution` job passed on the code-identical commit
+`3f7fa817` (run `52746004085`, ~73 min) and was cancelled/skipped on
+`30a39919` per owner instruction ("skip the Intel macOS job"). The downstream
+`macos-verify-*` job was not observed completing (skipped after the Intel
+packaging leg was cancelled); both artifact sets were downloaded and
+checksum/contents-verified independently instead. Physical Retina, native
+menu, Gatekeeper UI, Keychain ACL prompts, live Microsoft sign-in, real
+Adoptium installs on user hardware, and Minecraft/loader gameplay remain
+deferred to M4.4.5.
 
-### Automated verification (pending hosted run)
+### Automated verification (hosted CI)
 
 | Area | macOS arm64 | macOS x86_64 |
 | --- | --- | --- |
-| Compilation, unit/CLI tests, Rune self-tests on macOS runner | Implemented, unverified (pending hosted run) | Implemented, unverified (pending hosted run) |
-| Bundle build and unsigned/signed verification | Implemented, unverified (pending hosted run) | Implemented, unverified (pending hosted run) |
-| Ad-hoc signature verification (`codesign`, expected `spctl` rejection) | Implemented, unverified (pending hosted run) | Implemented, unverified (pending hosted run) |
-| DMG build/mount/verify and ZIP relocation test | Implemented, unverified (pending hosted run) | Implemented, unverified (pending hosted run) |
-| Install/upgrade/reinstall/removal lifecycle and security regressions | Implemented, unverified (pending hosted run) | Implemented, unverified (pending hosted run) |
-| Bounded GUI startup probe | Implemented, unverified (pending hosted run) | Implemented, unverified (pending hosted run) |
-| Headless Slint visual regression | Implemented, unverified (pending hosted run) | Implemented, unverified (pending hosted run) |
-| Architecture compatibility matrix (fake JDKs, Rosetta detection) | Implemented, unverified (pending hosted run) | Implemented, unverified (pending hosted run) |
-| Live Adoptium Java lifecycle (21 default; extended 17/21/25 on arm64 with Java 8 absent/SKIP, 8/17/21/25 on x86_64) | Implemented, unverified (pending hosted run; trusted push/dispatch only) | Implemented, unverified (pending hosted run; trusted push/dispatch only) |
-| Disposable Keychain roundtrip (`sigilnest-ci-<nonce>`) | Implemented, unverified (pending hosted run; trusted push/dispatch only) | Implemented, unverified (pending hosted run; trusted push/dispatch only) |
-| Independent artifact download/verification job | Implemented, unverified (pending hosted run) | Implemented, unverified (pending hosted run) |
+| Compilation, unit/CLI tests, Rune self-tests on macOS runner | Native CI verified (`30a39919`): 80 unit + 20 auth + 30 CLI + 10 `macos_arch` + 3 `macos_launch` = 143 passed, 296 Rune checks | Native CI verified (`3f7fa817`, identical code): same 143 tests, 296 Rune checks |
+| Bundle build and unsigned/signed verification | Native CI verified: 45 PASS / 0 FAIL each | Native CI verified: 45 PASS / 0 FAIL each |
+| Ad-hoc signature verification (`codesign`, expected `spctl` rejection) | Native CI verified: 8 PASS / 0 FAIL / 3 INFO, `Signature=adhoc`, `spctl=rejected` informational | Native CI verified: same counts, `Signature=adhoc` |
+| DMG build/mount/verify and ZIP relocation test | Native CI verified: ZIP 24 PASS / 1 SKIP, DMG 13 PASS / 1 SKIP (`diskutil` read-only status not reported) | Native CI verified: same counts |
+| Install/upgrade/reinstall/removal lifecycle and security regressions | Native CI verified: 60 PASS / 0 FAIL | Native CI verified: 60 PASS / 0 FAIL |
+| Bounded GUI startup probe | Native CI verified: 9 PASS / 0 FAIL (exact-PID cleanup) | Native CI verified: 9 PASS / 0 FAIL |
+| Headless Slint visual regression | Native CI verified: 53 PASS / 0 FAIL | Native CI verified: 53 PASS / 0 FAIL |
+| Architecture compatibility matrix (fake JDKs, Rosetta detection) | Native CI verified: 18 PASS / 0 FAIL / 2 SKIP (no Rosetta host; explicit `--java` mismatch only reported as a token) | Native CI verified: same counts |
+| Live Adoptium Java lifecycle (21 default; extended 17/21/25 on arm64 with Java 8 absent/SKIP, 8/17/21/25 on x86_64) | Native CI verified for default Java 21 (`30a39919`); `--extended` majors not executed in CI | Native CI verified for default Java 21 (`30a39919`); `--extended` majors not executed in CI |
+| Disposable Keychain roundtrip (`sigilnest-ci-<nonce>`) | Native CI verified: 42 PASS / 0 FAIL (`30a39919`, trusted push) | Native CI verified: 42 PASS / 0 FAIL (`3f7fa817`, identical script) |
+| Independent artifact download/verification job | Implemented, not observed completing in hosted CI: skipped after the Intel packaging leg was cancelled; download step exercised locally for both arches, artifacts independently checksum/bundle-verified | Implemented, not observed completing in hosted CI (same); x86_64 artifacts from `52746004085` independently verified |
 
 ### Automated fixture coverage (local/CI, not physical-device proof)
 

@@ -1,11 +1,13 @@
 # M4.4.3 macOS integration and distribution audit
 
-Status: **independent QA/security/lifecycle review of the working tree
-(implementation complete for the reviewed scope; hosted macOS CI and physical
-Mac verification are pending)**. No Critical or High findings were identified
-in the reviewed scope. Two Low findings (documentation/recovery hardening and
-one build-script defense-in-depth gap) and several informational items are
-recorded below; hosted CI must still confirm the real macOS toolchain paths.
+Status: **independent QA/security/lifecycle review of the working tree,
+updated after hosted macOS CI (implementation complete; hosted CI verified on
+macOS arm64 `30a39919` and on code-identical `3f7fa817` for x86_64; physical
+Mac verification deferred to M4.4.5)**. No Critical or High findings were
+identified in the reviewed scope. Two Low findings (documentation/recovery
+hardening and one build-script defense-in-depth gap) and several informational
+items are recorded below. The lead's post-CI disposition of follow-ups and
+observed hosted results are recorded at the end of this report.
 
 macOS remains **experimental** until physical-device testing in M4.4.5. This
 report records only what was reviewed or observed locally; Linux cannot
@@ -237,7 +239,16 @@ Slint/winit startup, real `lsappinfo` registration output, and real
 headless-runner behavior (if the runner lacks WindowServer, expect the
 documented SKIP only when explicit environment text is emitted).
 
-## Unverified scenarios (pending hosted CI / physical device)
+## Unverified locally (resolved by hosted CI where noted) / physical device
+
+Update after the hosted run: the first two bullets below (hosted macOS
+arm64/x86_64 builds/tests and real execution of the bundle/packaging scripts
+with Mach-O/plist/codesign/ditto/hdiutil/otool/lipo) were confirmed by hosted
+macOS CI on both architectures — arm64 on `30a39919` (run `52758822967`) and
+x86_64 on code-identical `3f7fa817` (run `52746004085`); see "Observed hosted
+results relevant to audit items" below. Remaining items are physical-device
+checks deferred to M4.4.5 or explicitly not executed (`macos-verify-*` hosted
+completion, `--extended` Java majors).
 
 - Hosted macOS arm64 and x86_64 builds/tests: `cargo fmt`, Clippy, Rust/CLI
   tests (including `tests/macos_arch.rs`, `tests/macos_launch.rs`), Rune
@@ -300,8 +311,9 @@ documented SKIP only when explicit environment text is emitted).
   `lsappinfo`, physical UI deferred). Cmd+Q/Cmd+W both close the Slint window;
   worker/child shutdown while busy is not physically verified.
 - **Headless visual QA.** Headless software captures cannot prove Retina
-  rendering, native macOS fonts, or native window chrome; `test-visual.sh` is
-  unrun locally pending hosted CI.
+  rendering, native macOS fonts, or native window chrome; `test-visual.sh`
+  ran green in hosted CI (53 PASS) on both architectures, but the rendered
+  images remain headless software-rendered.
 - **Network-dependent tests.** `test-java-lifecycle.sh` depends on live
   Adoptium metadata/downloads in trusted contexts; failures/SKIPs on arm64
   Java 8 are expected as documented.
@@ -353,18 +365,55 @@ a clean user account and no Gatekeeper/SIP/security-setting changes:
 - [ ] No leftover temp keychains, mounted DMGs, temp directories, or helper
   processes; reports contain no raw `$HOME` or secrets.
 
-## Lead follow-ups after hosted CI
+## Lead follow-ups after hosted CI (resolved after the hosted run)
 
-1. Fill the `M4.4.3-CI-RESULTS` placeholders in `docs/CI.md` and
-   `docs/MACOS.md`/`docs/TESTING-MACOS.md` with the observed run ID, job
-   outcomes, artifact sizes and SHA-256 values; do not mark macOS CI verified
-   before the run is observed.
-2. Confirm `macos-26` / `macos-26-intel` runner availability and the
-   `upload-artifact`/`download-artifact` layout in the actual run; adjust
-   `F-11` if needed.
-3. Have the documentation owner remove the stale "when it has landed" phrase
-   (`F-01`) and optionally add the Keychain recovery note (`F-03`).
-4. Have the build-script owner decide whether to add the `inspect-architecture`
-   check to `build-zip.sh` (`F-02`) and clean the ShellCheck warnings (`F-05`).
-5. Re-run the independent audit pass after hosted results land, update finding
-   statuses, and keep physical M4.4.5 items separate from CI automation.
+1. **Done:** the `M4.4.3-CI-RESULTS` placeholders were replaced with observed
+   run IDs, per-job outcomes, artifact IDs, byte sizes and SHA-256 values in
+   `docs/CI.md`, `docs/MACOS.md`, `docs/MACOS-PACKAGING.md`,
+   `docs/CROSS_PLATFORM.md`, `README.md`, `ROADMAP.md` and `AGENTS.md`.
+2. **Done (with finding):** `macos-26` / `macos-26-intel` runners were
+   available and ran natively. `actions/download-artifact@v7.0.0` failed on
+   hosted runners for `archive: false` raw file-backed artifacts
+   (`Unable to download and extract artifact: Artifact download failed after
+   5 retries`); commit `30a39919` downloads them through the read-only
+   artifacts API (`actions: read`; `/artifacts/<id>/zip` returns the raw file
+   for file-backed artifacts). The fixed `macos-verify-*` job was not observed
+   completing in hosted CI because the Intel packaging leg was cancelled per
+   owner instruction ("skip the Intel macOS job"); the download step was
+   executed locally for both architectures and both artifact sets were
+   downloaded and checksum/bundle-verified independently.
+3. **Done:** stale "when it has landed" wording was removed in the final
+   documentation update; the Keychain `test-keychain.sh` native Keyring
+   phases now keep the real `HOME` (a synthetic `HOME` produced
+   `errSecNoDefaultKeychain`); docs/AUTHENTICATION.md records the disposable
+   Keychain behavior.
+4. **Done:** ShellCheck warnings in `scripts/macos/*.sh` were cleaned (zero
+   warnings at `-S warning`). `build-zip.sh` defense-in-depth architecture
+   check (`F-02`) was reviewed as already mitigated by the pipeline order and
+   left as documented, non-blocking.
+5. **Partially done:** hosted CI results were reconciled into this report;
+   a second independent audit pass on physical macOS behavior remains
+   deferred to M4.4.5 (no physical device was available in this milestone).
+
+### Observed hosted results relevant to audit items
+
+- macOS arm64 (run `52758822967`, commit `30a39919`) and macOS x86_64 (run
+  `52746004085`, commit `3f7fa817`, identical code/scripts): 143 tests
+  (80 unit, 20 authentication, 30 CLI, 10 `macos_arch`, 3 `macos_launch`),
+  296 Rune self-test checks, bundle verify 45/45 unsigned and signed,
+  signature verify 8 PASS / 3 INFO (`Signature=adhoc`, informational
+  `spctl=rejected`, no entitlements), ZIP relocation 24 PASS / 1 SKIP, DMG
+  13 PASS / 1 SKIP, lifecycle 60 PASS / 0 FAIL, bounded GUI startup 9 PASS /
+  0 FAIL, arch-compat 18 PASS / 2 SKIP, disposable Keychain 42 PASS / 0 FAIL,
+  native smoke 28 PASS / 1 SKIP, visual regression 53 PASS / 0 FAIL.
+- Independently downloaded artifacts matched API sizes and SHA-256SUMS; ZIPs
+  extracted to complete `SigilNest.app` bundles (Mach-O arm64 / x86_64,
+  `0755`, Info.plist `com.sigilnest.launcher`/`0.1.0`/`LSMinimumSystemVersion
+  11.0`, icon, LICENSE, THIRD-PARTY.md, `_CodeSignature`) with no user data
+  or secrets. Exact artifact IDs/sizes/hashes are in
+  `docs/CI.md#m443-ci-results`.
+- Intel `macos-x86_64-distribution` was cancelled/skipped on the final
+  workflow-only commit `30a39919` per owner instruction; the downstream
+  `macos-verify-*` job was therefore not observed completing (see item 2).
+  Physical Retina/window/menu/Gatekeeper/Keychain ACL/live sign-in/real
+  Adoptium/Minecraft-gameplay/Rosetta checks remain deferred to M4.4.5.
