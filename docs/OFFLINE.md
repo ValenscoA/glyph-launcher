@@ -137,7 +137,9 @@ username and UUID, sets the offline placeholder access token `"0"`, offline
 user type `"offline"`, session `"-"`, empty XUID/client id, and never reads
 the keyring or refreshes credentials. A missing keyring entry therefore does
 not block explicit offline play for an already verified cached profile. No
-tokens or credentials are written into `accounts.json`.
+tokens or credentials are written into `accounts.json`. Microsoft account
+records remain schema 2 with non-secret `client_id`; offline local accounts
+keep `client_id: ""` and remain keyring-free.
 
 ## Launch mode selection and confirmation rules
 
@@ -174,15 +176,18 @@ Defense in depth:
    enabled; network access is disabled`.
 2. Rune workflow guards provide actionable errors before transport:
    manifest/version refreshes, remote fetch wrapper, downloads, managed Java
-   install/repair, loader list/install/repair, Microsoft login, authentication
-   and avatar caching. Cached metadata and local discovery remain available.
+   install/repair, loader list/install/repair, Microsoft login, `accounts
+   refresh`, `accounts reauthenticate`, authentication and avatar caching.
+   Cached metadata and local discovery remain available.
 3. CLI entry (`commands::run`) and GUI dispatch synchronize the native policy
    from the current data directory; unreadable/invalid config is treated as
    offline-safe (`true`) so an unknown offline setting cannot reach the
    network.
 4. `accounts::cache_account_avatars` skips local accounts and network calls
-   when offline; already cached avatars remain available. Login is refused
-   while offline mode is active.
+   when offline; already cached avatars remain available. Microsoft login,
+   `accounts refresh`, `accounts reauthenticate`, and device-code/network auth
+   operations are refused while offline mode is active; cached offline play
+   and local offline accounts remain available.
 
 Scope limitation: this blocks SigilNest-launched launcher network operations.
 Minecraft itself, mods, and third-party Forge/NeoForge processors are separate
@@ -223,15 +228,20 @@ Processors remain explicitly unsandboxed as documented for M4.2.
 
 CLI:
 
-- `accounts list`, `accounts info <account>`, `accounts select <account>`,
-  `accounts add-offline <username>`, `accounts rename <account>
+- `accounts list`, `accounts info <account>`, `accounts status`, `accounts
+  refresh <account>`, `accounts reauthenticate <account>`, `accounts select
+  <account>`, `accounts add-offline <username>`, `accounts rename <account>
   <new-username>`, `accounts remove <account>`, `logout [account] [--all]`.
+  `login`, `accounts refresh`, and `accounts reauthenticate` are refused while
+  `offline_mode=true`.
 - `plan <instance> --offline`, `launch <instance> [--dry-run] --offline`.
 - `instance offline-ready <instance> [--quick] [--java P]` (exit 1 when not
   ready), `instance prepare-offline <instance> [--java P]`.
 - `config set offline_mode true|false`; config show/init include the field.
-- `accounts list`/`info` show account type, status, offline eligibility/reason,
-  and ownership without tokens.
+- `accounts list`/`info`/`status` show account type, status, offline
+  eligibility/reason, ownership, `needs_reauth`, and readiness without tokens;
+  `accounts status` also reports effective Microsoft application ID and source
+  (public, non-secret).
 
 GUI (Slint 1.19.1, preserving the M3.2 visual system and original artwork):
 
@@ -239,14 +249,19 @@ GUI (Slint 1.19.1, preserving the M3.2 visual system and original artwork):
   prefix/indicator; account menu lists mixed Microsoft/offline accounts and
   adds offline accounts.
 - Settings → General has the persistent Offline mode toggle; Settings →
-  Accounts shows account type/ownership/offline status, Add Offline Account,
-  Rename and Remove (offline), and Microsoft Add Account/Sign Out.
+  Accounts shows account type/ownership/offline status/`needs_reauth`, Add
+  Microsoft Account, Add Offline Account, Switch, Reauthenticate (Sign In Again
+  when needed), Refresh, Remove / Sign Out, and offline Rename/Remove; Microsoft
+  Add Account/Refresh/Reauthenticate are refused while offline mode is active.
+  Settings → Advanced holds the optional Microsoft client ID override and
+  Reset to Default.
 - Add/Rename Offline Account dialog validates through Rune (error appears in
   status/log; dialog closes on submit); no local credential or keyring write.
 - Launch Options and instance context menu expose Play Offline / Launch Offline;
   Launch Options exposes Check Offline and Prepare Offline with progress,
   cancellation, and a readiness report dialog. Temporary auth outage offers a
-  modal confirmation before offline launch.
+  modal confirmation before offline launch; revoked/needs_reauth/
+  entitlement-failed accounts never silently downgrade.
 
 ## Verification and limitations
 
@@ -403,9 +418,11 @@ environment/compositor limitation, not a SigilNest launch-argument failure.
 
 Remaining unverified/blocked after M4.3.1:
 
-- Live Microsoft authentication and real authenticated Minecraft startup
-  remain M2-gated manual checks (no live credentials were used); offline tests
-  use local fixtures, mock auth servers, and local offline accounts.
+- Live Microsoft authentication with the bundled official public client ID and
+  real authenticated Minecraft startup remain owner-controlled manual checks
+  (`docs/AUTHENTICATION.md` checklist A–F; no live credentials were used);
+  offline tests use local fixtures, mock auth servers, and local offline
+  accounts.
 - Windows/macOS managed Java/loader offline paths and real OS keyring migration
   remain unverified (Linux x86_64 fixture/target only).
 - Minecraft's own online-mode server rejection and Realms behavior were not

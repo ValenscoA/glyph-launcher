@@ -9,6 +9,15 @@ installer/portable packaging and native Windows validation. Both are
 validation/build/development-artifact CI only; neither creates releases, tags,
 certificates, or publishes to a store.
 
+M2.1 adds a release-default authentication verification step to every platform
+job: the release binary runs `accounts status` in a fresh temporary data
+directory with client-ID/debug-hook environment variables cleared and must
+print the bundled official application ID (`5754860b-7eec-470b-9c2f-87a49f5e1160`)
+and source `bundled`. It uses no network, secrets, login, or keyring access.
+`tests/authentication.rs` runs cross-platform through `cargo test --locked` on
+all six platform jobs; the MSRV job compiles it with
+`cargo check --locked --all-targets` (compile-only).
+
 ## Windows Distribution workflow (M4.4.2)
 
 `.github/workflows/windows.yml` triggers on `push` to `main`, `pull_request`
@@ -92,22 +101,33 @@ link/release build.
    the corresponding runtime libraries are required to run the binary.
 6. `cargo fmt --check`.
 7. `cargo clippy --locked --all-targets -- -D warnings`.
-8. `cargo test --locked` (Rust unit and CLI integration tests; fixtures only,
-   no external network).
+8. `cargo test --locked` (Rust unit and CLI integration tests including
+   `tests/authentication.rs`; fixtures only, no external network).
 9. `cargo run --locked -- --data-dir .ci-selftest self-test`.
 10. `cargo build --locked` (debug).
 11. `cargo build --locked --release`.
-12. Native smoke test:
+12. Release-default authentication verification (M2.1): run
+    `target/release/sigilnest --data-dir <fresh temp dir> accounts status`
+    (Windows: `target\release\sigilnest.exe`) with
+    `SIGILNEST_MICROSOFT_CLIENT_ID`, `GLYPH_MICROSOFT_CLIENT_ID`,
+    `SIGILNEST_AUTH_TEST_BASE_URL`, `GLYPH_AUTH_TEST_BASE_URL`,
+    `SIGILNEST_KEYRING_TEST_DIR`, `GLYPH_KEYRING_TEST_DIR`,
+    `SIGILNEST_DATA_DIR`, and `GLYPH_DATA_DIR` unset. Assert exit 0, exact
+    first two output lines
+    `Microsoft application ID: 5754860b-7eec-470b-9c2f-87a49f5e1160` and
+    `Microsoft application ID source: bundled`, and no token-like fields.
+    No network, secrets, login, or keyring availability call.
+13. Native smoke test:
     - Linux/macOS: `bash scripts/test-native-linux.sh target/release/sigilnest`
       or `scripts/test-native-macos.sh`.
     - Windows: `.\scripts\test-native-windows.ps1 -Binary .\target\release\sigilnest.exe`.
-13. Package the CI artifact with
+14. Package the CI artifact with
     `scripts/package-ci-artifact.sh` (Unix) or
     `scripts/package-ci-artifact.ps1` (Windows).
-14. Upload the prebuilt archive as an artifact with `archive: false`
+15. Upload the prebuilt archive as an artifact with `archive: false`
     (so Unix executable permissions remain inside the `.tar.gz` instead of
     being lost in GitHub's automatic zip), retention 14 days.
-15. Append a concise job summary to `GITHUB_STEP_SUMMARY` (also on failure).
+16. Append a concise job summary to `GITHUB_STEP_SUMMARY` (also on failure).
 
 `Cargo.lock` is always used with `--locked`; CI never updates the lockfile.
 Normal CI uses local fixtures/self-tests and never downloads Minecraft,
@@ -144,7 +164,11 @@ a verified tag commit and update this table; do not invent a SHA.
 - Workflow runs do not contain untrusted PR title/body/branch interpolation
   in shell steps. Matrix values and runner metadata are static/trusted.
 - CI does not run live Microsoft authentication, downloaders, loaders, or
-  real game files. Fixtures use mock tokens/keyring test directories.
+  real game files. Fixtures use mock tokens/keyring test directories. The
+  M2.1 release-default `accounts status` verification uses a fresh temp data
+  directory and cleared environment, contacts no network, reads no secrets or
+  keyring entries, and prints only the public bundled application ID/source
+  and readiness summary.
 - Artifacts include only the binary, `LICENSE`, `THIRD-PARTY.md`, the relevant
   testing guide, `build-info.txt` (commit/target/toolchain), and
   `SHA256SUMS`. They do not include user data, Minecraft files/assets, Java
@@ -211,6 +235,21 @@ Validated locally on Linux:
 - Local cross-target `cargo check` attempts for Windows/macOS were blocked by
   missing target C/SDK headers/toolchains (not claimed as compile-only success).
 
+
+### M2.1 local validation status (observed)
+
+- M2.1 is implemented. Observed local test counts: 264 Rune self-test checks,
+  63 Rust unit tests, 20 authentication integration tests, and 31 CLI
+  integration tests.
+- Local gates passed: `cargo fmt --check`, `cargo clippy --locked --all-targets
+  -- -D warnings`, `cargo test --locked`, `cargo check --locked --release`,
+  `cargo build --locked`, `cargo build --locked --release`, `sigilnest
+  self-test`, `cargo +1.95.0 check --locked --all-targets`, Linux native smoke
+  (26 pass / 1 optional GUI skip), actionlint v1.7.12 + ShellCheck 0.10.0 on
+  both workflows and `scripts/*.sh`, PowerShell 7.4.6 parser on the new CI
+  pwsh step, and `git diff --check`.
+- Hosted M2.1 CI has not been observed yet; record run IDs/outcomes only after
+  the owner/lead dispatches and observes the workflow.
 
 ## First hosted CI run findings and fixes (run 52318337683)
 
@@ -368,6 +407,13 @@ repair push): trim the manifest string before XML parsing in
 `[xml]$manifestXml = $manifest`) and rerun the Windows Distribution workflow;
 then verify the installer/portable artifacts and checksums.
 
+## M2.1 CI results
+
+M2.1 hosted CI remains pending until the lead/owner dispatches and observes
+the feature branch. Record the run ID/commit, all six platform job outcomes,
+MSRV result, release-default authentication step outcome, artifact
+upload/verification, and native smoke counts here only after observation.
+
 ## Owner commands
 
 Push the local commits (after reviewing the diff):
@@ -435,6 +481,11 @@ gh workflow run ci.yml --ref main
 ```
 
 For a manual dispatch on a topic branch, use `--ref <branch>` and merge only
-after reviewing results. The owner should return the `gh run view --log-failed`
-output (redact any accidental personal path) and the native smoke report file
-for failures.
+after reviewing results. For the M2.1 feature branch:
+
+```bash
+gh workflow run ci.yml --ref feature/m2.1-authentication
+```
+
+The owner should return the `gh run view --log-failed` output (redact any
+accidental personal path) and the native smoke report file for failures.
