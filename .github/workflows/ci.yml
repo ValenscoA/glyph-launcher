@@ -151,6 +151,66 @@ jobs:
         shell: bash
         run: cargo build --locked --release
 
+      - name: Verify release-default authentication configuration (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          data_dir="$(mktemp -d "${RUNNER_TEMP}/sigilnest-release-default.XXXXXX")"
+          trap 'rm -rf "$data_dir"' EXIT
+          output="$(
+            env -u SIGILNEST_MICROSOFT_CLIENT_ID -u GLYPH_MICROSOFT_CLIENT_ID \
+                -u SIGILNEST_AUTH_TEST_BASE_URL -u GLYPH_AUTH_TEST_BASE_URL \
+                -u SIGILNEST_KEYRING_TEST_DIR -u GLYPH_KEYRING_TEST_DIR \
+                -u SIGILNEST_DATA_DIR -u GLYPH_DATA_DIR \
+                ./target/release/sigilnest --data-dir "$data_dir" accounts status 2>&1
+          )"
+          printf '%s\n' "$output"
+          first_line="$(printf '%s\n' "$output" | sed -n '1p')"
+          second_line="$(printf '%s\n' "$output" | sed -n '2p')"
+          test "$first_line" = "Microsoft application ID: 5754860b-7eec-470b-9c2f-87a49f5e1160"
+          test "$second_line" = "Microsoft application ID source: bundled"
+          if grep -Eiq "refresh_token|access_token|authorization:" <<<"$output"; then
+            echo "release-default accounts status exposed secret-like fields" >&2
+            exit 1
+          fi
+
+      - name: Verify release-default authentication configuration (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $dataDir = Join-Path $env:RUNNER_TEMP ("sigilnest-release-default-" + [guid]::NewGuid().ToString("N"))
+          New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
+          try {
+            foreach ($name in @(
+              "SIGILNEST_MICROSOFT_CLIENT_ID", "GLYPH_MICROSOFT_CLIENT_ID",
+              "SIGILNEST_AUTH_TEST_BASE_URL", "GLYPH_AUTH_TEST_BASE_URL",
+              "SIGILNEST_KEYRING_TEST_DIR", "GLYPH_KEYRING_TEST_DIR",
+              "SIGILNEST_DATA_DIR", "GLYPH_DATA_DIR"
+            )) {
+              Remove-Item -Path ("Env:" + $name) -ErrorAction SilentlyContinue
+            }
+            $lines = & .\target\release\sigilnest.exe --data-dir $dataDir accounts status 2>&1 | ForEach-Object { "$_" }
+            $exitCode = $LASTEXITCODE
+            $output = ($lines | Out-String)
+            Write-Output $output
+            if ($exitCode -ne 0) { throw "accounts status exited $exitCode" }
+            $firstLine = if ($lines.Count -ge 1) { "$($lines[0])".TrimEnd() } else { "" }
+            $secondLine = if ($lines.Count -ge 2) { "$($lines[1])".TrimEnd() } else { "" }
+            if ($firstLine -ne "Microsoft application ID: 5754860b-7eec-470b-9c2f-87a49f5e1160") {
+              throw "bundled official application ID not reported as first line"
+            }
+            if ($secondLine -ne "Microsoft application ID source: bundled") {
+              throw "bundled application ID source not reported as second line"
+            }
+            if ($output -match "(?i)refresh_token|access_token|authorization:") {
+              throw "accounts status exposed secret-like fields"
+            }
+          } finally {
+            Remove-Item -LiteralPath $dataDir -Recurse -Force -ErrorAction SilentlyContinue
+          }
+
       - name: Native smoke test (Unix)
         if: runner.os != 'Windows'
         shell: bash
