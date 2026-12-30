@@ -248,8 +248,12 @@ Validated locally on Linux:
   (26 pass / 1 optional GUI skip), actionlint v1.7.12 + ShellCheck 0.10.0 on
   both workflows and `scripts/*.sh`, PowerShell 7.4.6 parser on the new CI
   pwsh step, and `git diff --check`.
-- Hosted M2.1 CI has not been observed yet; record run IDs/outcomes only after
-  the owner/lead dispatches and observes the workflow.
+- Hosted M2.1 CI: run `52674369377` (commit `c9364a3`) passed Linux
+  x86_64/ARM64 and MSRV, then exposed a Windows Clippy unused-import failure
+  and macOS mock-server nonblocking-socket test failures; fixed in commit
+  `7e06b73`. Run `52676954242` (commit `7e06b73`) passed all seven jobs
+  (MSRV 1.95, Linux x86_64/ARM64, Windows x86_64/ARM64, macOS ARM64/x86_64)
+  and uploaded six artifacts.
 
 ## First hosted CI run findings and fixes (run 52318337683)
 
@@ -409,10 +413,29 @@ then verify the installer/portable artifacts and checksums.
 
 ## M2.1 CI results
 
-M2.1 hosted CI remains pending until the lead/owner dispatches and observes
-the feature branch. Record the run ID/commit, all six platform job outcomes,
-MSRV result, release-default authentication step outcome, artifact
-upload/verification, and native smoke counts here only after observation.
+M2.1 was exercised on `feature/m2.1-authentication` through
+`workflow_dispatch`.
+
+- **Run `52674369377` (commit `c9364a3`):** `msrv-1.95`, `linux-x86_64`, and
+  `linux-aarch64` passed; `windows-x86_64`/`windows-aarch64` failed Clippy
+  (`unused import: std::io::Write` in the Unix-gated keyring test helper);
+  `macos-aarch64`/`macos-x86_64` failed authentication integration tests
+  because accepted mock-server sockets inherited nonblocking mode from the
+  listener on macOS. Fixed in commit `7e06b73` (scope the Unix-only import;
+  set accepted mock sockets blocking).
+- **Run `52676954242` (commit `7e06b73`):** all seven jobs passed —
+  `msrv-1.95` (`msrv-1.95`), `linux-x86_64`, `linux-aarch64`,
+  `windows-x86_64`, `windows-aarch64`, `macos-aarch64`, and `macos-x86_64`.
+  The release-default authentication step passed on Unix and Windows
+  (`accounts status` reported the bundled official ID/source without network
+  or secrets), native smoke passed on Unix/Windows, and six artifacts were
+  uploaded.
+- **Artifact verification (run `52676954242`):** all six artifacts were
+  downloaded; every `SHA256SUMS` entry verified for Linux x86_64/ARM64,
+  Windows x86_64/ARM64, and macOS ARM64/x86_64. The Linux x86_64 artifact
+  binary run with a fresh data directory and cleared overrides reported
+  `Microsoft application ID: 5754860b-7eec-470b-9c2f-87a49f5e1160` and
+  `Microsoft application ID source: bundled`.
 
 ## Owner commands
 

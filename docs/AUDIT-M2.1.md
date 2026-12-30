@@ -6,10 +6,12 @@ N-H1, N1, N3, and the redaction/truncation fix are resolved by code inspection
 plus lead-reported local gates (fmt, clippy `-D warnings`, cargo test 63 unit /
 20 auth / 31 CLI, selftest 264, release build, MSRV 1.95 check, Linux native
 smoke 26 pass/1 optional GUI skip, actionlint/shellcheck/PowerShell parse, `git
-diff --check`). Hosted CI remains pending; live auth/real keyring/physical
-platform checks remain unverified. Remaining residuals: L1/L2/L3 Open Low, N2,
-N4 (Windows debug-only), N6 verification gap, N7, L6/L8/L9. Agent 5 ran no
-builds, tests, live authentication, or real keyring inspection.
+diff --check`). Hosted CI run `52676954242` (commit `7e06b73`) passed all seven
+jobs and all six artifacts were checksum-verified; live auth/real
+keyring/physical platform checks remain unverified. Remaining residuals:
+L1/L2/L3 Open Low, N2, N4 (Windows debug-only), N6 verification gap, N7,
+L6/L8/L9. Agent 5 ran no builds, tests, live authentication, or real keyring
+inspection.
 
 Base: `241a496` on branch `feature/m2.1-authentication` (worktree
 `/home/valensco/SigilNest-M2.1`). Contract: `/tmp/sigilnest-m21-coord/CONTRACT.md`
@@ -694,12 +696,14 @@ Wave 4 status (static review; observed test counts are lead-reported):
   HiDPI/titlebar, portable/installer lifecycle, and Windows argument-file
   execution on physical devices are deferred to M4.4.5; hosted CI covers
   compilation/tests only.
-- **Hosted CI pending for M2.1:** Lead-reported local gates pass: fmt, clippy
-  `-D warnings`, cargo test (63 unit / 20 auth / 31 CLI), selftest 264, release
-  build, MSRV 1.95 check, Linux native smoke 26 pass/1 optional GUI skip,
-  actionlint/shellcheck/PowerShell parse, `git diff --check`. Hosted CI with
-  the new release-default `accounts status` bundled-ID assertion remains
-  pending.
+- **Hosted CI observed for M2.1:** Local gates pass (fmt, clippy `-D warnings`,
+  cargo test 63 unit / 20 auth / 31 CLI, selftest 264, release build, MSRV
+  1.95 check, Linux native smoke 26 pass/1 optional GUI skip,
+  actionlint/shellcheck/PowerShell parse, `git diff --check`). Hosted run
+  `52674369377` exposed Windows Clippy/macOS mock-server issues (fixed in
+  `7e06b73`); run `52676954242` (commit `7e06b73`) passed all seven jobs,
+  including the release-default `accounts status` bundled-ID assertion, and
+  all six artifacts were checksum-verified.
 - **CLI inherited child output (Low):** not redacted (L6); token appears in
   child arguments by Minecraft protocol necessity and is documented.
 - **Debug keyring backend (Low/Medium):** plaintext test files when explicitly
@@ -728,7 +732,9 @@ Lead-reported at Wave 4 final review: fmt, clippy `-D warnings`, cargo test
 (63 unit / 20 auth / 31 CLI), selftest 264, release build, MSRV 1.95 check,
 Linux native smoke 26 pass/1 optional GUI skip, actionlint v1.7.12 + shellcheck
 0.10.0, PowerShell 7.4.6 parse, `git diff --check` all pass. Agent 5 ran none
-of these checks. Hosted CI remains pending.
+of these checks. Hosted CI was subsequently observed in run `52676954242`
+(commit `7e06b73`): all seven jobs passed and all six artifacts were
+checksum-verified.
 
 - [ ] Static/synthetic security tests in `tests/authentication.rs`:
       - [ ] H3 bundled client ID precedence/source; invalid explicit override
