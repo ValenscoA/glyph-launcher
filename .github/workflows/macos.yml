@@ -34,7 +34,7 @@ env:
 
 jobs:
   macos-package:
-    name: macos-${{ matrix.arch }}-distribution
+    name: macos-arm64-distribution
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     strategy:
@@ -374,7 +374,7 @@ jobs:
   # runs and only executed on workflow_dispatch with include_intel=true; the
   # Apple Silicon package and artifact-verification jobs never depend on it.
   macos-intel-package:
-    name: macos-${{ matrix.arch }}-distribution
+    name: macos-x86_64-distribution
     if: github.event_name == 'workflow_dispatch' && inputs.include_intel == true
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
@@ -388,7 +388,7 @@ jobs:
     steps: *macos_package_steps
 
   macos-java:
-    name: macos-java-${{ matrix.arch }}
+    name: macos-java-arm64
     if: github.event_name != 'pull_request'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
@@ -478,7 +478,7 @@ jobs:
 
   # Optional Intel (x86_64) live Adoptium Java lifecycle; trusted dispatch only.
   macos-intel-java:
-    name: macos-java-${{ matrix.arch }}
+    name: macos-java-x86_64
     if: github.event_name == 'workflow_dispatch' && inputs.include_intel == true
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
@@ -492,7 +492,7 @@ jobs:
     steps: *macos_java_steps
 
   macos-verify-artifacts:
-    name: macos-verify-${{ matrix.arch }}
+    name: macos-verify-arm64
     needs: macos-package
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -724,7 +724,7 @@ jobs:
   # Silicon package/verify jobs and only run on workflow_dispatch with
   # include_intel=true.
   macos-intel-verify-artifacts:
-    name: macos-verify-${{ matrix.arch }}
+    name: macos-verify-x86_64
     needs: macos-intel-package
     if: github.event_name == 'workflow_dispatch' && inputs.include_intel == true
     runs-on: ${{ matrix.os }}
