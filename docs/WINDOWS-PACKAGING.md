@@ -95,17 +95,15 @@ covering both final distribution files. Portable ZIP itself contains
 
 ## Current CI status
 
-The prior Windows Distribution workflow (`52600441245`, commit `4bb2565`)
-passed its Java jobs and formatting/Clippy/tests/Rune/visual GUI/Credential
-Manager/Inno Setup/versioned builds, then stopped at manifest verification.
-Inspection of the baseline binary proved `winresource::set_manifest()` had
-embedded the manifest as space-padded quoted RC lines, producing ` <?xml`
-instead of `<?xml` at resource byte 0. `build.rs` now embeds
-`OUT_DIR/sigilnest.manifest` verbatim via `set_manifest_file`; the verifier
-still requires the XML declaration at byte 0 and strict UTF-8. The next
-Windows Distribution rerun must complete packaging, lifecycle checks, native
-GUI probe, and artifact upload before installer/portable artifacts are
-available.
+Final Windows Distribution run `52686255145` (commit `a311fbd`) passed all four
+jobs, including both x86_64 and ARM64 distribution jobs. Manifest embedding now
+uses `set_manifest_file()` so RT_MANIFEST starts at byte 0 with `<?xml`;
+`scripts/verify-windows-binary.ps1` uses strict UTF-8 and requires the XML
+declaration at byte 0 and the asm.v1 assembly root. Installer packaging honors
+`/GROUP` (`DisableProgramGroupPage=no`), Windows binaries link with an 8 MiB
+main-thread stack for Slint GUI startup, and installer lifecycle checks wrap
+empty listings for PowerShell StrictMode. Four distribution packages and their
+checksum files were downloaded independently and verified.
 
 ## Artifacts
 
@@ -116,13 +114,14 @@ Intended end-user development packages (unsigned):
 - `SigilNest-<version>-windows-aarch64-portable.zip`
 - `SigilNest-<version>-windows-<arch>-SHA256SUMS.txt`
 
-GitHub Actions artifacts (raw files uploaded with `archive: false`):
-- `sigilnest-windows-x86_64-setup`
-- `sigilnest-windows-x86_64-portable`
-- `sigilnest-windows-x86_64-checksums`
-- `sigilnest-windows-aarch64-setup`
-- `sigilnest-windows-aarch64-portable`
-- `sigilnest-windows-aarch64-checksums`
+GitHub Actions artifacts (raw files uploaded with `archive: false`; the
+artifact name is the uploaded filename):
+- `SigilNest-<version>-windows-x86_64-setup.exe`
+- `SigilNest-<version>-windows-x86_64-portable.zip`
+- `SigilNest-<version>-windows-x86_64-SHA256SUMS.txt`
+- `SigilNest-<version>-windows-aarch64-setup.exe`
+- `SigilNest-<version>-windows-aarch64-portable.zip`
+- `SigilNest-<version>-windows-aarch64-SHA256SUMS.txt`
 - diagnostic artifacts `sigilnest-windows-<arch>-diagnostics` (reports,
   installer logs, sanitized headless screenshots; retained 7 days) and
   `sigilnest-windows-java-<arch>-diagnostics` (Java reports).

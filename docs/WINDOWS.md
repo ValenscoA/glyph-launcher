@@ -1,21 +1,20 @@
 # SigilNest on Windows
 
 Status: **experimental**. M4.4.2 implements the Windows-native integration,
-installer, portable distribution, and automated Windows CI. The seven-job
-baseline CI is green. The first Windows Distribution run exposed a
-winresource manifest-embedding defect; the repair embeds the generated
-manifest verbatim and is awaiting hosted verification of the complete
-distribution lifecycle and artifacts. Physical Windows interaction, native
-desktop visual review, live Microsoft sign-in, real game launch, and
-physical multi-monitor testing are deliberately deferred to M4.4.5. Do not
-read "CI verified" as "physically tested".
+installer, portable distribution, and automated Windows CI. Final baseline
+seven-job CI run `52686255202` and Windows Distribution run `52686255145`
+(commit `a311fbd`) passed all jobs; both x86_64 and ARM64 installer/portable
+packages were verified. Physical Windows interaction, native desktop visual
+review, live Microsoft sign-in, real game launch, and physical multi-monitor
+testing are deliberately deferred to M4.4.5. Do not read "CI verified" as
+"physically tested".
 
 ## Supported architectures
 
 | Target | Application payload | Installer bootstrapper | CI status |
 | --- | --- | --- | --- |
-| Windows x86_64 | `x86_64-pc-windows-msvc` | Inno Setup 7.1.1 x64 (PE x86-64) | Baseline CI verified; distribution repair pending hosted rerun; physical deferred |
-| Windows ARM64 | `aarch64-pc-windows-msvc` | Inno Setup 7.1.1 x64; runs on Windows 11 Arm through x64 emulation / ARM64EC runtime support | Baseline CI verified; distribution repair pending hosted rerun; physical deferred |
+| Windows x86_64 | `x86_64-pc-windows-msvc` | Inno Setup 7.1.1 x64 (PE x86-64) | Baseline and distribution CI verified; physical deferred |
+| Windows ARM64 | `aarch64-pc-windows-msvc` | Inno Setup 7.1.1 x64; runs on Windows 11 Arm through x64 emulation / ARM64EC runtime support | Baseline and distribution CI verified; physical deferred |
 
 The application is native for both targets and embeds the same Rune sources,
 Slint UI, icon, manifest, and version metadata. The Inno Setup compiler is
@@ -267,15 +266,15 @@ Reinstalling restores access to preserved data.
 
 | Area | Windows x86_64 | Windows ARM64 |
 | --- | --- | --- |
-| Build/resources/manifest/icon metadata | Baseline CI verified; distribution metadata contract blocked by manifest XML whitespace parser (fix documented in `docs/CI.md`) | Same |
-| CLI tests, Rune self-tests, native smoke | Baseline CI verified (native smoke 27 pass/1 skip); distribution native smoke pending after metadata contract | Same |
+| Build/resources/manifest/icon metadata | CI verified (PE architecture, subsystem, strict byte-0 XML manifest, icon sizes, VERSIONINFO) | Same |
+| CLI tests, Rune self-tests, native smoke | CI verified (native smoke 27 pass/1 skip) | Same |
 | Slint headless interaction tests | CI verified | CI verified |
 | Software-rendered screenshot artifacts | CI verified | CI verified |
-| Portable extraction/relocation/data/error tests | Pending after metadata contract (not yet run in CI) | Pending |
-| Silent install, reinstall, upgrade, lock failure, uninstall | Pending after metadata contract (not yet run in CI) | Pending |
+| Portable extraction/relocation/data/error tests | CI verified (11 pass/0 fail) | CI verified (11 pass/0 fail) |
+| Silent install, reinstall, upgrade, lock failure, uninstall | CI verified (9 pass/0 fail) | CI verified (9 pass/0 fail) |
 | Native Credential Manager synthetic roundtrip | CI verified (`status=PASS`) | CI verified (`status=PASS`) |
 | Real Adoptium Java install/execute/repair/remove | CI verified (trusted runs) | CI verified (trusted runs) |
-| Native GUI window startup/close | Environment dependent; skip reason recorded if runner has no interactive input desktop | Same |
+| Native GUI window startup/close | CI verified (window + graceful close; UIAutomation environment skip) | Same |
 | Physical interactive GUI, HiDPI transitions, sign-in, gameplay | Deferred to M4.4.5 | Deferred to M4.4.5 |
 
 See `docs/WINDOWS-PACKAGING.md`, `docs/CI.md`, and `docs/AUDIT-M4.4.2.md` for

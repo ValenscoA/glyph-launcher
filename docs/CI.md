@@ -366,7 +366,43 @@ with build-time XML boundary assertions; `scripts/verify-windows-binary.ps1`
 uses strict UTF-8 decoding and continues to require the XML declaration at
 byte 0 and the asm.v1 `assembly` root. Native smoke, packaging, portable and
 installer lifecycle, native GUI probe, and installer/portable artifact
-uploads must pass in the next run before those artifacts are available.
+uploads had to pass in a subsequent run before those artifacts were available.
+
+### Final M4.4.2 verification (commit `a311fbd`) — all workflows green
+
+- Baseline seven-job CI: run
+  `52686255202` (https://github.com/ValenscoA/sigilnest/actions/runs/52686255202)
+  passed all seven jobs (`msrv-1.95`, Linux x86_64/ARM64, Windows
+  x86_64/ARM64, macOS ARM64/x86_64).
+- Windows Distribution: run
+  `52686255145` (https://github.com/ValenscoA/sigilnest/actions/runs/52686255145)
+  passed all four jobs: `windows-java-x86_64`, `windows-java-arm64`,
+  `windows-x86_64-distribution`, and `windows-arm64-distribution`.
+- Fixes accumulated after the first distribution run: verbatim manifest file
+  embedding (`set_manifest_file`, strict UTF-8/byte-0 XML verification),
+  Inno `/GROUP` support (`DisableProgramGroupPage=no`), Slint Windows 8 MiB
+  main-thread stack (`/STACK:8388608`), and PowerShell StrictMode-safe
+  installer lifecycle array checks.
+- Independent artifact verification: all four packages and both checksum
+  files were downloaded via the artifacts API, matched API byte sizes, and
+  matched their recorded SHA-256 values. Portable ZIP internal `SHA256SUMS`
+  entries and PE architectures were also checked. ARM64 setup bootstrapper is
+  x86_64 (documented Inno x64 behavior); ARM64 payload binaries are native
+  AArch64.
+
+| Artifact | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `SigilNest-0.1.0-windows-x86_64-setup.exe` | 23,284,219 | `413327aafba42f52556a9bbdd0c514ae55d8c492584f5f7fd0da747f8f1e44c2` |
+| `SigilNest-0.1.0-windows-x86_64-portable.zip` | 31,420,100 | `f704c593f809fc5fabde9a6500abe3b31efb9290f61aed616d26e4c2f69f5cf8` |
+| `SigilNest-0.1.0-windows-x86_64-SHA256SUMS.txt` | 219 | `14807c76f55aeb9b0d7e8127eab5b2ec6ea613f2910a7df47b9691e90b2e717e` |
+| `SigilNest-0.1.0-windows-arm64-setup.exe` | 22,486,748 | `591334abad3db58410a98f5ebdcf7a919948a79e1cd31cde0e59097e9601484e` |
+| `SigilNest-0.1.0-windows-arm64-portable.zip` | 30,281,598 | `4b9ae3505b72201fc53ac2f512721ca592e42f1aa2a6e8fd5c855e4585cf09c7` |
+| `SigilNest-0.1.0-windows-arm64-SHA256SUMS.txt` | 217 | `c5418fb45738e25820950cfef317419316776f43a154a11f7b72f444184c6130` |
+
+Artifact IDs for run `52686255145`:
+`18217055101` (x86_64 checksums), `18216052968` (x86_64 portable),
+`18215927364` (x86_64 setup), `18216400400` (arm64 checksums),
+`18214299710` (arm64 portable), `18215651748` (arm64 setup).
 
 ## Owner commands
 
