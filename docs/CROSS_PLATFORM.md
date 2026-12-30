@@ -6,12 +6,18 @@ the Windows Distribution workflow; M4.4.3 adds macOS-native integration,
 application bundle/DMG/ZIP distribution (ad-hoc signed), and the macOS
 Distribution workflow. The development machine used for implementation is
 Linux x86_64; hosted CI results and physical Windows/macOS verification are
-tracked separately and must not be claimed until observed. M4.4.3 hosted CI
-results are recorded in [docs/CI.md](CI.md#m443-ci-results): arm64 verified on
-`30a39919` (run `52758822967`); x86_64 verified on code-identical `3f7fa817`
-(run `52746004085`); the Intel packaging job was skipped on `30a39919` per
-owner instruction and the downstream `macos-verify-*` job was not observed
-completing (both artifact sets independently checksum/bundle-verified).
+tracked separately and must not be claimed until observed. Historical M4.4.3
+hosted CI results are recorded in [docs/CI.md](CI.md#m443-ci-results): arm64
+verified on `30a39919` (run `52758822967`); x86_64 verified on code-identical
+`3f7fa817` (run `52746004085`); the Intel packaging job was skipped on
+`30a39919` per owner instruction and the downstream `macos-verify-*` job was
+not observed completing there (both artifact sets independently
+checksum/bundle-verified). After the post-acceptance restructure (`d6e823c`,
+paused), **mandatory routine CI covers Apple Silicon only**; Intel
+distribution/Java/verification jobs are optional behind `workflow_dispatch`
+with `include_intel=true` and never block Apple Silicon jobs, and the
+restructured routine runs are pending observation (see `ROADMAP.md` M4.4.3
+remaining verification tasks).
 
 ## Supported and intended targets
 

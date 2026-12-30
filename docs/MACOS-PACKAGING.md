@@ -521,16 +521,24 @@ Workflow name: **macOS Distribution**.
   file-backed artifacts. No `pull_request_target`, no secrets, no signing
   certificates, no releases, no self-hosted/paid larger runners, no untrusted
   interpolation (matrix values are passed through `env:`).
-- The baseline seven-job `.github/workflows/ci.yml` and four-job
-  `.github/workflows/windows.yml` are preserved unchanged.
+- **Post-acceptance restructure (commit `d6e823ca`, paused; re-verification
+  pending):** routine runs execute Apple Silicon only; Intel jobs are optional
+  via the `workflow_dispatch` boolean `include_intel` (default `false`) and
+  never block Apple Silicon jobs. The baseline `.github/workflows/ci.yml`
+  routine matrix is six jobs (`msrv-1.95`, Linux x86_64/ARM64, Windows
+  x86_64/ARM64, macOS aarch64) plus an optional Intel `macos-x86_64` job via
+  `include_intel`; `.github/workflows/windows.yml` (4 jobs) is unchanged.
 
 ### Jobs
 
-| Job | Runner(s) | Timeout | When | Purpose |
+| Job (display name) | Runner | Timeout | When | Purpose |
 | --- | --- | --- | --- | --- |
-| `macos-package` (`macos-<arch>-distribution`) | `macos-26` (arm64), `macos-26-intel` (x86_64) | 120 min | push/PR/dispatch | Full quality gates, release build, bundle/sign/verify, ZIP/DMG, relocation/DMG/lifecycle/GUI-startup/arch tests, checksums, native smoke, trusted Keychain test, artifact upload |
-| `macos-java` (`macos-java-<arch>`) | `macos-26` (arm64), `macos-26-intel` (x86_64) | 90 min | push/dispatch only (`github.event_name != 'pull_request'`) | Live Adoptium managed Java lifecycle through the release binary |
-| `macos-verify-artifacts` (`macos-verify-<arch>`) | `macos-26` (arm64), `macos-26-intel` (x86_64) | 30 min | needs `macos-package` | Independent download and verification of uploaded raw artifacts |
+| `macos-package` (`macos-arm64-distribution`) | `macos-26` (arm64) | 120 min | push/PR/dispatch (routine) | Full quality gates, release build, bundle/sign/verify, ZIP/DMG, relocation/DMG/lifecycle/GUI-startup/arch tests, checksums, native smoke, trusted Keychain test, artifact upload |
+| `macos-intel-package` (`macos-x86_64-distribution`) | `macos-26-intel` | 120 min | `workflow_dispatch` + `include_intel=true` only (optional Intel; same steps) | Same packaging/verification pipeline for Intel |
+| `macos-java` (`macos-java-arm64`) | `macos-26` (arm64) | 90 min | push/dispatch only (`github.event_name != 'pull_request'`) | Live Adoptium managed Java lifecycle through the release binary |
+| `macos-intel-java` (`macos-java-x86_64`) | `macos-26-intel` | 90 min | `workflow_dispatch` + `include_intel=true` only (optional Intel) | Live Adoptium managed Java lifecycle (Intel) |
+| `macos-verify-artifacts` (`macos-verify-arm64`) | `macos-26` (arm64) | 30 min | needs `macos-package` (never waits on Intel) | Independent download and verification of uploaded raw artifacts |
+| `macos-intel-verify-artifacts` (`macos-verify-x86_64`) | `macos-26-intel` | 30 min | `workflow_dispatch` + `include_intel=true`, needs `macos-intel-package` | Independent download and verification (Intel) |
 
 `fail-fast: false` for all matrices. Runner labels are explicit: `macos-latest`
 is not used, and Intel uses `macos-26-intel`. The runner diagnostics step

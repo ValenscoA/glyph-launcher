@@ -63,6 +63,8 @@ docs; Cargo caching and `fail-fast: false` keep platform results visible.
 
 ## macOS Distribution workflow (M4.4.3)
 
+> **Post-acceptance restructure (commit `d6e823ca`, paused; re-verification pending).** Routine runs target Apple Silicon only: `macos-arm64-distribution`, trusted-only `macos-java-arm64`, and `macos-verify-arm64` (needs only `macos-package`). Intel (`macos-x86_64-distribution`, `macos-java-x86_64`, `macos-verify-x86_64`) runs only on `workflow_dispatch` with `include_intel=true` (default `false`) and never blocks Apple Silicon jobs. Baseline `ci.yml` routine matrix is six jobs (`msrv-1.95`, Linux x86_64/ARM64, Windows x86_64/ARM64, macOS aarch64) plus an optional Intel `macos-x86_64` job via `include_intel`; `windows.yml` (4 jobs) is unchanged. All Linux/Windows gates and macOS checksum/bundle/signature/DMG checks are preserved. The paragraphs, job lists, and observed results below describe the pre-restructure runs; historical Intel verification is preserved as historical, and the restructured routine runs (`macOS Distribution` `52768006374`, `CI` `52768006290`, `Windows Distribution` `52768006288` on `d6e823ca`) were in progress at pause — see `ROADMAP.md` M4.4.3 remaining verification tasks.
+
 `.github/workflows/macos.yml` triggers on `push` to `main`, `pull_request`
 targeting `main`, and `workflow_dispatch` with an optional boolean
 `extended_java` input (default `false`; extends live Adoptium Java testing to
