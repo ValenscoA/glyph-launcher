@@ -6,9 +6,10 @@ N-H1, N1, N3, and the redaction/truncation fix are resolved by code inspection
 plus lead-reported local gates (fmt, clippy `-D warnings`, cargo test 63 unit /
 20 auth / 31 CLI, selftest 264, release build, MSRV 1.95 check, Linux native
 smoke 26 pass/1 optional GUI skip, actionlint/shellcheck/PowerShell parse, `git
-diff --check`). Hosted CI run `52676954242` (commit `7e06b73`) passed all seven
-jobs and all six artifacts were checksum-verified; live auth/real
-keyring/physical platform checks remain unverified. Remaining residuals:
+diff --check`). Hosted CI runs `52676954242` (commit `7e06b73`) and
+`52682843841` (post-merge commit `50b177a`) passed all seven jobs and all six
+artifacts were checksum-verified; live auth/real keyring/physical platform
+checks remain unverified. Remaining residuals:
 L1/L2/L3 Open Low, N2, N4 (Windows debug-only), N6 verification gap, N7,
 L6/L8/L9. Agent 5 ran no builds, tests, live authentication, or real keyring
 inspection.

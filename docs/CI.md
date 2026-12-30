@@ -253,7 +253,9 @@ Validated locally on Linux:
   and macOS mock-server nonblocking-socket test failures; fixed in commit
   `7e06b73`. Run `52676954242` (commit `7e06b73`) passed all seven jobs
   (MSRV 1.95, Linux x86_64/ARM64, Windows x86_64/ARM64, macOS ARM64/x86_64)
-  and uploaded six artifacts.
+  and uploaded six artifacts. After merging main (M4.4.2 commits), run
+  `52682843841` (merge commit `50b177a`) again passed all seven jobs and
+  uploaded six artifacts.
 
 ## First hosted CI run findings and fixes (run 52318337683)
 
@@ -430,12 +432,20 @@ M2.1 was exercised on `feature/m2.1-authentication` through
   (`accounts status` reported the bundled official ID/source without network
   or secrets), native smoke passed on Unix/Windows, and six artifacts were
   uploaded.
+- **Run `52682843841` (post-merge commit `50b177a`, after merging M4.4.2 main
+  commits):** all seven jobs passed (`msrv-1.95`, `linux-x86_64`,
+  `linux-aarch64`, `windows-x86_64`, `windows-aarch64`, `macos-aarch64`,
+  `macos-x86_64`) and six artifacts were uploaded.
 - **Artifact verification (run `52676954242`):** all six artifacts were
   downloaded; every `SHA256SUMS` entry verified for Linux x86_64/ARM64,
   Windows x86_64/ARM64, and macOS ARM64/x86_64. The Linux x86_64 artifact
   binary run with a fresh data directory and cleared overrides reported
   `Microsoft application ID: 5754860b-7eec-470b-9c2f-87a49f5e1160` and
   `Microsoft application ID source: bundled`.
+- **Artifact verification (run `52682843841`):** all six post-merge artifacts
+  were downloaded; every `SHA256SUMS` entry verified (7 files each for Linux
+  x86_64/ARM64 and macOS ARM64/x86_64; 6 files each for Windows
+  x86_64/ARM64).
 
 ## Owner commands
 
