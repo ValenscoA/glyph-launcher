@@ -18,6 +18,16 @@ export component ModalFrame inherits Rectangle {
 
     callback close-requested();
 
+    init => { dialog-focus.focus(); }
+
+    dialog-focus := FocusScope {
+        x: 0;
+        y: 0;
+        width: 0;
+        height: 0;
+        focus-on-tab-navigation: false;
+    }
+
     background: Theme.bg-overlay.with-alpha(0.62);
 
     backdrop-touch := TouchArea {
@@ -130,7 +140,7 @@ export component CreateInstanceDialog inherits Rectangle {
         title: "Create Instance";
         subtitle: "Download and install Minecraft and an optional mod loader into a new SigilNest instance.";
         dialog-width: 720px;
-        dialog-height: 600px;
+        dialog-height: min(640px, root.height - 16px);
         dismiss-enabled: !root.busy;
         close-requested => { root.close-requested(); }
 
@@ -233,7 +243,7 @@ export component CreateInstanceDialog inherits Rectangle {
             Rectangle {
                 horizontal-stretch: 1;
                 vertical-stretch: 1;
-                min-height: 150px;
+                min-height: 80px;
                 border-radius: Theme.radius-md;
                 background: Theme.bg-editor;
                 border-width: 1px;
@@ -324,7 +334,7 @@ export component CreateInstanceDialog inherits Rectangle {
                 }
                 Rectangle {
                     vertical-stretch: 1;
-                    min-height: 120px;
+                    min-height: 64px;
                     border-radius: Theme.radius-md;
                     background: Theme.bg-editor;
                     border-width: 1px;
@@ -723,7 +733,7 @@ export component LaunchOptionsDialog inherits Rectangle {
         title: "Launch Options";
         subtitle: "Preview the redacted launch command, verify files, or configure quick play for " + root.instance-name + ".";
         dialog-width: 500px;
-        dialog-height: 500px;
+        dialog-height: min(560px, root.height - 16px);
         dismiss-enabled: !root.busy && !root.launching;
         close-requested => { root.close-requested(); }
 
@@ -1253,6 +1263,7 @@ export component LoginDialog inherits Rectangle {
 }
 
 export component ShortcutsDialog inherits Rectangle {
+    in property <bool> macos-mode: false;
     callback close-requested();
 
     ModalFrame {
@@ -1273,11 +1284,14 @@ export component ShortcutsDialog inherits Rectangle {
                 spacing: 6px;
                 alignment: start;
 
-                HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Ctrl + ,"; color: Theme.accent-text; font-family: Theme.font-mono; font-size: 12px; } Text { text: "Open Global Settings"; color: Theme.text; font-size: 12px; horizontal-stretch: 1; } }
-                HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Ctrl + N"; color: Theme.accent-text; font-family: Theme.font-mono; font-size: 12px; } Text { text: "Create a new instance"; color: Theme.text; font-size: 12px; horizontal-stretch: 1; } }
-                HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Ctrl + I"; color: Theme.accent-text; font-family: Theme.font-mono; font-size: 12px; } Text { text: "Import an instance"; color: Theme.text; font-size: 12px; horizontal-stretch: 1; } }
-                HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Ctrl + E"; color: Theme.accent-text; font-family: Theme.font-mono; font-size: 12px; } Text { text: "Edit the selected instance"; color: Theme.text; font-size: 12px; horizontal-stretch: 1; } }
-                HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Ctrl + L"; color: Theme.accent-text; font-family: Theme.font-mono; font-size: 12px; } Text { text: "Open the selected instance log console"; color: Theme.text; font-size: 12px; horizontal-stretch: 1; } }
+                if root.macos-mode : HorizontalLayout { spacing: 8px; Text { width: 130px; text: "⌘ + Q"; color: Theme.accent-text; font-family: Theme.font-mono; font-size: 12px; } Text { text: "Quit SigilNest"; color: Theme.text; font-size: 12px; horizontal-stretch: 1; } }
+                if root.macos-mode : HorizontalLayout { spacing: 8px; Text { width: 130px; text: "⌘ + W"; color: Theme.accent-text; font-family: Theme.font-mono; font-size: 12px; } Text { text: "Close the window"; color: Theme.text; font-size: 12px; horizontal-stretch: 1; } }
+                if root.macos-mode : HorizontalLayout { spacing: 8px; Text { width: 130px; text: "⌘ + M"; color: Theme.accent-text; font-family: Theme.font-mono; font-size: 12px; } Text { text: "Minimize the window"; color: Theme.text; font-size: 12px; horizontal-stretch: 1; } }
+                HorizontalLayout { spacing: 8px; Text { width: 130px; text: root.macos-mode ? "⌘ + ," : "Ctrl + ,"; color: Theme.accent-text; font-family: Theme.font-mono; font-size: 12px; } Text { text: "Open Global Settings"; color: Theme.text; font-size: 12px; horizontal-stretch: 1; } }
+                HorizontalLayout { spacing: 8px; Text { width: 130px; text: root.macos-mode ? "⌘ + N" : "Ctrl + N"; color: Theme.accent-text; font-family: Theme.font-mono; font-size: 12px; } Text { text: "Create a new instance"; color: Theme.text; font-size: 12px; horizontal-stretch: 1; } }
+                HorizontalLayout { spacing: 8px; Text { width: 130px; text: root.macos-mode ? "⌘ + I" : "Ctrl + I"; color: Theme.accent-text; font-family: Theme.font-mono; font-size: 12px; } Text { text: "Import an instance"; color: Theme.text; font-size: 12px; horizontal-stretch: 1; } }
+                HorizontalLayout { spacing: 8px; Text { width: 130px; text: root.macos-mode ? "⌘ + E" : "Ctrl + E"; color: Theme.accent-text; font-family: Theme.font-mono; font-size: 12px; } Text { text: "Edit the selected instance"; color: Theme.text; font-size: 12px; horizontal-stretch: 1; } }
+                HorizontalLayout { spacing: 8px; Text { width: 130px; text: root.macos-mode ? "⌘ + L" : "Ctrl + L"; color: Theme.accent-text; font-family: Theme.font-mono; font-size: 12px; } Text { text: "Open the selected instance log console"; color: Theme.text; font-size: 12px; horizontal-stretch: 1; } }
                 HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Arrow Keys"; color: Theme.accent-text; font-family: Theme.font-mono; font-size: 12px; } Text { text: "Navigate instances in the library"; color: Theme.text; font-size: 12px; horizontal-stretch: 1; } }
                 HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Enter"; color: Theme.accent-text; font-family: Theme.font-mono; font-size: 12px; } Text { text: "Launch the selected instance"; color: Theme.text; font-size: 12px; horizontal-stretch: 1; } }
                 HorizontalLayout { spacing: 8px; Text { width: 130px; text: "Double-click"; color: Theme.accent-text; font-family: Theme.font-mono; font-size: 12px; } Text { text: "Launch an instance tile"; color: Theme.text; font-size: 12px; horizontal-stretch: 1; } }

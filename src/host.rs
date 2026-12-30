@@ -1,6 +1,6 @@
 use std::env;
 use std::fs;
-use std::io::{self, Write as _};
+use std::io::{self, IsTerminal, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -36,7 +36,8 @@ pub(crate) enum RuneSource {
 
 pub fn run_cli() -> ExitCode {
     init_tracing();
-    let (rune_source, args, cli_native_frame) = match parse_host_args() {
+    let raw_args: Vec<String> = env::args().skip(1).collect();
+    let (rune_source, args, cli_native_frame) = match parse_host_args(&raw_args) {
         Ok(value) => value,
         Err(error) => {
             eprintln!("error: {error:#}");
@@ -44,22 +45,10 @@ pub fn run_cli() -> ExitCode {
         }
     };
     if let Some(gui) = gui_invocation(&args, cli_native_frame) {
-        return match gui {
-            Ok(paths) => {
-                let host = HostInfo::from_launch_paths(paths);
-                match crate::gui::run_gui(rune_source, host) {
-                    Ok(()) => ExitCode::SUCCESS,
-                    Err(error) => {
-                        eprintln!("error: {error:#}");
-                        ExitCode::FAILURE
-                    }
-                }
-            }
-            Err(error) => {
-                eprintln!("error: {error:#}");
-                ExitCode::FAILURE
-            }
-        };
+        return finish_gui_launch(rune_source, gui);
+    }
+    if cfg!(target_os = "macos") && bundle_gui_launch(&raw_args) {
+        return finish_gui_launch(rune_source, resolve_launch_paths(&args, cli_native_frame));
     }
     let launch_paths = match resolve_launch_paths(&args, cli_native_frame) {
         Ok(paths) => paths,
@@ -93,7 +82,8 @@ pub fn run_cli() -> ExitCode {
 pub fn run_gui_entry() -> ExitCode {
     init_tracing();
     let result = (|| -> Result<()> {
-        let (rune_source, args, cli_native_frame) = parse_host_args()?;
+        let raw_args: Vec<String> = env::args().skip(1).collect();
+        let (rune_source, args, cli_native_frame) = parse_host_args(&raw_args)?;
         let paths = parse_gui_args(&args, cli_native_frame)?;
         let host = HostInfo::from_launch_paths(paths);
         crate::gui::run_gui(rune_source, host)
@@ -106,6 +96,64 @@ pub fn run_gui_entry() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn finish_gui_launch(rune_source: RuneSource, paths: Result<LaunchPaths>) -> ExitCode {
+    match paths.and_then(|paths| {
+        let host = HostInfo::from_launch_paths(paths);
+        crate::gui::run_gui(rune_source, host)
+    }) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("error: {error:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Returns true when a macOS `.app` bundle executable was opened implicitly
+/// (Finder/LaunchServices or a non-interactive caller) without CLI intent.
+/// Explicit `gui`/`--gui` is handled before this classification.
+fn is_bundle_gui_launch(exe: &Path, args: &[String], stdin_is_tty: bool) -> bool {
+    if crate::native::macos::app_bundle_root_for_exe(exe).is_none() {
+        return false;
+    }
+    if args.is_empty() {
+        return !stdin_is_tty;
+    }
+    is_host_gui_args(args)
+}
+
+fn bundle_gui_launch(args: &[String]) -> bool {
+    let Ok(exe) = env::current_exe() else {
+        return false;
+    };
+    let exe = fs::canonicalize(&exe).unwrap_or(exe);
+    is_bundle_gui_launch(&exe, args, io::stdin().is_terminal())
+}
+
+fn is_host_gui_args(args: &[String]) -> bool {
+    let mut index = 0;
+    while index < args.len() {
+        let arg = &args[index];
+        if arg == "--data-dir" || arg == "--rune-dir" {
+            if index + 1 >= args.len() {
+                return false;
+            }
+            index += 2;
+            continue;
+        }
+        if arg.starts_with("--data-dir=")
+            || arg.starts_with("--rune-dir=")
+            || arg == "--portable"
+            || arg == "--native-frame"
+        {
+            index += 1;
+            continue;
+        }
+        return false;
+    }
+    true
 }
 
 fn gui_invocation(args: &[String], cli_native_frame: bool) -> Option<Result<LaunchPaths>> {
@@ -365,14 +413,14 @@ impl HostInfo {
     }
 }
 
-fn parse_host_args() -> Result<(RuneSource, Vec<String>, bool)> {
+fn parse_host_args(raw_args: &[String]) -> Result<(RuneSource, Vec<String>, bool)> {
     let mut rune_dir = env::var_os("SIGILNEST_RUNE_DIR")
         .or_else(|| env::var_os("GLYPH_RUNE_DIR"))
         .filter(|value| !value.is_empty())
         .map(PathBuf::from);
     let mut forwarded = Vec::new();
     let mut native_frame = false;
-    let mut iter = env::args().skip(1);
+    let mut iter = raw_args.iter();
 
     while let Some(arg) = iter.next() {
         if arg == "--rune-dir" {
@@ -385,7 +433,7 @@ fn parse_host_args() -> Result<(RuneSource, Vec<String>, bool)> {
         } else if arg == "--native-frame" {
             native_frame = true;
         } else {
-            forwarded.push(arg);
+            forwarded.push(arg.clone());
         }
     }
 
@@ -443,13 +491,30 @@ fn env_data_dir() -> Option<PathBuf> {
         })
 }
 
-fn env_flag(name: &str) -> bool {
-    env::var(name)
-        .map(|value| {
-            let value = value.trim().to_ascii_lowercase();
-            matches!(value.as_str(), "1" | "true" | "yes" | "on")
-        })
-        .unwrap_or(false)
+fn parse_env_bool(value: &str) -> Option<bool> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" | "on" => Some(true),
+        "0" | "false" | "no" | "off" => Some(false),
+        _ => None,
+    }
+}
+
+fn resolve_native_frame(
+    cli_native_frame: bool,
+    is_macos: bool,
+    sigilnest_value: Option<&str>,
+    glyph_value: Option<&str>,
+) -> bool {
+    if cli_native_frame {
+        return true;
+    }
+    match sigilnest_value
+        .and_then(parse_env_bool)
+        .or_else(|| glyph_value.and_then(parse_env_bool))
+    {
+        Some(value) => value,
+        None => is_macos,
+    }
 }
 
 fn executable_directory() -> Result<PathBuf> {
@@ -558,10 +623,28 @@ fn validate_portable_data_dir(data_dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// macOS application bundles are code-signed, immutable distributions: the
+/// launcher must never store user data (or a Windows-style portable data dir)
+/// inside `SigilNest.app`. Explicit `--data-dir`/`--portable`/environment
+/// overrides that resolve into any `*.app` bundle are rejected on macOS.
+fn validate_data_dir_outside_app_bundle(path: &Path, is_macos: bool) -> Result<()> {
+    if is_macos && platform::path_resolves_inside_app_bundle(path) {
+        return Err(anyhow!(
+            "data directory '{}' must not be inside a macOS application bundle; choose a writable user directory outside SigilNest.app",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
 fn resolve_launch_paths(args: &[String], cli_native_frame: bool) -> Result<LaunchPaths> {
     let portable_flag = has_flag(args, "--portable");
-    let native_frame =
-        cli_native_frame || env_flag("SIGILNEST_NATIVE_FRAME") || env_flag("GLYPH_NATIVE_FRAME");
+    let native_frame = resolve_native_frame(
+        cli_native_frame,
+        cfg!(target_os = "macos"),
+        env::var("SIGILNEST_NATIVE_FRAME").ok().as_deref(),
+        env::var("GLYPH_NATIVE_FRAME").ok().as_deref(),
+    );
     let explicit_data_dir = data_dir_from_args(args)?;
     let marker_root = portable_marker_root()?;
 
@@ -582,6 +665,9 @@ fn resolve_launch_paths(args: &[String], cli_native_frame: bool) -> Result<Launc
     } else {
         None
     };
+    if let Some(root) = &portable_root {
+        validate_data_dir_outside_app_bundle(root, cfg!(target_os = "macos"))?;
+    }
 
     let data_dir = if let Some(path) = explicit_data_dir {
         path
@@ -597,10 +683,129 @@ fn resolve_launch_paths(args: &[String], cli_native_frame: bool) -> Result<Launc
     } else {
         crate::migration::resolve_default_data_dir()?
     };
+    validate_data_dir_outside_app_bundle(&data_dir, cfg!(target_os = "macos"))?;
 
     platform::set_portable_root(portable_root);
     Ok(LaunchPaths {
         data_dir,
         native_frame,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| (*value).to_string()).collect()
+    }
+
+    #[test]
+    fn rejects_macos_data_dirs_inside_application_bundles() {
+        let inside = PathBuf::from("/Applications/SigilNest.app/Contents/MacOS");
+        let inside_data = PathBuf::from("/Applications/SigilNest.app/Contents/Resources/data");
+        let outside = std::env::temp_dir().join("sigilnest-host-data");
+        assert!(validate_data_dir_outside_app_bundle(&inside, true).is_err());
+        assert!(validate_data_dir_outside_app_bundle(&inside_data, true).is_err());
+        assert!(validate_data_dir_outside_app_bundle(&outside, true).is_ok());
+        assert!(validate_data_dir_outside_app_bundle(&inside, false).is_ok());
+    }
+
+    #[test]
+    fn resolves_native_frame_defaults_and_env_precedence() {
+        assert!(resolve_native_frame(false, true, None, None));
+        assert!(!resolve_native_frame(false, false, None, None));
+        assert!(resolve_native_frame(true, false, Some("0"), Some("0")));
+        assert!(resolve_native_frame(true, true, Some("off"), Some("off")));
+
+        for value in ["0", "false", "FALSE", "no", "off", " off "] {
+            assert!(
+                !resolve_native_frame(false, true, Some(value), None),
+                "SIGILNEST_NATIVE_FRAME={value:?} should disable native frame on macOS"
+            );
+            assert!(
+                !resolve_native_frame(false, true, None, Some(value)),
+                "GLYPH_NATIVE_FRAME={value:?} should disable native frame on macOS"
+            );
+        }
+        for value in ["1", "true", "yes", "on"] {
+            assert!(resolve_native_frame(false, false, Some(value), None));
+            assert!(resolve_native_frame(false, true, Some(value), None));
+        }
+
+        assert!(!resolve_native_frame(false, true, Some("0"), Some("1")));
+        assert!(resolve_native_frame(false, true, Some("1"), Some("0")));
+        assert!(!resolve_native_frame(false, true, Some(""), Some("0")));
+        assert!(resolve_native_frame(false, true, Some(""), None));
+        assert!(!resolve_native_frame(
+            false,
+            true,
+            Some("unexpected"),
+            Some("0")
+        ));
+        assert!(resolve_native_frame(false, true, None, Some("1")));
+        assert!(!resolve_native_frame(false, false, Some("0"), Some("1")));
+        assert!(resolve_native_frame(false, false, None, Some("1")));
+    }
+
+    #[test]
+    fn classifies_macos_bundle_gui_launches() {
+        let bundled = Path::new("/Applications/SigilNest.app/Contents/MacOS/sigilnest");
+        assert!(is_bundle_gui_launch(bundled, &[], false));
+        assert!(!is_bundle_gui_launch(bundled, &[], true));
+
+        for values in [
+            &["--data-dir", "/tmp/sigilnest"][..],
+            &["--data-dir=/tmp/sigilnest"][..],
+            &["--portable"][..],
+            &["--native-frame"][..],
+            &["--rune-dir", "/tmp/rune"][..],
+            &["--rune-dir=/tmp/rune"][..],
+            &["--native-frame", "--portable", "--data-dir=/tmp/sigilnest"][..],
+        ] {
+            assert!(
+                is_bundle_gui_launch(bundled, &args(values), true),
+                "host GUI flags should launch the bundle GUI: {values:?}"
+            );
+            assert!(is_bundle_gui_launch(bundled, &args(values), false));
+        }
+
+        for values in [
+            &["version"][..],
+            &["--help"][..],
+            &["-h"][..],
+            &["--version"][..],
+            &["self-test"][..],
+            &["config"][..],
+            &["accounts"][..],
+            &["plan"][..],
+            &["gui"][..],
+            &["--gui"][..],
+            &["--data-dir", "/tmp/sigilnest", "version"][..],
+            &["--data-dir", "/tmp/sigilnest", "self-test"][..],
+            &["--portable", "version"][..],
+            &["--rune-dir", "/tmp/rune", "version"][..],
+            &["--data-dir"][..],
+            &["--rune-dir"][..],
+            &["--unknown"][..],
+        ] {
+            assert!(
+                !is_bundle_gui_launch(bundled, &args(values), false),
+                "CLI/subcommand args must stay CLI: {values:?}"
+            );
+        }
+
+        for exe in [
+            "/usr/bin/sigilnest",
+            "/Applications/SigilNest.app/Contents/MacOS/",
+            "/Applications/SigilNest.app/Contents/MacOS/../sigilnest",
+            "/Applications/.app/Contents/MacOS/sigilnest",
+            "/Applications/SigilNest.app/Contents/MacOS/extra/sigilnest",
+        ] {
+            assert!(
+                !is_bundle_gui_launch(Path::new(exe), &[], false),
+                "{exe:?} is not a bundle executable"
+            );
+        }
+    }
 }

@@ -47,6 +47,7 @@ export component MainWindow inherits Window {
 
     // Platform/window integration (set by the host bridge).
     in-out property <bool> windows-mode: false;
+    in-out property <bool> macos-mode: false;
     in-out property <bool> native-frame: false;
 
     // Navigation, task state, and status.
@@ -426,6 +427,25 @@ export component MainWindow inherits Window {
                 root.close-menus-and-views-on-escape();
                 return accept;
             }
+            // On macOS Slint maps Command to modifiers.control.
+            if root.macos-mode && event.modifiers.control {
+                if event.text == "q" || event.text == "Q" {
+                    root.close();
+                    return accept;
+                }
+                if event.text == "w" || event.text == "W" {
+                    root.close();
+                    return accept;
+                }
+                if event.text == "m" || event.text == "M" {
+                    root.minimized = true;
+                    return accept;
+                }
+                if event.text == "," {
+                    root.open-settings-view();
+                    return accept;
+                }
+            }
             if event.modifiers.control && event.text == "," {
                 root.open-settings-view();
                 return accept;
@@ -520,7 +540,7 @@ export component MainWindow inherits Window {
                             clicked => { root.maximized = !root.maximized; }
                         }
 
-                        Rectangle { width: 1px; height: 22px; background: Theme.divider; }
+                        if !root.native-frame : Rectangle { width: 1px; height: 22px; background: Theme.divider; }
 
                         Image {
                             width: 28px;
@@ -1461,6 +1481,7 @@ export component MainWindow inherits Window {
                 y: 0;
                 width: 100%;
                 height: 100%;
+                macos-mode: root.macos-mode;
                 close-requested => { root.shortcuts-dialog-open = false; }
             }
 
@@ -1472,6 +1493,15 @@ export component MainWindow inherits Window {
                 app-version: root.app-version;
                 close-requested => { root.about-dialog-open = false; }
             }
+        }
+    }
+
+    // Return keyboard focus to the main scope once every modal has closed;
+    // ModalFrame takes focus while open, so the destroyed scope would
+    // otherwise leave the window without a keyboard focus target.
+    changed modal-open => {
+        if !root.modal-open {
+            global-focus.focus();
         }
     }
 

@@ -42,6 +42,8 @@ export component TextArea inherits Rectangle {
         font-family: root.monospace ? Theme.font-mono : Theme.font-ui;
         font-size: Theme.font-size-body;
         vertical-alignment: top;
+        accessible-label: root.label;
+        accessible-description: root.read-only ? "Read-only" : "";
         edited => {
             root.edited(input.text);
         }

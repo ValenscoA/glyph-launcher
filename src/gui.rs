@@ -312,6 +312,7 @@ impl GuiApp {
         app.ui.set_data_dir_text(host.data_dir.clone().into());
         app.ui.set_app_version(host.launcher_version.clone().into());
         app.ui.set_windows_mode(host.mc_os == "windows");
+        app.ui.set_macos_mode(host.mc_os == "osx");
         app.ui.set_native_frame(host.native_frame);
         app.ui.set_platform_text(
             format!(
@@ -3181,17 +3182,37 @@ mod tests {
         };
         let directory = PathBuf::from(output);
         fs::create_dir_all(&directory).expect("create visual output directory");
-        let scale = ui.window().scale_factor().max(0.5);
+        // `i-slint-backend-testing` 1.19.1 has no scale-factor option:
+        // `TestingWindow` never overrides `WindowAdapter::scale_factor()`
+        // (always 1.0) and hardcodes 1.0 in `set_size` and
+        // `update_window_properties`, so snapshots render at logical size (1x).
+        // Calling `Window::set_const_scale_factor()` changes only the layout
+        // scale while the testing adapter keeps the physical buffer 1:1, which
+        // clips the layout instead of producing a HiDPI render. Physical Retina
+        // verification is therefore deferred and this harness never claims it.
+        let scale = ui.window().scale_factor();
+        assert!(
+            (scale - 1.0).abs() < f32::EPSILON,
+            "headless testing backend must render at scale 1.0, got {scale}"
+        );
         let previous = ui.window().size();
         let previous_logical = slint::LogicalSize::new(
             previous.width as f32 / scale,
             previous.height as f32 / scale,
         );
         ui.window().set_size(slint::LogicalSize::new(width, height));
+        // Settle short UI transitions (theme switches, hover/press animations)
+        // so snapshots reflect steady-state colors instead of interpolated ones.
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(300));
         let snapshot = ui
             .window()
             .take_snapshot()
             .expect("take headless software snapshot");
+        assert_eq!(
+            (snapshot.width(), snapshot.height()),
+            (width.round() as u32, height.round() as u32),
+            "snapshot dimensions must match the requested logical size at 1x: {name}"
+        );
         let image = image::RgbaImage::from_raw(
             snapshot.width(),
             snapshot.height(),
@@ -3206,6 +3227,52 @@ mod tests {
 
     #[cfg(not(feature = "visual-tests"))]
     fn capture_visual(_ui: &MainWindow, _name: &str, _width: f32, _height: f32) {}
+
+    #[cfg(feature = "visual-tests")]
+    fn capture_visual_with_theme(
+        ui: &MainWindow,
+        name: &str,
+        width: f32,
+        height: f32,
+        theme_mode: &str,
+    ) {
+        if std::env::var_os("SIGILNEST_VISUAL_OUT").is_none() {
+            return;
+        }
+        let previous = ui.get_theme_mode();
+        ui.set_theme_mode(theme_mode.into());
+        apply_appearance(ui);
+        capture_visual(ui, name, width, height);
+        ui.set_theme_mode(previous);
+        apply_appearance(ui);
+    }
+
+    #[cfg(not(feature = "visual-tests"))]
+    fn capture_visual_with_theme(
+        _ui: &MainWindow,
+        _name: &str,
+        _width: f32,
+        _height: f32,
+        _theme_mode: &str,
+    ) {
+    }
+
+    #[cfg(feature = "visual-tests")]
+    fn capture_visual_macos_mode(ui: &MainWindow, name: &str, width: f32, height: f32) {
+        if std::env::var_os("SIGILNEST_VISUAL_OUT").is_none() {
+            return;
+        }
+        let previous_macos = ui.get_macos_mode();
+        let previous_native_frame = ui.get_native_frame();
+        ui.set_macos_mode(true);
+        ui.set_native_frame(true);
+        capture_visual(ui, name, width, height);
+        ui.set_macos_mode(previous_macos);
+        ui.set_native_frame(previous_native_frame);
+    }
+
+    #[cfg(not(feature = "visual-tests"))]
+    fn capture_visual_macos_mode(_ui: &MainWindow, _name: &str, _width: f32, _height: f32) {}
 
     fn capture_main_sizes(ui: &MainWindow) {
         capture_visual(ui, "main-dark-900x620", 900.0, 620.0);
@@ -3262,6 +3329,28 @@ mod tests {
             handles.len()
         );
         handles[0].invoke_accessible_default_action();
+    }
+
+    fn assert_visible_text_inputs_labeled(ui: &MainWindow) {
+        let inputs: Vec<_> = i_slint_backend_testing::ElementQuery::from_root(ui)
+            .match_accessible_role(i_slint_backend_testing::AccessibleRole::TextInput)
+            .find_all();
+        assert!(
+            !inputs.is_empty(),
+            "expected at least one visible text input for accessibility audit"
+        );
+        let unlabeled = inputs
+            .iter()
+            .filter(|element| {
+                element
+                    .accessible_label()
+                    .is_none_or(|label| label.trim().is_empty())
+            })
+            .count();
+        assert_eq!(
+            unlabeled, 0,
+            "every visible text input must expose a non-empty accessible label"
+        );
     }
 
     fn send_key(ui: &MainWindow, key: &str, pressed: bool) {
@@ -3420,20 +3509,46 @@ mod tests {
         .unwrap();
         let fake_jdk = temp.0.join("fake-jdk");
         fs::create_dir_all(fake_jdk.join("bin")).unwrap();
-        let fake_java = fake_jdk.join("bin/java");
-        fs::write(&fake_java, b"").unwrap();
+        let host_arch = std::env::consts::ARCH;
+        let fake_java = fake_jdk.join(if cfg!(windows) {
+            "bin/java.exe"
+        } else {
+            "bin/java"
+        });
+        let fake_java_bytes = fs::read(env!("SIGILNEST_TEST_HELPER")).unwrap();
+        fs::write(&fake_java, &fake_java_bytes).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&fake_java, fs::Permissions::from_mode(0o755)).unwrap();
+        }
         fs::write(
             fake_jdk.join("release"),
-            "IMPLEMENTOR=\"SigilNest Tests\"\nJAVA_VERSION=\"17.0.2\"\nOS_ARCH=\"x86_64\"\n",
+            format!(
+                "IMPLEMENTOR=\"SigilNest Tests\"\nJAVA_VERSION=\"17.0.2\"\nOS_ARCH=\"{host_arch}\"\n"
+            ),
         )
         .unwrap();
         let fake_java_canonical = fs::canonicalize(&fake_java).unwrap();
         let managed_home = data_dir.join("java/21");
         fs::create_dir_all(managed_home.join("bin")).unwrap();
-        let managed_release =
-            "IMPLEMENTOR=\"Eclipse Adoptium\"\nJAVA_VERSION=\"21.0.2\"\nOS_ARCH=\"x86_64\"\n";
-        fs::write(managed_home.join("release"), managed_release).unwrap();
-        fs::write(managed_home.join("bin/java"), b"fake-managed-java").unwrap();
+        let managed_release = format!(
+            "IMPLEMENTOR=\"Eclipse Adoptium\"\nJAVA_VERSION=\"21.0.2\"\nOS_ARCH=\"{host_arch}\"\n"
+        );
+        fs::write(managed_home.join("release"), &managed_release).unwrap();
+        let managed_executable = if cfg!(windows) {
+            "bin/java.exe"
+        } else {
+            "bin/java"
+        };
+        let managed_java = managed_home.join(managed_executable);
+        let managed_java_bytes = fs::read(env!("SIGILNEST_TEST_HELPER")).unwrap();
+        fs::write(&managed_java, &managed_java_bytes).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&managed_java, fs::Permissions::from_mode(0o755)).unwrap();
+        }
         fs::write(
             managed_home.join(".sigilnest-java.json"),
             serde_json::to_vec(&json!({
@@ -3441,9 +3556,9 @@ mod tests {
                 "major": 21,
                 "version": "21.0.2",
                 "vendor": "Eclipse Adoptium",
-                "arch": "x86_64",
+                "arch": host_arch,
                 "home": "",
-                "executable": "bin/java",
+                "executable": managed_executable,
                 "archive_url": "https://example.invalid/jdk21.tar.gz",
                 "archive_sha256": "a".repeat(64),
                 "archive_size": 1234,
@@ -3454,7 +3569,7 @@ mod tests {
                 "api_arch": "x64",
                 "file_count": 2,
                 "release_sha256": sha256_hex(managed_release.as_bytes()),
-                "executable_sha256": sha256_hex(b"fake-managed-java"),
+                "executable_sha256": sha256_hex(&managed_java_bytes),
                 "installed_unix": 1
             }))
             .unwrap(),
@@ -3527,12 +3642,26 @@ mod tests {
             option_env!("SIGILNEST_LAUNCHER_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
         assert_eq!(app.ui.get_app_version(), expected_launcher_version);
         capture_main_sizes(&app.ui);
+        capture_visual_with_theme(&app.ui, "main-light-900x620", 900.0, 620.0, "light");
+        capture_visual_with_theme(&app.ui, "main-light-1000x720", 1000.0, 720.0, "light");
+        capture_visual_with_theme(&app.ui, "main-light-1120x760", 1120.0, 760.0, "light");
+        capture_visual_with_theme(&app.ui, "main-light-1280x800", 1280.0, 800.0, "light");
+        capture_visual_macos_mode(&app.ui, "main-macos-1000x720", 1000.0, 720.0);
 
         // Real keyboard events drive the global shortcuts and Escape handling.
         send_shortcut(&app.ui, "n");
         app.poll_events();
         assert!(app.ui.get_create_dialog_open());
+        assert_visible_text_inputs_labeled(&app.ui);
         capture_visual(&app.ui, "create-instance-dialog", 1000.0, 900.0);
+        capture_visual(&app.ui, "create-instance-dialog-900x620", 900.0, 620.0);
+        capture_visual_with_theme(
+            &app.ui,
+            "create-instance-dialog-light-1000x900",
+            1000.0,
+            900.0,
+            "light",
+        );
         send_key(&app.ui, "\u{001b}", true);
         send_key(&app.ui, "\u{001b}", false);
         app.poll_events();
@@ -3541,6 +3670,7 @@ mod tests {
         app.poll_events();
         assert_eq!(app.ui.get_current_view(), 1);
         capture_visual(&app.ui, "instance-editor", 1000.0, 900.0);
+        capture_visual(&app.ui, "instance-editor-900x620", 900.0, 620.0);
         send_key(&app.ui, "\u{001b}", true);
         send_key(&app.ui, "\u{001b}", false);
         app.poll_events();
@@ -3549,10 +3679,43 @@ mod tests {
         app.poll_events();
         assert_eq!(app.ui.get_current_view(), 2);
         capture_visual(&app.ui, "settings-general", 1000.0, 900.0);
+        capture_visual(&app.ui, "settings-general-900x620", 900.0, 620.0);
         send_key(&app.ui, "\u{001b}", true);
         send_key(&app.ui, "\u{001b}", false);
         app.poll_events();
         assert_eq!(app.ui.get_current_view(), 0);
+
+        // macOS window lifecycle shortcuts: Command arrives as modifiers.control in Slint.
+        assert_eq!(app.ui.get_macos_mode(), cfg!(target_os = "macos"));
+        let close_requests = Rc::new(std::cell::Cell::new(0u32));
+        let close_counter = close_requests.clone();
+        app.ui.window().on_close_requested(move || {
+            close_counter.set(close_counter.get() + 1);
+            slint::CloseRequestResponse::KeepWindowShown
+        });
+        app.ui.set_macos_mode(true);
+        assert!(!app.ui.window().is_minimized());
+        send_shortcut(&app.ui, "m");
+        app.poll_events();
+        assert!(app.ui.window().is_minimized());
+        app.ui.window().set_minimized(false);
+        send_shortcut(&app.ui, "q");
+        app.poll_events();
+        assert_eq!(close_requests.get(), 1);
+        send_shortcut(&app.ui, "w");
+        app.poll_events();
+        assert_eq!(close_requests.get(), 2);
+        send_shortcut(&app.ui, ",");
+        app.poll_events();
+        assert_eq!(app.ui.get_current_view(), 2);
+        send_key(&app.ui, "\u{001b}", true);
+        send_key(&app.ui, "\u{001b}", false);
+        app.poll_events();
+        assert_eq!(app.ui.get_current_view(), 0);
+        app.ui.set_macos_mode(false);
+        send_shortcut(&app.ui, "q");
+        app.poll_events();
+        assert_eq!(close_requests.get(), 2);
 
         // Preview launch switches to the log console and streams a redacted plan.
         app.ui.invoke_preview_launch();
@@ -3590,6 +3753,7 @@ mod tests {
         assert_eq!(app.ui.get_current_view(), 0);
         click_accessible(&app.ui, "Duplicate Instance");
         assert!(app.ui.get_duplicate_dialog_open());
+        capture_visual(&app.ui, "duplicate-instance-dialog-900x620", 900.0, 620.0);
         app.ui.set_copy_target("DemoCopy".into());
         click_accessible(&app.ui, "Duplicate");
         wait_for_idle(&app);
@@ -3612,6 +3776,7 @@ mod tests {
         app.ui.invoke_select_instance_by_name("Demo".into());
         let export_path = temp.0.join("exported-demo");
         click_accessible(&app.ui, "Export Instance");
+        capture_visual(&app.ui, "export-instance-dialog-900x620", 900.0, 620.0);
         app.ui
             .set_export_destination(export_path.to_string_lossy().to_string().into());
         click_accessible(&app.ui, "Export");
@@ -3627,6 +3792,7 @@ mod tests {
             "demo.desktop"
         });
         click_accessible(&app.ui, "Create Shortcut");
+        capture_visual(&app.ui, "shortcut-instance-dialog-900x620", 900.0, 620.0);
         app.ui
             .set_shortcut_destination(shortcut_path.to_string_lossy().to_string().into());
         click_accessible(&app.ui, "Save Shortcut");
@@ -3651,6 +3817,7 @@ mod tests {
         click_accessible(&app.ui, "Import and Download Menu");
         click_accessible(&app.ui, "Import Instance");
         assert!(app.ui.get_import_dialog_open());
+        capture_visual(&app.ui, "import-instance-dialog-900x620", 900.0, 620.0);
         app.ui.set_import_name("DemoImported".into());
         app.ui
             .set_import_path(export_path.to_string_lossy().to_string().into());
@@ -3683,6 +3850,17 @@ mod tests {
         app.ui.set_instance_jvm_args("-Xmx2G".into());
         app.ui.set_instance_window_width("1024".into());
         app.ui.set_instance_window_height("768".into());
+        assert_visible_text_inputs_labeled(&app.ui);
+        assert!(
+            i_slint_backend_testing::ElementHandle::find_by_accessible_label(
+                &app.ui,
+                "Instance JVM arguments"
+            )
+            .next()
+            .is_some(),
+            "instance JVM arguments text area must expose its accessible label"
+        );
+        capture_visual(&app.ui, "editor-settings-dark-1000x900", 1000.0, 900.0);
         click_accessible(&app.ui, "Save Settings");
         wait_for_idle(&app);
         let metadata: Value =
@@ -3696,15 +3874,32 @@ mod tests {
 
         // Loading latest.log through the editor log section.
         fs::create_dir_all(instance_dir.join("logs")).unwrap();
-        fs::write(instance_dir.join("logs/latest.log"), "log line one\n").unwrap();
+        fs::write(
+            instance_dir.join("logs/latest.log"),
+            "[12:00:00] [INFO] Starting Minecraft test-release\n\
+             [12:00:01] [WARN] Synthetic warning for visual QA\n\
+             [12:00:02] [ERROR] Synthetic error for visual QA\n\
+             log line one\n",
+        )
+        .unwrap();
         click_accessible(&app.ui, "Minecraft Log");
         wait_for_idle(&app);
         assert!(app.ui.get_log_text().contains("log line one"));
+        assert_visible_text_inputs_labeled(&app.ui);
+        assert!(
+            i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app.ui, "Search log")
+                .next()
+                .is_some(),
+            "log search field must expose an accessible label"
+        );
+        capture_visual(&app.ui, "log-viewer-dark-1000x900", 1000.0, 900.0);
+        capture_visual(&app.ui, "log-viewer-dark-900x620", 900.0, 620.0);
 
         click_accessible(&app.ui, "Close Instance Editor");
         app.ui.invoke_select_instance_by_name("DemoCopy".into());
         click_accessible(&app.ui, "Delete Instance");
         assert!(app.ui.get_delete_dialog_open());
+        capture_visual(&app.ui, "delete-instance-dialog-900x620", 900.0, 620.0);
         click_accessible(&app.ui, "Delete");
         wait_for_idle(&app);
         assert_eq!(app.ui.get_all_instances().row_count(), 2);
@@ -3715,6 +3910,7 @@ mod tests {
         click_accessible(&app.ui, "Switch to List View");
         wait_for_idle(&app);
         assert!(app.ui.get_list_view());
+        capture_visual(&app.ui, "main-dark-list-1000x720", 1000.0, 720.0);
         let config_text = fs::read_to_string(data_dir.join("config.toml")).unwrap();
         assert!(config_text.contains("ui_instance_view = \"list\""));
         click_accessible(&app.ui, "Global Settings");
@@ -3734,6 +3930,7 @@ mod tests {
         click_accessible(&app.ui, "Save Changes");
         wait_for_idle(&app);
         capture_visual(&app.ui, "settings-light", 1000.0, 900.0);
+        capture_visual(&app.ui, "settings-light-900x620", 900.0, 620.0);
         assert!(!app.ui.get_group_instances());
         assert!(!app.ui.get_watermark_enabled());
         assert!(app.ui.get_transparency_enabled());
@@ -3762,6 +3959,7 @@ mod tests {
         click_accessible(&app.ui, "Save Changes");
         wait_for_idle(&app);
         capture_visual(&app.ui, "settings-dark", 1000.0, 900.0);
+        capture_visual(&app.ui, "settings-dark-900x620", 900.0, 620.0);
         let config_text = fs::read_to_string(data_dir.join("config.toml")).unwrap();
         assert!(
             config_text.contains("ui_theme = \"dark\""),
@@ -3793,6 +3991,7 @@ mod tests {
             .set_size(slint::LogicalSize::new(1000.0, 1050.0));
         click_accessible(&app.ui, "Java");
         capture_visual(&app.ui, "java-manager", 1000.0, 1050.0);
+        capture_visual(&app.ui, "java-manager-900x620", 900.0, 620.0);
         app.ui
             .set_config_java_path(fake_java_canonical.to_string_lossy().to_string().into());
         click_accessible(&app.ui, "Probe");
@@ -3807,7 +4006,7 @@ mod tests {
         click_accessible(&app.ui, "Select Java 21 managed for global default");
         click_accessible(&app.ui, "Use Global");
         wait_for_idle(&app);
-        let managed_java_path = fs::canonicalize(data_dir.join("java/21/bin/java"))
+        let managed_java_path = fs::canonicalize(data_dir.join("java/21").join(managed_executable))
             .unwrap()
             .to_string_lossy()
             .into_owned();
@@ -3911,6 +4110,7 @@ mod tests {
         click_accessible(&app.ui, "Refresh Avatars");
         wait_for_idle(&app);
         capture_visual(&app.ui, "accounts-dialog", 1000.0, 900.0);
+        capture_visual_with_theme(&app.ui, "accounts-light-1000x900", 1000.0, 900.0, "light");
         assert!(app.ui.get_status_text().contains("Cached"));
         click_accessible(&app.ui, "Switch to account Beta");
         wait_for_idle(&app);
@@ -3927,6 +4127,7 @@ mod tests {
         assert!(app.ui.get_login_dialog_open());
         assert!(app.ui.get_login_error().contains("offline mode"));
         assert!(app.ui.get_status_text().contains("failed"));
+        capture_visual(&app.ui, "login-dialog-error-dark-1000x900", 1000.0, 900.0);
         click_accessible(&app.ui, "Retry Microsoft sign-in");
         wait_for_idle(&app);
         assert!(app.ui.get_login_dialog_open());
@@ -3936,10 +4137,41 @@ mod tests {
         app.ui.set_config_offline_mode(false);
         click_accessible(&app.ui, "Save Changes");
         wait_for_idle(&app);
+        // Synthetic pending device-code state: no real URL, code, or credential.
+        app.ui.set_login_dialog_open(true);
+        app.ui
+            .set_login_uri("https://example.invalid/device".into());
+        app.ui.set_login_code("ABCD-EFGH".into());
+        app.ui.set_login_expires_in(540);
+        app.ui.set_login_copy_status("Copied to clipboard".into());
+        app.ui
+            .set_status_text("Waiting for Microsoft authorization...".into());
+        assert_visible_text_inputs_labeled(&app.ui);
+        capture_visual(&app.ui, "login-dialog-dark-1000x900", 1000.0, 900.0);
+        capture_visual(&app.ui, "login-dialog-dark-900x620", 900.0, 620.0);
+        app.ui.set_login_dialog_open(false);
+        app.ui.set_login_uri("".into());
+        app.ui.set_login_code("".into());
+        app.ui.set_login_expires_in(0);
+        app.ui.set_login_copy_status("".into());
+        app.ui.set_status_text("Ready".into());
         app.ui.set_login_uri("file:///etc/passwd".into());
         app.ui.invoke_open_login_url();
         assert!(app.ui.get_status_text().contains("Could not open browser"));
         app.ui.set_login_uri("".into());
+        app.ui.set_settings_section("advanced".into());
+        wait_for_idle(&app);
+        assert_visible_text_inputs_labeled(&app.ui);
+        assert!(
+            i_slint_backend_testing::ElementHandle::find_by_accessible_label(
+                &app.ui,
+                "Global JVM arguments"
+            )
+            .next()
+            .is_some(),
+            "global JVM arguments text area must expose its accessible label"
+        );
+        capture_visual(&app.ui, "settings-advanced-dark-900x620", 900.0, 620.0);
         click_accessible(&app.ui, "Close Settings");
         assert_eq!(app.ui.get_current_view(), 0);
         click_accessible(&app.ui, "Account menu, active account Beta");
@@ -4020,6 +4252,7 @@ mod tests {
         wait_for_idle(&app);
         assert_eq!(app.ui.get_editor_loader_choice(), "Fabric");
         assert_eq!(app.ui.get_editor_loader_version_choice(), "0.16.10");
+        capture_visual(&app.ui, "editor-version-dark-1000x900", 1000.0, 900.0);
         click_accessible(&app.ui, "Remove Loader");
         wait_for_idle(&app);
         assert_eq!(app.ui.get_selected_loader(), "Vanilla");
@@ -4034,6 +4267,64 @@ mod tests {
         assert_eq!(removed_meta["loader"], json!("Vanilla"));
         assert_eq!(fs::read(&keep_file).unwrap(), b"keep");
         assert!(!data_dir.join("instances/.locks/Demo.lock").exists());
+
+        // Loader-default artwork in the library (Fabric/Quilt/Forge/NeoForge).
+        for (name, loader, loader_version, loader_id) in [
+            (
+                "FabricLab",
+                "Fabric",
+                "0.16.10",
+                "fabric-loader-0.16.10-test-release",
+            ),
+            (
+                "QuiltLab",
+                "Quilt",
+                "0.30.2",
+                "quilt-loader-0.30.2-test-release",
+            ),
+            ("ForgeLab", "Forge", "52.1.22", "forge-52.1.22-test-release"),
+            (
+                "NeoForgeLab",
+                "NeoForge",
+                "21.1.269",
+                "neoforge-21.1.269-test-release",
+            ),
+        ] {
+            let dir = data_dir.join("instances").join(name);
+            fs::create_dir_all(dir.join("minecraft")).unwrap();
+            let mut meta = removed_meta.clone();
+            meta["name"] = json!(name);
+            meta["loader"] = json!(loader);
+            meta["loader_version"] = json!(loader_version);
+            meta["loader_id"] = json!(loader_id);
+            meta["loader_profile_sha256"] = json!("b".repeat(64));
+            meta["icon"] = json!("auto");
+            fs::write(
+                dir.join("instance.json"),
+                serde_json::to_vec(&meta).unwrap(),
+            )
+            .unwrap();
+        }
+        app.ui.set_current_view(0);
+        app.ui.invoke_refresh_state();
+        wait_for_idle(&app);
+        app.ui.invoke_select_instance_by_name("ForgeLab".into());
+        assert_eq!(app.ui.get_selected_loader(), "Forge");
+        assert_eq!(
+            app.ui.get_selected_icon_variant(),
+            11,
+            "auto Forge instances use Forge-default artwork"
+        );
+        capture_visual(&app.ui, "main-loaders-dark-1000x720", 1000.0, 720.0);
+        capture_visual(&app.ui, "main-loaders-dark-900x620", 900.0, 620.0);
+        capture_visual_with_theme(
+            &app.ui,
+            "main-loaders-light-1000x720",
+            1000.0,
+            720.0,
+            "light",
+        );
+        app.ui.invoke_select_instance_by_name("Demo".into());
 
         // Offline mode setting, offline account management, and readiness UI.
         app.ui.set_current_view(2);
@@ -4061,7 +4352,9 @@ mod tests {
         app.ui.set_settings_section("accounts".into());
         wait_for_idle(&app);
         click_accessible(&app.ui, "Add Offline Account");
+        assert_visible_text_inputs_labeled(&app.ui);
         capture_visual(&app.ui, "offline-account-dialog", 1000.0, 900.0);
+        capture_visual(&app.ui, "offline-account-dialog-900x620", 900.0, 620.0);
         assert!(app.ui.get_offline_account_open());
         app.ui.set_offline_account_username("LocalGui".into());
         click_accessible(&app.ui, "Create Offline Account");
@@ -4119,6 +4412,13 @@ mod tests {
         wait_for_idle(&app);
         click_accessible(&app.ui, "Launch Options");
         assert!(app.ui.get_launch_options_open());
+        capture_visual(
+            &app.ui,
+            "launch-options-dialog-dark-1000x900",
+            1000.0,
+            900.0,
+        );
+        capture_visual(&app.ui, "launch-options-dialog-dark-900x620", 900.0, 620.0);
         click_accessible(&app.ui, "Check Offline");
         wait_for_idle(&app);
         assert!(app.ui.get_offline_readiness_open());
@@ -4127,13 +4427,19 @@ mod tests {
             .get_offline_readiness_report()
             .to_string()
             .contains("["));
+        capture_visual(&app.ui, "offline-readiness-dialog-900x620", 900.0, 620.0);
         click_accessible(&app.ui, "Close");
         wait_for_idle(&app);
         assert!(!app.ui.get_offline_readiness_open());
 
         app.ui.set_about_dialog_open(true);
         capture_visual(&app.ui, "about-dialog", 1000.0, 900.0);
+        capture_visual(&app.ui, "about-dialog-900x620", 900.0, 620.0);
         app.ui.set_about_dialog_open(false);
+        app.ui.set_shortcuts_dialog_open(true);
+        capture_visual_macos_mode(&app.ui, "shortcuts-dialog-macos-1000x900", 1000.0, 900.0);
+        capture_visual_macos_mode(&app.ui, "shortcuts-dialog-macos-900x620", 900.0, 620.0);
+        app.ui.set_shortcuts_dialog_open(false);
         app.ui.set_current_view(0);
         app.ui.set_theme_mode("light".into());
         apply_appearance(&app.ui);
