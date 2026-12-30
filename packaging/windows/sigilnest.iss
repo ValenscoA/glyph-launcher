@@ -45,7 +45,10 @@ AppSupportURL=https://github.com/ValenscoA/sigilnest
 AppUpdatesURL=https://github.com/ValenscoA/sigilnest
 DefaultDirName={localappdata}\Programs\SigilNest
 DefaultGroupName=SigilNest
-DisableProgramGroupPage=yes
+; Inno ignores /GROUP when DisableProgramGroupPage is yes. Keep the page
+; enabled so silent installs can use an isolated group via /GROUP while
+; normal interactive installs still offer the standard Start Menu folder page.
+DisableProgramGroupPage=no
 AllowNoIcons=yes
 PrivilegesRequired=lowest
 UsePreviousAppDir=yes
