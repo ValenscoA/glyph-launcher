@@ -477,15 +477,17 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
 
-      # upload-artifact archive:false uploads raw files; download-artifact
-      # with merge-multiple:false places each matched artifact in its own
-      # directory under path. The verification step below locates files by
-      # name anywhere under dist/macos so both separate-directory and flat
-      # layouts are accepted (hosted-run observation will confirm layout).
+      # upload-artifact archive:false raw single-file uploads are exposed by
+      # GitHub as file-backed artifacts named after the uploaded file (for
+      # example SigilNest-0.1.0-macos-arm64.dmg), not after the upload step's
+      # `name:` field. download-artifact with merge-multiple:false places each
+      # matched artifact in its own directory under path. The verification step
+      # below locates files by name anywhere under dist/macos so both
+      # separate-directory and flat layouts are accepted.
       - name: Download macOS artifacts
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
-          pattern: sigilnest-macos-${{ matrix.arch }}-*
+          pattern: SigilNest-*-macos-${{ matrix.arch }}*
           path: dist/macos
           merge-multiple: false
 
