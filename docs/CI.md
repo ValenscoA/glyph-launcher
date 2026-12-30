@@ -336,7 +336,7 @@ Uploaded baseline artifacts (unexpired): `sigilnest-linux-x86_64-ci.tar.gz`
 `sigilnest-macos-x86_64-ci.tar.gz` (14,359,522). This run confirms the
 M4.4.1 baseline remains green with the M4.4.2 changes.
 
-### Windows Distribution run `52600441245` — distribution jobs blocked
+### Windows Distribution run `52600441245` — pre-fix manifest failure
 
 Workflow: https://github.com/ValenscoA/sigilnest/actions/runs/52600441245
 
@@ -352,21 +352,21 @@ self-tests, headless/software Slint GUI snapshots, native Credential Manager
 roundtrip, pinned Inno Setup installation, and the old/new CI-version builds
 (including old installer compilation and verification). They failed in
 `scripts/verify-windows-binary.ps1` when parsing the embedded application
-manifest: the resource read from `sigilnest.exe` begins with leading
+manifest: the resource read from `sigilnest.exe` began with leading
 whitespace before `<?xml ...?>`, and .NET `[xml]` rejects whitespace before
 the XML declaration (`Unexpected XML declaration... Line 1, position 4`).
-Consequently native smoke, packaging, portable lifecycle, installer
-lifecycle, native GUI probe, and installer/portable artifact uploads did not
-run in this run. No Windows installer/portable/checksum artifacts were
-uploaded.
 
-**Repair budget:** initial implementation push `8b92d44` plus five authorized
-repair pushes (`8004dee`, `f7282c0`, `afd149a`, `38864e5`, `4bb2565`) have
-been consumed. Next recommended action (requires owner approval for a sixth
-repair push): trim the manifest string before XML parsing in
-`scripts/verify-windows-binary.ps1` (`$manifest = $manifest.Trim()` before
-`[xml]$manifestXml = $manifest`) and rerun the Windows Distribution workflow;
-then verify the installer/portable artifacts and checksums.
+Root-cause inspection of the released baseline `sigilnest.exe` showed the
+RT_MANIFEST resource bytes started `20 3c 3f 78 6d 6c` (` <?xml...`) and
+contained double spaces between elements. The defect originated in
+`winresource::set_manifest()` emitting every trimmed line as a quoted RC
+string with surrounding spaces, not in the verification helper. `build.rs`
+now embeds `OUT_DIR/sigilnest.manifest` verbatim via `set_manifest_file`
+with build-time XML boundary assertions; `scripts/verify-windows-binary.ps1`
+uses strict UTF-8 decoding and continues to require the XML declaration at
+byte 0 and the asm.v1 `assembly` root. Native smoke, packaging, portable and
+installer lifecycle, native GUI probe, and installer/portable artifact
+uploads must pass in the next run before those artifacts are available.
 
 ## Owner commands
 
