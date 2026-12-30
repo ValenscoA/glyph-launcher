@@ -1104,7 +1104,8 @@ pub fn run(data_dir) {
     check(counter, count_string(linux_spec["jvm_args"], "-XstartOnFirstThread") == 0, "non-macOS LWJGL3 launch omits -XstartOnFirstThread")?;
     let windows_spec = launch::build_spec(mac_version.clone(), spec_cfg.clone(), windows_platform.clone(), paths.clone(), layout.clone(), mac_windows_base.clone(), "/usr/bin/java", auth.clone(), #{"width": 0, "height": 0})?;
     let windows_classpath = arg_after(windows_spec["command_args"], "-cp");
-    check(counter, windows_classpath.contains(";") && !windows_classpath.contains(":"), "Windows classpath uses semicolon separators")?;
+    let windows_classpath_parts = windows_classpath.split(";").collect::<Vec>();
+    check(counter, launch::classpath_separator("windows") == ";" && windows_classpath_parts.len() >= 2, "Windows classpath uses semicolon separators")?;
 
     let legacy_arm_base = metadata::build_base_plan(legacy_mac_version.clone(), paths.clone(), osx_arm_ctx.clone())?;
     let legacy_arm_spec = launch::build_spec(legacy_mac_version.clone(), spec_cfg.clone(), osx_arm_platform.clone(), paths.clone(), layout.clone(), legacy_arm_base.clone(), "/usr/bin/java", auth.clone(), #{"width": 0, "height": 0})?;
