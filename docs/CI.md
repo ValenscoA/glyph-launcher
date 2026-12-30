@@ -446,6 +446,13 @@ M2.1 was exercised on `feature/m2.1-authentication` through
   were downloaded; every `SHA256SUMS` entry verified (7 files each for Linux
   x86_64/ARM64 and macOS ARM64/x86_64; 6 files each for Windows
   x86_64/ARM64).
+- **Live authentication (not run in CI):** the project owner separately
+  confirmed live Microsoft authentication on Linux x86_64 with the bundled
+  public client ID (see `docs/AUTHENTICATION.md`). Automatic token rotation,
+  GUI sign-in, custom client-ID override precedence, authenticated Minecraft
+  launch, portable/offline-mode live checks, Linux aarch64, and Windows/macOS
+  live authentication remain unverified. CI continues to use deterministic
+  fixtures only.
 
 ## Owner commands
 

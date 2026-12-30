@@ -7,9 +7,10 @@ Windows Distribution run is blocked at the application manifest XML
 verification parser (leading whitespace before `<?xml`), so installer,
 portable ZIP, and distribution checksum artifacts have not yet been uploaded;
 see `docs/CI.md` for the exact status and next fix. Physical Windows desktop,
-interactive GUI, Credential Manager, live sign-in, and actual Minecraft
-gameplay verification remain deferred to **M4.4.5**; do not treat CI results
-as physical-device verification.
+interactive GUI, Credential Manager, Windows physical live sign-in
+(owner-confirmed on Linux x86_64 with the bundled client ID in M2.1), and
+actual Minecraft gameplay verification remain deferred to **M4.4.5**; do not
+treat CI results as physical-device verification.
 
 ## 1. Identify Windows and CPU architecture
 
@@ -205,8 +206,9 @@ real credentials or Minecraft access tokens.
    icon, file description, version, CLI/GUI startup from Explorer/desktop/
    Start Menu/PowerShell/Command Prompt/Terminal/unrelated CWD.
 2. Verify Credential Manager storage, refresh, logout cleanup, portable
-   namespace behavior, and live Microsoft sign-in once M2 credentials are
-   approved.
+   namespace behavior, and live Microsoft sign-in (owner-confirmed on Linux
+   x86_64 with the bundled client ID in M2.1; Windows physical verification
+   pending).
 3. Verify real Java 8/17/21/25 discovery/install/repair/remove and launch
    Vanilla/Fabric/Quilt/Forge/NeoForge instances offline/online; confirm no
    console window for `javaw.exe` and argument-file cleanup.

@@ -53,8 +53,8 @@ required local toolchain/SDK is unavailable; **Unsupported** and
 | Minecraft native libraries | Native verified (1.7.10/1.12.2/1.20.4/1.21.1/26.4.1 + loaders) | Implemented, unverified; metadata-dependent | Implemented, unverified; metadata-dependent | Implemented, unverified; modern metadata only | Implemented, unverified; modern metadata only | Implemented, unverified |
 | Offline accounts | Native verified | CI verified | CI verified | CI verified | CI verified | CI verified |
 | Offline launch planning | Native verified | CI verified | CI verified | CI verified | CI verified | CI verified |
-| Microsoft authentication | Implemented, fixture verified (bundled official public client ID + custom precedence; live owner check pending) | CI verified (fixtures + release-default bundled-ID check; live pending) | CI verified (fixtures + release-default bundled-ID check; live pending) | CI verified (fixtures + release-default bundled-ID check; live pending) | CI verified (fixtures + release-default bundled-ID check; live pending) | CI verified (fixtures + release-default bundled-ID check; live pending) |
-| OS credential storage | Fixture verified + optional native Secret Service unit (portable/legacy migration; live owner check pending) | CI verified (test backend + release-default status check) | CI verified (test backend; Credential Manager live owner check pending) | CI verified (test backend; Credential Manager live owner check pending) | CI verified (test backend; Keychain live owner check pending) | CI verified (test backend; Keychain live owner check pending) |
+| Microsoft authentication | Fixture verified + owner-confirmed live authentication on Linux x86_64 with the bundled ID; GUI, automatic rotation, custom-ID override, portable/offline-mode, and authenticated launch live checks unverified | CI verified (fixtures + release-default bundled-ID check; live authentication unverified) | CI verified (fixtures + release-default bundled-ID check; live authentication unverified) | CI verified (fixtures + release-default bundled-ID check; live authentication unverified) | CI verified (fixtures + release-default bundled-ID check; live authentication unverified) | CI verified (fixtures + release-default bundled-ID check; live authentication unverified) |
+| OS credential storage | Fixture verified + optional native Secret Service unit (portable/legacy migration; owner-confirmed live Linux x86_64 sign-in with bundled ID; migration/portable live checks unverified) | CI verified (test backend + release-default status check) | CI verified (test backend; Credential Manager live sign-in unverified; physical deferred to M4.4.5) | CI verified (test backend; Credential Manager live sign-in unverified; physical deferred to M4.4.5) | CI verified (test backend; Keychain live sign-in unverified; physical deferred to M4.4.5) | CI verified (test backend; Keychain live sign-in unverified; physical deferred to M4.4.5) |
 | Vanilla Minecraft | Native verified (offline startup 1.7.10–26.4.1; full lifecycle 26.4.1) | Implemented, unverified | Implemented, unverified | Implemented, unverified (modern metadata only) | Implemented, unverified (modern metadata; legacy needs Rosetta x64) | Implemented, unverified |
 | Fabric | Native verified (0.20.1 / 1.21.1 startup) | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
 | Quilt | Native verified (0.30.2 / 1.21.1 startup) | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified | Implemented, unverified |
@@ -92,7 +92,7 @@ repository MSRV is **Rust 1.95**, set by Slint 1.19.1; Rune 0.14.2 requires
 | parlance | 0.1.1 (pinned lock) | 1.88 | MIT OR Apache-2.0 | Transitive via Slint fontique; 0.1.1 pinned instead of 0.1.2 (which requires Rust 1.96) so declared MSRV 1.95 remains valid. |
 | tokio | 1.55.0 | 1.85 | MIT | `macros`, `rt-multi-thread`, `fs`, `time`, `process`, `net`, `io-util`; Windows process creation uses `CREATE_NO_WINDOW` for captured/streamed children. |
 | reqwest / rustls / ring | 0.12.28 / 0.23.49 / 0.17.14 | reqwest 1.64, rustls 1.71, ring 1.66 | MIT/Apache-2.0; Apache-2.0/ISC/MIT; Apache-2.0 AND ISC | `rustls-tls` uses webpki-roots and ring; no OpenSSL/system TLS dependency. ring builds C/asm on build host. |
-| keyring | 4.2.0 (`v1`) | 1.88 | MIT OR Apache-2.0 | v1 enables Apple Keychain, Windows Credential Manager, Linux Secret Service; no plaintext fallback. Windows Credential Manager synthetic roundtrip is CI-tested on Windows runners; live sign-in remains an owner-controlled M2.1 checklist item. |
+| keyring | 4.2.0 (`v1`) | 1.88 | MIT OR Apache-2.0 | v1 enables Apple Keychain, Windows Credential Manager, Linux Secret Service; no plaintext fallback. Windows Credential Manager synthetic roundtrip is CI-tested on Windows runners; owner-confirmed live Linux x86_64 sign-in with bundled ID, while Windows/macOS live sign-in and other M2.1 live scenarios remain unverified (physical verification deferred to M4.4.5). |
 | windows | 0.62.2 | 1.82 | MIT OR Apache-2.0 | Windows-only scoped Win32/COM APIs for shell links, AppUserModelID, Job Objects, and startup error dialogs (`src/native/win32.rs`); not linked on Linux/macOS. |
 | winresource | 0.1.34 (build) | not declared; builds on MSRV 1.95 | MIT | Windows build-only embedding of icon, manifest, and VERSIONINFO resources; requires Windows SDK `rc.exe` on Windows build hosts. |
 | zip | 9.10.1 | 1.89 | MIT | `deflate` only; pure-Rust flate2 backend; bounded, rejects traversal/symlinks/reserved names/case collisions. |
@@ -411,6 +411,9 @@ Run after the last code edit for M4.4.1:
 - Native file dialogs, signed/notarized bundles, localized macOS app menu,
   Windows Snap Layouts integration, and full physical-device gameplay matrix
   are deferred to M4.4.2–M4.4.5.
-- Live Microsoft authentication with the bundled public client ID/authenticated
-  Minecraft launch remains an owner-controlled M2.1 checklist item; CI never
-  uses real accounts or secrets.
+- The project owner has confirmed live Microsoft authentication on Linux
+  x86_64 with the bundled public client ID; automatic token rotation, GUI
+  sign-in, custom client-ID override precedence, authenticated Minecraft
+  launch, portable/offline-mode live checks, Linux aarch64, and Windows/macOS
+  live authentication remain unverified M2.1 checklist items; CI never uses
+  real accounts or secrets.

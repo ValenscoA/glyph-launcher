@@ -167,8 +167,10 @@ in the verifier.
 
 - Interactive Windows GUI visual appearance, DPI/titlebar behavior, native
   file dialogs, and multi-monitor behavior require physical verification.
-- Live Microsoft sign-in and live authenticated Minecraft launch remain
-  pending M2 credentials/approval; fixture-server tests cover protocol paths.
+- The project owner later confirmed live Microsoft authentication on Linux
+  x86_64 with the bundled public client ID (M2.1); live authenticated Minecraft
+  launch, automatic token rotation, GUI sign-in, and Windows/macOS live
+  authentication remain unverified; fixture-server tests cover protocol paths.
 - Installer signing, release publishing, and GitHub Releases are out of
   scope for M4.4.2.
 - Inno Setup ARM64 bootstrapper runs under x64 emulation on Windows 11 Arm;

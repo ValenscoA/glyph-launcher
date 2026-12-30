@@ -1,6 +1,6 @@
 # SigilNest authentication and accounts (M2.1)
 
-Status: **M2.1 implementation**. Automated verification uses deterministic local fixtures, mock endpoints, and a debug-only keyring test backend. Interactive sign-in with a real Microsoft account and a real authenticated Minecraft launch are owner-controlled manual checks (see [Owner-controlled live verification checklist](#owner-controlled-live-verification-checklist-af)); they are not executed by agents or CI. Windows/macOS physical desktop verification remains deferred to M4.4.5.
+Status: **M2.1 implementation**. Automated verification uses deterministic local fixtures, mock endpoints, and a debug-only keyring test backend. The project owner has confirmed live Microsoft authentication on Linux x86_64 with the bundled public client ID (reported by the owner; not re-executed by agents or CI). GUI sign-in, automatic token rotation, custom client-ID override precedence, authenticated Minecraft launch/in-game login, portable/offline-mode live checks, Linux aarch64, and Windows/macOS live authentication remain unverified (see [Owner-controlled live verification checklist](#owner-controlled-live-verification-checklist-af)); Windows/macOS physical desktop verification remains deferred to M4.4.5.
 
 This document covers the Microsoft OAuth device-code flow, bundled and custom client ID configuration, credential storage, refresh/re-authentication, account migration, CLI/GUI behavior, troubleshooting, and the live verification checklist. Offline-mode launch rules and cached offline eligibility are documented in [docs/OFFLINE.md](OFFLINE.md); architecture decisions are in [docs/ARCHITECTURE.md](ARCHITECTURE.md) (ADR-008).
 
@@ -279,17 +279,17 @@ Automated tests use deterministic synthetic credentials, mock HTTP endpoints, an
 
 | Platform | Automated M2.1 coverage | Live verification |
 | --- | --- | --- |
-| Linux x86_64 | `tests/authentication.rs` via `cargo test --locked`; Rune self-tests; release-default `accounts status` check in `ci.yml`; optional native Secret Service unit | Owner checklist A–F pending |
-| Linux aarch64 | Same automated platform job in `ci.yml` | Owner checklist pending |
-| Windows x86_64 | `cargo test --locked` in `ci.yml` and `windows.yml`; release-default `accounts status` check in `ci.yml`; synthetic native Credential Manager roundtrip in `windows.yml` | Owner checklist pending; physical desktop deferred to M4.4.5 |
-| Windows aarch64 | Same automated platform job in `ci.yml` | Owner checklist pending; physical desktop deferred to M4.4.5 |
-| macOS aarch64 | `cargo test --locked`; release-default `accounts status` check in `ci.yml` | Owner checklist pending; physical desktop deferred to M4.4.5 |
-| macOS x86_64 | `cargo test --locked`; release-default `accounts status` check in `ci.yml` | Owner checklist pending; physical desktop deferred to M4.4.5 |
+| Linux x86_64 | `tests/authentication.rs` via `cargo test --locked`; Rune self-tests; release-default `accounts status` check in `ci.yml`; optional native Secret Service unit | Owner-confirmed live authentication with bundled ID on Linux x86_64; GUI, automatic rotation, custom-ID override, portable/offline-mode, and authenticated launch checks unverified |
+| Linux aarch64 | Same automated platform job in `ci.yml` | Live authentication unverified (no owner live run recorded) |
+| Windows x86_64 | `cargo test --locked` in `ci.yml` and `windows.yml`; release-default `accounts status` check in `ci.yml`; synthetic native Credential Manager roundtrip in `windows.yml` | Live authentication unverified; physical desktop deferred to M4.4.5 |
+| Windows aarch64 | Same automated platform job in `ci.yml` | Live authentication unverified; physical desktop deferred to M4.4.5 |
+| macOS aarch64 | `cargo test --locked`; release-default `accounts status` check in `ci.yml` | Live authentication unverified; physical desktop deferred to M4.4.5 |
+| macOS x86_64 | `cargo test --locked`; release-default `accounts status` check in `ci.yml` | Live authentication unverified; physical desktop deferred to M4.4.5 |
 | MSRV Rust 1.95 | `cargo check --locked --all-targets` compiles the library and integration test targets, including `tests/authentication.rs` | Not applicable (compile-only job) |
 
 The release-default CI step runs the release binary `accounts status` in a fresh temporary data directory with client-ID/debug-hook environment variables cleared. It asserts the bundled official ID and source `bundled`, and rejects token-like fields. It performs no network access, login, or keyring lookup.
 
-M2.1 is implemented. Observed local test counts: 264 Rune self-test checks, 63 Rust unit tests, 20 authentication integration tests, and 31 CLI integration tests; local fmt, Clippy `-D warnings`, release build, MSRV 1.95 check, Linux native smoke (26 pass / 1 optional GUI skip), actionlint+ShellCheck, PowerShell parse, and `git diff --check` passed. Hosted CI run `52676954242` (commit `7e06b73`) passed all seven jobs (MSRV 1.95, Linux/Windows/macOS x86_64/ARM64) and all six artifacts were checksum-verified; results and run IDs are recorded in [README.md](../README.md), [AGENTS.md](../AGENTS.md), [ROADMAP.md](../ROADMAP.md), and [docs/CI.md](CI.md). This document does not claim live authentication or physical Windows/macOS verification.
+M2.1 is implemented. Observed local test counts: 264 Rune self-test checks, 63 Rust unit tests, 20 authentication integration tests, and 31 CLI integration tests; local fmt, Clippy `-D warnings`, release build, MSRV 1.95 check, Linux native smoke (26 pass / 1 optional GUI skip), actionlint+ShellCheck, PowerShell parse, and `git diff --check` passed. Hosted CI runs `52676954242` (commit `7e06b73`) and `52682843841` (post-merge commit `50b177a`) passed all seven jobs (MSRV 1.95, Linux/Windows/macOS x86_64/ARM64) and all six artifacts were checksum-verified; results and run IDs are recorded in [README.md](../README.md), [AGENTS.md](../AGENTS.md), [ROADMAP.md](../ROADMAP.md), and [docs/CI.md](CI.md). The project owner has confirmed live Microsoft authentication on Linux x86_64 with the bundled public client ID; automatic token rotation, GUI sign-in, custom client-ID override precedence, authenticated Minecraft launch, portable/offline-mode live checks, Linux aarch64, and Windows/macOS live authentication remain unverified, and physical Windows/macOS verification remains deferred to M4.4.5.
 
 ## Troubleshooting
 
@@ -313,7 +313,7 @@ M2.1 is implemented. Observed local test counts: 264 Rune self-test checks, 63 R
 
 ## Owner-controlled live verification checklist A–F
 
-These checks are for the project owner and are **not executed by agents or CI**. Never commit tokens, keyring exports, or personal account data. Record OS/version and observed results (redacted) only.
+These checks are for the project owner and are **not executed by agents or CI**. Never commit tokens, keyring exports, or personal account data. Record OS/version and observed results (redacted) only. **Owner-confirmed status (Linux x86_64, bundled ID):** live Microsoft authentication succeeded. All other scenarios below remain unverified unless explicitly marked.
 
 ### A. Release-default bundled ID (no env/config)
 
@@ -338,6 +338,8 @@ Active account: none
 
 ### B. Zero-config CLI sign-in (Linux, Windows, macOS)
 
+**Status:** Owner-confirmed live Linux x86_64 authentication with the bundled client ID; GUI sign-in, other platforms, custom client-ID override precedence, and refresh/rotation remain unverified.
+
 1. With no client ID configuration or overrides, run `sigilnest login` (optionally with `--data-dir <temp>`).
 2. Complete device-code approval in a browser; verify the printed URL/code and that no client secret or Graph permission was needed.
 3. Expected public output includes `Minecraft ownership: verified`, `Signed in as <name> (<uuid>).`, and `Active account selected.` No tokens are printed.
@@ -347,6 +349,8 @@ Active account: none
 7. Run `sigilnest logout <account>` and verify keyring entry and metadata are removed.
 
 ### C. Custom client ID precedence and Reset to Default
+
+**Status:** Unverified live (fixture-tested only); custom client-ID precedence and Reset to Default have not been exercised against live Microsoft endpoints.
 
 1. Configure a custom, Minecraft-approved public Entra client ID in `config.toml` as `microsoft_client_id`; run `accounts status` and expect source `config`.
 2. Set `SIGILNEST_MICROSOFT_CLIENT_ID` to the same/different valid GUID; expect source `env`.
@@ -358,6 +362,8 @@ Active account: none
 
 ### D. Refresh and re-authentication lifecycle
 
+**Status:** Unverified live (fixture-tested only); automatic refresh-token rotation has not been exercised against live Microsoft endpoints.
+
 1. With a signed-in Microsoft account, run `sigilnest accounts refresh <account>` and GUI **Refresh**; confirm profile/skin/ownership updates and a sanitized summary (no tokens).
 2. If the token endpoint rotates refresh tokens, verify the rotated token is persisted immediately (a later downstream failure must not lose it) and the final payload is complete.
 3. Revoke/expire the refresh token (or use an expired test account) and attempt refresh/online launch: expect a sanitized error, `needs_reauth = true`, `minecraft_expires_at = 0`, and GUI **Sign In Again** label.
@@ -366,12 +372,16 @@ Active account: none
 
 ### E. Real authenticated Minecraft launch (CLI and GUI)
 
+**Status:** Unverified live (fixture/stub-Java tested only); authenticated Minecraft launch and in-game login have not been performed.
+
 1. With an active Microsoft account, run `sigilnest launch <instance>` online; confirm the game reaches the main menu and can authenticate to an online-mode server/Realms (or otherwise verify in-game login).
 2. Inspect CLI output, GUI logs, `logs/latest.log`, GUI JSON state, and `accounts status` for zero access/refresh tokens or `Authorization` headers; dry-run/plan must show `<redacted>`.
 3. Confirm the Minecraft access token appears only in the Java child arguments (documented unavoidable), the refresh token appears nowhere in args/files/env/logs/GUI, and child environments strip sensitive `SIGILNEST_*`/`GLYPH_*` variables.
 4. In the GUI, verify **Sign in with Microsoft** dialog behavior: Copy Code copies only the temporary code, Open Browser opens the validated HTTPS URL, countdown decreases, Cancel/expiry leaves no partial account, Retry keeps the dialog open after failure, and success closes with feedback. Verify bottom-left selector avatar/name/type/status and account manager actions.
 
 ### F. Cross-platform keyring, migration, portable, and offline
+
+**Status:** Unverified live on Windows/macOS; Linux owner sign-in succeeded with the bundled ID, but cross-platform keyring migration, portable, and offline-mode live checks remain unverified.
 
 1. On Linux (Secret Service), macOS (Keychain), and Windows (Credential Manager), verify sign-in storage, refresh, logout cleanup, and keyring-unavailable/locked error handling with no plaintext fallback.
 2. Test legacy `glyph-launcher` credential migration: valid legacy entry is copied, readback-verified, then deleted; failed/unavailable migration preserves the legacy entry; logout removes both services.
@@ -382,7 +392,7 @@ Active account: none
 ## Limitations
 
 - Minecraft requires the access token as a Java argument; it is visible in the OS process table. SigilNest never logs it and redacts dry-run output, but cannot hide it from the process table.
-- Live interactive device-code sign-in and real authenticated Minecraft launch have not been executed by agents/CI and must not be claimed until the owner completes checklist A–F.
+- Live Microsoft authentication was owner-confirmed on Linux x86_64 with the bundled public client ID; automatic token rotation, GUI sign-in, custom client-ID override precedence, authenticated Minecraft launch, portable/offline-mode live checks, Linux aarch64, and Windows/macOS live authentication remain unverified and are not executed by agents/CI.
 - Windows and macOS physical desktop, GUI, Credential Manager/Keychain, installer, and gameplay verification remain deferred to M4.4.5; hosted CI exercises automated fixtures and release-default checks.
 - Keyring tokens rely on OS keyring protection; SigilNest does not add its own encryption layer. Headless Linux requires a working Secret Service/D-Bus session; there is no plaintext fallback.
 - Keyring operations are synchronous Rune calls: CLI blocks during them and the GUI runs them on its dedicated worker thread, never the UI thread.

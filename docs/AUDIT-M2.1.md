@@ -8,8 +8,12 @@ plus lead-reported local gates (fmt, clippy `-D warnings`, cargo test 63 unit /
 smoke 26 pass/1 optional GUI skip, actionlint/shellcheck/PowerShell parse, `git
 diff --check`). Hosted CI runs `52676954242` (commit `7e06b73`) and
 `52682843841` (post-merge commit `50b177a`) passed all seven jobs and all six
-artifacts were checksum-verified; live auth/real keyring/physical platform
-checks remain unverified. Remaining residuals:
+artifacts were checksum-verified. The project owner has confirmed live Microsoft
+authentication on Linux x86_64 with the bundled public client ID (reported by
+the owner; not re-executed by agents). Automatic token rotation, GUI sign-in,
+custom client-ID override precedence, authenticated Minecraft launch,
+portable/offline-mode live checks, Linux aarch64, and Windows/macOS live
+authentication remain unverified. Remaining residuals:
 L1/L2/L3 Open Low, N2, N4 (Windows debug-only), N6 verification gap, N7,
 L6/L8/L9. Agent 5 ran no builds, tests, live authentication, or real keyring
 inspection.
@@ -680,15 +684,18 @@ Wave 4 status (static review; observed test counts are lead-reported):
 | §7 Logging/redaction | No tokens/user_code in logs/GUI; dry-run redaction; child env prefixes | **Compliant** — M5/M7/L10 resolved; residual L6/N7; user_code not logged in GUI |
 | §8 Native additions | `copy_to_clipboard`, `ui::device_code(expires_in)`, no auth policy in Rust | **Compliant** — `platform.rs:583-655`, `ui.rs:21-25,105-112`; policy stays Rune |
 | §9 File ownership | Only owner files edited; coordination files not committed | **Compliant** — Agent 5 edited only `docs/AUDIT-M2.1.md`; coordination dir untracked |
-| §10 Testing/CI | Synthetic tests, debug-only hooks, release bundled `accounts status`, six platform jobs + MSRV | **Compliant locally / hosted pending** — local gates pass (lead-reported); CI release check added; hosted M2.1 CI pending |
+| §10 Testing/CI | Synthetic tests, debug-only hooks, release bundled `accounts status`, six platform jobs + MSRV | **Compliant / hosted verified** — local gates pass (lead-reported); CI release check added; hosted M2.1 CI runs `52676954242` and `52682843841` passed all seven jobs and six artifacts were checksum-verified |
 
 ## Residual risks / explicitly unverified
 
-- **Live Microsoft authentication (High for milestone completion until owner
-  verification):** no live device-code/refresh/Xbox/XSTS/Minecraft flow was
-  executed by agents; all protocol behavior is synthetic/fixture-verified only.
-  CI never uses real accounts, tokens, client secrets, or production keyring
-  entries.
+- **Live Microsoft authentication (owner-confirmed on Linux x86_64; other
+  scenarios unverified):** the project owner confirmed live Microsoft
+  authentication on Linux x86_64 with the bundled public client ID (reported by
+  the owner; not re-executed by agents). Automatic token rotation, GUI sign-in,
+  custom client-ID override precedence, authenticated Minecraft launch,
+  portable/offline-mode live checks, Linux aarch64, and Windows/macOS live
+  authentication remain unverified. CI never uses real accounts, tokens,
+  client secrets, or production keyring entries.
 - **Real OS keyring backends (Medium):** Linux D-Bus secret-service, Windows
   Credential Manager, and macOS Keychain behavior require native/hosted/physical
   verification. Debug keyring test backend is file-backed plaintext (M8,
@@ -775,14 +782,18 @@ checksum-verified.
 - [ ] Confirm no coordination files under `/tmp/sigilnest-m21-coord` committed;
       only authorized owner files changed.
 - [ ] Update findings statuses/evidence in this document from observed results
-      only; do not claim live Microsoft verification.
+      only; do not claim live Microsoft verification beyond the owner-confirmed
+      Linux x86_64 bundled-ID authentication; mark untested scenarios unverified.
 
 ## Owner-controlled live verification checklist reference
 
-Owner-controlled live Microsoft sign-in, refresh, offline fallback, GUI/CLI
-flows, and real OS keyring verification are documented separately in
-`docs/AUTHENTICATION.md` (maintained by Agent 6/lead). Agents do not execute
-live verification and do not use real accounts, tokens, or keyrings.
+Owner-confirmed live Microsoft authentication on Linux x86_64 with the bundled
+public client ID is recorded in `docs/AUTHENTICATION.md` (reported by the owner;
+not re-executed by agents). Automatic token rotation, GUI sign-in, custom
+client-ID override precedence, authenticated Minecraft launch, portable/offline
+live checks, Linux aarch64, and Windows/macOS live authentication remain
+unverified there. Agents do not execute live verification and do not use real
+accounts, tokens, or keyrings.
 
 ## Revision log
 
@@ -810,3 +821,10 @@ live verification and do not use real accounts, tokens, or keyrings.
   N6/N7/L6/L8/L9 documented. Lead-reported local gates pass; hosted CI/live/
   physical verification still pending. Only `docs/AUDIT-M2.1.md` edited by
   Agent 5.
+- **Post-integration (owner report):** Project owner confirmed live Microsoft
+  authentication on Linux x86_64 with the bundled public client ID. This
+  resolves the previous live-auth milestone blocker; automatic token rotation,
+  GUI sign-in, custom client-ID override precedence, authenticated Minecraft
+  launch, portable/offline-mode live checks, Linux aarch64, and Windows/macOS
+  live authentication remain unverified. Docs updated; no implementation
+  changes.

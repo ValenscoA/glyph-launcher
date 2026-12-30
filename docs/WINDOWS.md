@@ -6,7 +6,8 @@ baseline CI is green. The first Windows Distribution run exposed a
 winresource manifest-embedding defect; the repair embeds the generated
 manifest verbatim and is awaiting hosted verification of the complete
 distribution lifecycle and artifacts. Physical Windows interaction, native
-desktop visual review, live Microsoft sign-in, real game launch, and
+desktop visual review, Windows physical live Microsoft sign-in (owner-confirmed
+on Linux x86_64 with the bundled client ID in M2.1), real game launch, and
 physical multi-monitor testing are deliberately deferred to M4.4.5. Do not
 read "CI verified" as "physically tested".
 

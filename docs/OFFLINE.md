@@ -418,11 +418,12 @@ environment/compositor limitation, not a SigilNest launch-argument failure.
 
 Remaining unverified/blocked after M4.3.1:
 
-- Live Microsoft authentication with the bundled official public client ID and
-  real authenticated Minecraft startup remain owner-controlled manual checks
-  (`docs/AUTHENTICATION.md` checklist A–F; no live credentials were used);
-  offline tests use local fixtures, mock auth servers, and local offline
-  accounts.
+- The project owner has confirmed live Microsoft authentication on Linux
+  x86_64 with the bundled official public client ID; real authenticated
+  Minecraft startup, automatic token rotation, GUI sign-in, portable/offline-mode
+  live checks, Linux aarch64, and Windows/macOS live authentication remain
+  unverified (`docs/AUTHENTICATION.md` checklist A–F); offline tests use local
+  fixtures, mock auth servers, and local offline accounts.
 - Windows/macOS managed Java/loader offline paths and real OS keyring migration
   remain unverified (Linux x86_64 fixture/target only).
 - Minecraft's own online-mode server rejection and Realms behavior were not
