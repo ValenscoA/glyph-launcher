@@ -15,6 +15,9 @@ on:
 
 permissions:
   contents: read
+  # Read-only access to this run's file-backed artifacts for the downstream
+  # macOS artifact verification job (downloaded via the artifacts API).
+  actions: read
 
 concurrency:
   group: macos-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -480,16 +483,48 @@ jobs:
       # upload-artifact archive:false raw single-file uploads are exposed by
       # GitHub as file-backed artifacts named after the uploaded file (for
       # example SigilNest-0.1.0-macos-arm64.dmg), not after the upload step's
-      # `name:` field. download-artifact with merge-multiple:false places each
-      # matched artifact in its own directory under path. The verification step
-      # below locates files by name anywhere under dist/macos so both
-      # separate-directory and flat layouts are accepted.
+      # `name:` field. They are downloaded here through the read-only
+      # actions/artifacts API (the artifact zip endpoint returns the raw file
+      # for file-backed artifacts); the raw-file layout of
+      # actions/download-artifact failed for these artifacts on hosted runners.
       - name: Download macOS artifacts
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: SigilNest-*-macos-${{ matrix.arch }}*
-          path: dist/macos
-          merge-multiple: false
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist/macos
+          list="$RUNNER_TEMP/sigilnest-artifacts.txt"
+          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?per_page=100" --paginate \
+            --jq '.artifacts[] | "\(.id) \(.name)"' \
+            | grep -E "^[0-9]+ SigilNest-.*-macos-${ARCH}(\.dmg|\.zip|-SHA256SUMS\.txt)$" > "$list" || true
+          count="$(wc -l < "$list" | tr -d '[:space:]')"
+          if [ "$count" -ne 3 ]; then
+            echo "expected 3 raw artifacts for arch ${ARCH}, found ${count}:" >&2
+            cat "$list" >&2 || true
+            exit 1
+          fi
+          while read -r artifact_id artifact_name; do
+            [ -n "$artifact_id" ] || continue
+            attempt=1
+            downloaded=0
+            while [ "$attempt" -le 3 ]; do
+              if gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${artifact_id}/zip" > "dist/macos/${artifact_name}.part"; then
+                mv "dist/macos/${artifact_name}.part" "dist/macos/${artifact_name}"
+                downloaded=1
+                break
+              fi
+              rm -f "dist/macos/${artifact_name}.part"
+              attempt=$((attempt + 1))
+              sleep $((attempt * 2))
+            done
+            if [ "$downloaded" -ne 1 ]; then
+              echo "failed to download artifact ${artifact_name} (id ${artifact_id})" >&2
+              exit 1
+            fi
+            echo "downloaded ${artifact_name} ($(wc -c < "dist/macos/${artifact_name}" | tr -d '[:space:]') bytes)"
+          done < "$list"
 
       - name: Verify downloaded artifacts
         shell: bash
