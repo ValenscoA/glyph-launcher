@@ -209,6 +209,14 @@ fn main() {
     let numeric = numeric_version(&version);
     let manifest = generate_manifest(&out_dir, &manifest_dir, numeric);
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        // Slint's Windows winit/software startup needs more than the MSVC
+        // default 1 MiB main-thread stack; the release GUI binary otherwise
+        // terminates with STATUS_STACK_OVERFLOW before showing its window.
+        match env::var("CARGO_CFG_TARGET_ENV").as_deref() {
+            Ok("msvc") => println!("cargo:rustc-link-arg-bins=/STACK:8388608"),
+            Ok("gnu") => println!("cargo:rustc-link-arg-bins=-Wl,--stack,8388608"),
+            _ => {}
+        }
         compile_windows_resources(&manifest, &version, numeric);
     }
 
