@@ -1,0 +1,655 @@
+name: macOS Distribution
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      extended_java:
+        description: "Run extended Java 8/17/21/25 real-runtime tests (Java 8 SKIPs on arm64)"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  MACOSX_DEPLOYMENT_TARGET: "11.0"
+
+jobs:
+  macos-package:
+    name: macos-${{ matrix.arch }}-distribution
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            os: macos-26
+            target: aarch64-apple-darwin
+          - arch: x86_64
+            os: macos-26-intel
+            target: x86_64-apple-darwin
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: macOS runner diagnostics
+        shell: bash
+        env:
+          MATRIX_ARCH: ${{ matrix.arch }}
+          MATRIX_TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          echo "runner.os=$RUNNER_OS target=$MATRIX_TARGET arch=$MATRIX_ARCH"
+          sw_vers
+          host_arch="$(uname -m)"
+          echo "uname.m=${host_arch}"
+          printf 'hw.optional.arm64=%s\n' "$(sysctl -in hw.optional.arm64 2>/dev/null || echo unavailable)"
+          printf 'sysctl.proc_translated=%s\n' "$(sysctl -in sysctl.proc_translated 2>/dev/null || echo unavailable)"
+          case "$MATRIX_ARCH" in
+            arm64) expected_arch="arm64" ;;
+            x86_64) expected_arch="x86_64" ;;
+            *)
+              echo "unsupported matrix arch '$MATRIX_ARCH'" >&2
+              exit 1
+              ;;
+          esac
+          if [ "$host_arch" != "$expected_arch" ]; then
+            echo "host architecture '$host_arch' does not match expected '$expected_arch'" >&2
+            exit 1
+          fi
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: "1.101.0"
+          components: rustfmt, clippy
+
+      - name: Restore Cargo cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: macos-distribution-${{ matrix.arch }}-${{ matrix.target }}
+          workspaces: ". -> target"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Check formatting
+        shell: bash
+        run: cargo fmt --check
+
+      - name: Run Clippy
+        shell: bash
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Run Rust and CLI tests
+        shell: bash
+        run: cargo test --locked
+
+      - name: Run Rune self-tests
+        shell: bash
+        run: cargo run --locked -- --data-dir .ci-selftest self-test
+
+      - name: Headless Slint visual GUI tests
+        shell: bash
+        env:
+          SIGILNEST_VISUAL_OUT: ${{ runner.temp }}/sigilnest-visual
+        run: |
+          set -euo pipefail
+          mkdir -p "$SIGILNEST_VISUAL_OUT"
+          cargo test --locked --features visual-tests --lib gui::tests::headless_gui_smoke_test -- --exact --nocapture
+
+      - name: Visual regression script
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/macos/test-visual.sh --out "$RUNNER_TEMP/sigilnest-visual" --report "$RUNNER_TEMP/sigilnest-visual-report.txt"
+
+      - name: Build release binaries
+        shell: bash
+        run: cargo build --locked --release --bins
+
+      - name: Verify release-default authentication configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          data_dir="$(mktemp -d "${RUNNER_TEMP}/sigilnest-release-default.XXXXXX")"
+          trap 'rm -rf "$data_dir"' EXIT
+          output="$(
+            env -u SIGILNEST_MICROSOFT_CLIENT_ID -u GLYPH_MICROSOFT_CLIENT_ID \
+                -u SIGILNEST_AUTH_TEST_BASE_URL -u GLYPH_AUTH_TEST_BASE_URL \
+                -u SIGILNEST_KEYRING_TEST_DIR -u GLYPH_KEYRING_TEST_DIR \
+                -u SIGILNEST_DATA_DIR -u GLYPH_DATA_DIR \
+                ./target/release/sigilnest --data-dir "$data_dir" accounts status 2>&1
+          )"
+          printf '%s\n' "$output"
+          first_line="$(printf '%s\n' "$output" | sed -n '1p')"
+          second_line="$(printf '%s\n' "$output" | sed -n '2p')"
+          test "$first_line" = "Microsoft application ID: 5754860b-7eec-470b-9c2f-87a49f5e1160"
+          test "$second_line" = "Microsoft application ID source: bundled"
+          if grep -Eiq "refresh_token|access_token|authorization:" <<<"$output"; then
+            echo "release-default accounts status exposed secret-like fields" >&2
+            exit 1
+          fi
+
+      - name: Derive package version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')"
+          case "$version" in
+            ''|*[!0-9A-Za-z._+-]*)
+              echo "invalid package version '$version'" >&2
+              exit 1
+              ;;
+          esac
+          echo "PACKAGE_VERSION=$version" >> "$GITHUB_ENV"
+          binary_version="$(./target/release/sigilnest version)"
+          echo "package version: $version (binary: $binary_version)"
+          case "$binary_version" in
+            *"$version"*) ;;
+            *)
+              echo "release binary version '$binary_version' does not match package version '$version'" >&2
+              exit 1
+              ;;
+          esac
+
+      - name: Build application bundle
+        shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: bash scripts/macos/build-app.sh --binary target/release/sigilnest --arch "$ARCH" --version "$PACKAGE_VERSION" --output-dir dist/macos
+
+      - name: Verify unsigned bundle
+        shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          bash scripts/macos/verify-bundle.sh dist/macos/SigilNest.app \
+            --arch "$ARCH" \
+            --version "$PACKAGE_VERSION" \
+            --package-version "$PACKAGE_VERSION" \
+            --report "$RUNNER_TEMP/sigilnest-bundle-unsigned-report.txt"
+
+      - name: Ad-hoc sign application bundle
+        shell: bash
+        run: bash scripts/macos/sign-app.sh dist/macos/SigilNest.app
+
+      - name: Verify ad-hoc signature
+        shell: bash
+        run: bash scripts/macos/verify-signature.sh dist/macos/SigilNest.app --report "$RUNNER_TEMP/sigilnest-signature-report.txt"
+
+      - name: Verify signed bundle
+        shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          bash scripts/macos/verify-bundle.sh dist/macos/SigilNest.app \
+            --arch "$ARCH" \
+            --version "$PACKAGE_VERSION" \
+            --package-version "$PACKAGE_VERSION" \
+            --report "$RUNNER_TEMP/sigilnest-bundle-signed-report.txt"
+
+      - name: Build distribution zip
+        shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: bash scripts/macos/build-zip.sh --app dist/macos/SigilNest.app --arch "$ARCH" --version "$PACKAGE_VERSION" --output-dir dist/macos
+
+      - name: Build distribution dmg
+        shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: bash scripts/macos/build-dmg.sh --app dist/macos/SigilNest.app --arch "$ARCH" --version "$PACKAGE_VERSION" --output-dir dist/macos
+
+      - name: Test zip relocation
+        shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          bash scripts/macos/test-zip-relocation.sh \
+            --zip "dist/macos/SigilNest-$PACKAGE_VERSION-macos-$ARCH.zip" \
+            --arch "$ARCH" \
+            --version "$PACKAGE_VERSION" \
+            --report "$RUNNER_TEMP/sigilnest-zip-report.txt"
+
+      - name: Verify distribution dmg
+        shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          bash scripts/macos/verify-dmg.sh "dist/macos/SigilNest-$PACKAGE_VERSION-macos-$ARCH.dmg" \
+            --arch "$ARCH" \
+            --version "$PACKAGE_VERSION" \
+            --report "$RUNNER_TEMP/sigilnest-dmg-report.txt"
+
+      - name: Test install, upgrade and removal lifecycle
+        shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          bash scripts/macos/test-lifecycle.sh \
+            --dmg "dist/macos/SigilNest-$PACKAGE_VERSION-macos-$ARCH.dmg" \
+            --binary target/release/sigilnest \
+            --arch "$ARCH" \
+            --version "$PACKAGE_VERSION" \
+            --report "$RUNNER_TEMP/sigilnest-lifecycle-report.txt"
+
+      - name: Test GUI startup (bounded)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/gui-data"
+          bash scripts/macos/test-gui-startup.sh \
+            --app dist/macos/SigilNest.app \
+            --data-dir "$RUNNER_TEMP/gui-data" \
+            --report "$RUNNER_TEMP/sigilnest-gui-report.txt"
+
+      - name: Verify architecture compatibility
+        shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: bash scripts/macos/test-arch-compat.sh --binary target/release/sigilnest --arch "$ARCH" --report "$RUNNER_TEMP/sigilnest-arch-report.txt"
+
+      - name: Generate distribution checksums
+        shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: bash scripts/macos/build-checksums.sh --version "$PACKAGE_VERSION" --arch "$ARCH" --output-dir dist/macos
+
+      - name: Native smoke test
+        shell: bash
+        env:
+          SIGILNEST_NATIVE_REPORT: ${{ runner.temp }}/sigilnest-native-report.txt
+        run: bash scripts/test-native-macos.sh target/release/sigilnest
+
+      - name: Native Keychain test (trusted contexts)
+        if: github.event_name != 'pull_request'
+        shell: bash
+        run: bash scripts/macos/test-keychain.sh --app dist/macos/SigilNest.app --report "$RUNNER_TEMP/sigilnest-keychain-report.txt"
+
+      - name: Keychain test policy (pull requests)
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          echo "SKIP native-keychain: synthetic macOS Keychain tests run only in trusted push/workflow_dispatch contexts" > "$RUNNER_TEMP/sigilnest-keychain-report.txt"
+
+      - name: Upload DMG artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sigilnest-macos-${{ matrix.arch }}-dmg
+          path: dist/macos/SigilNest-*-macos-${{ matrix.arch }}.dmg
+          archive: false
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload ZIP artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sigilnest-macos-${{ matrix.arch }}-zip
+          path: dist/macos/SigilNest-*-macos-${{ matrix.arch }}.zip
+          archive: false
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload checksums artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sigilnest-macos-${{ matrix.arch }}-checksums
+          path: dist/macos/SigilNest-*-macos-${{ matrix.arch }}-SHA256SUMS.txt
+          archive: false
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload diagnostic reports and screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sigilnest-macos-${{ matrix.arch }}-diagnostics
+          path: |
+            ${{ runner.temp }}/sigilnest-*.txt
+            ${{ runner.temp }}/sigilnest-visual
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Job summary
+        if: always()
+        shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          {
+            echo "### macos-${ARCH}-distribution"
+            echo "- target: \`${TARGET}\`"
+            echo "- commit: \`$GITHUB_SHA\`"
+            echo "- package version: \`${PACKAGE_VERSION:-unknown}\`"
+            for report in \
+              "$RUNNER_TEMP/sigilnest-visual-report.txt" \
+              "$RUNNER_TEMP/sigilnest-bundle-unsigned-report.txt" \
+              "$RUNNER_TEMP/sigilnest-signature-report.txt" \
+              "$RUNNER_TEMP/sigilnest-bundle-signed-report.txt" \
+              "$RUNNER_TEMP/sigilnest-zip-report.txt" \
+              "$RUNNER_TEMP/sigilnest-dmg-report.txt" \
+              "$RUNNER_TEMP/sigilnest-lifecycle-report.txt" \
+              "$RUNNER_TEMP/sigilnest-gui-report.txt" \
+              "$RUNNER_TEMP/sigilnest-arch-report.txt" \
+              "$RUNNER_TEMP/sigilnest-native-report.txt" \
+              "$RUNNER_TEMP/sigilnest-keychain-report.txt"; do
+              if [ -f "$report" ]; then
+                echo "- \`$(basename "$report")\`:"
+                tail -n 8 "$report" | sed 's/^/  - /'
+              fi
+            done
+            if [ -d dist/macos ]; then
+              for artifact in dist/macos/SigilNest-*; do
+                [ -f "$artifact" ] || continue
+                size="$(wc -c < "$artifact" | tr -d '[:space:]')"
+                hash="$(shasum -a 256 "$artifact" | awk '{print $1}')"
+                echo "- artifact \`$(basename "$artifact")\`: $size bytes, SHA-256 \`$hash\`"
+              done
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  macos-java:
+    name: macos-java-${{ matrix.arch }}
+    if: github.event_name != 'pull_request'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            os: macos-26
+            target: aarch64-apple-darwin
+          - arch: x86_64
+            os: macos-26-intel
+            target: x86_64-apple-darwin
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: "1.101.0"
+
+      - name: Restore Cargo cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: macos-java-${{ matrix.arch }}-${{ matrix.target }}
+          workspaces: ". -> target"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build release binary for real Java integration
+        shell: bash
+        run: cargo build --locked --release --bins
+
+      - name: Real Adoptium Java install, execute, corruption, repair and removal
+        shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
+          EXTENDED_JAVA: ${{ inputs.extended_java }}
+        run: |
+          set -euo pipefail
+          report="$RUNNER_TEMP/sigilnest-java-report.txt"
+          if [ "$EXTENDED_JAVA" = "true" ]; then
+            if [ "$ARCH" = "arm64" ]; then
+              # Adoptium publishes no arm64 macOS Java 8 build; the script
+              # would record it as an explicit SKIP, so select supported majors.
+              bash scripts/macos/test-java-lifecycle.sh --binary target/release/sigilnest --majors "17 21 25" --report "$report"
+            else
+              bash scripts/macos/test-java-lifecycle.sh --binary target/release/sigilnest --majors "8 17 21 25" --report "$report"
+            fi
+          else
+            bash scripts/macos/test-java-lifecycle.sh --binary target/release/sigilnest --majors "21" --report "$report"
+          fi
+
+      - name: Upload Java integration report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sigilnest-macos-java-${{ matrix.arch }}-diagnostics
+          path: ${{ runner.temp }}/sigilnest-java-report.txt
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Java job summary
+        if: always()
+        shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
+          TARGET: ${{ matrix.target }}
+          EXTENDED_JAVA: ${{ inputs.extended_java }}
+        run: |
+          {
+            echo "### macos-java-${ARCH}"
+            echo "- target: \`${TARGET}\`"
+            echo "- commit: \`$GITHUB_SHA\`"
+            echo "- extended_java: \`${EXTENDED_JAVA:-false}\`"
+            if [ "$ARCH" = "arm64" ]; then
+              echo "- Java majors: 21 by default; extended selects 17/21/25 (Java 8 has no arm64 macOS Adoptium build; probing it would record SKIP)"
+            else
+              echo "- Java majors: 21 by default; extended selects 8/17/21/25"
+            fi
+            report="$RUNNER_TEMP/sigilnest-java-report.txt"
+            if [ -f "$report" ]; then
+              echo "- report:"
+              tail -n 20 "$report" | sed 's/^/  - /'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  macos-verify-artifacts:
+    name: macos-verify-${{ matrix.arch }}
+    needs: macos-package
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            os: macos-26
+          - arch: x86_64
+            os: macos-26-intel
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      # upload-artifact archive:false uploads raw files; download-artifact
+      # with merge-multiple:false places each matched artifact in its own
+      # directory under path. The verification step below locates files by
+      # name anywhere under dist/macos so both separate-directory and flat
+      # layouts are accepted (hosted-run observation will confirm layout).
+      - name: Download macOS artifacts
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: sigilnest-macos-${{ matrix.arch }}-*
+          path: dist/macos
+          merge-multiple: false
+
+      - name: Verify downloaded artifacts
+        shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -uo pipefail
+          set +e
+          WORK="$RUNNER_TEMP/sigilnest-artifact-verify"
+          REPORT="$RUNNER_TEMP/sigilnest-artifact-verify-report.txt"
+          LOG="$WORK/verify-log.txt"
+          rm -rf "$WORK"
+          mkdir -p "$WORK/payload" "$WORK/extract"
+          : > "$LOG"
+          status=0
+          version=""
+          record_pass() { echo "[PASS] $*" | tee -a "$LOG"; }
+          record_fail() { echo "[FAIL] $*" | tee -a "$LOG"; status=1; }
+
+          if [ -d dist/macos ]; then
+            find dist/macos -type f \( -name 'SigilNest-*.dmg' -o -name 'SigilNest-*.zip' -o -name 'SigilNest-*-SHA256SUMS.txt' \) -print > "$WORK/found.txt"
+          else
+            : > "$WORK/found.txt"
+          fi
+          while IFS= read -r file; do
+            [ -n "$file" ] || continue
+            cp "$file" "$WORK/payload/"
+          done < "$WORK/found.txt"
+
+          dmg_count="$(find "$WORK/payload" -maxdepth 1 -type f -name 'SigilNest-*-macos-*.dmg' | wc -l | tr -d '[:space:]')"
+          zip_count="$(find "$WORK/payload" -maxdepth 1 -type f -name 'SigilNest-*-macos-*.zip' | wc -l | tr -d '[:space:]')"
+          sums_count="$(find "$WORK/payload" -maxdepth 1 -type f -name 'SigilNest-*-macos-*-SHA256SUMS.txt' | wc -l | tr -d '[:space:]')"
+          if [ "$dmg_count" -ne 1 ]; then
+            record_fail "expected exactly 1 dmg artifact, found $dmg_count"
+          fi
+          if [ "$zip_count" -ne 1 ]; then
+            record_fail "expected exactly 1 zip artifact, found $zip_count"
+          fi
+          if [ "$sums_count" -ne 1 ]; then
+            record_fail "expected exactly 1 checksums artifact, found $sums_count"
+          fi
+
+          if [ "$status" -eq 0 ]; then
+            dmg_file="$(find "$WORK/payload" -maxdepth 1 -type f -name "SigilNest-*-macos-${ARCH}.dmg" | sed -n '1p')"
+            zip_file="$(find "$WORK/payload" -maxdepth 1 -type f -name "SigilNest-*-macos-${ARCH}.zip" | sed -n '1p')"
+            sums_file="$(find "$WORK/payload" -maxdepth 1 -type f -name "SigilNest-*-macos-${ARCH}-SHA256SUMS.txt" | sed -n '1p')"
+            if [ -z "$dmg_file" ] || [ -z "$zip_file" ] || [ -z "$sums_file" ]; then
+              record_fail "downloaded artifact names do not match expected arch '${ARCH}'"
+            fi
+          fi
+
+          if [ "$status" -eq 0 ]; then
+            dmg_base="$(basename "$dmg_file")"
+            zip_base="$(basename "$zip_file")"
+            sums_base="$(basename "$sums_file")"
+            case "$zip_base" in
+              SigilNest-*-macos-"$ARCH".zip) ;;
+              *) record_fail "unexpected zip name '$zip_base'" ;;
+            esac
+            version="${zip_base#SigilNest-}"
+            version="${version%-macos-"$ARCH".zip}"
+            if [ -z "$version" ]; then
+              record_fail "could not derive package version from '$zip_base'"
+            fi
+            if [ "$dmg_base" != "SigilNest-${version}-macos-${ARCH}.dmg" ]; then
+              record_fail "dmg name '$dmg_base' does not match zip version '${version}'"
+            fi
+            if [ "$sums_base" != "SigilNest-${version}-macos-${ARCH}-SHA256SUMS.txt" ]; then
+              record_fail "checksums name '$sums_base' does not match zip version '${version}'"
+            fi
+          fi
+
+          if [ "$status" -eq 0 ]; then
+            if (cd "$WORK/payload" && shasum -a 256 -c "$sums_base" >> "$LOG" 2>&1); then
+              record_pass "SHA-256 checksums verified for ${version} (${ARCH})"
+            else
+              record_fail "SHA-256 checksum verification failed for ${version} (${ARCH})"
+            fi
+          fi
+
+          if [ "$status" -eq 0 ]; then
+            if ditto -x -k "$WORK/payload/$zip_base" "$WORK/extract" >> "$LOG" 2>&1; then
+              record_pass "extracted $zip_base with ditto"
+            else
+              record_fail "ditto extraction failed for $zip_base"
+            fi
+            app="$(find "$WORK/extract" -maxdepth 3 -type d -name 'SigilNest.app' | sed -n '1p')"
+            if [ -n "$app" ]; then
+              if bash scripts/macos/verify-bundle.sh "$app" --arch "$ARCH" --version "$version" --package-version "$version" --report "$WORK/verify-bundle-report.txt" >> "$LOG" 2>&1; then
+                record_pass "verify-bundle.sh accepted extracted app"
+              else
+                record_fail "verify-bundle.sh rejected extracted app"
+              fi
+              if bash scripts/macos/verify-signature.sh "$app" --report "$WORK/verify-signature-report.txt" >> "$LOG" 2>&1; then
+                record_pass "verify-signature.sh accepted extracted app"
+              else
+                record_fail "verify-signature.sh rejected extracted app"
+              fi
+            else
+              record_fail "extracted zip does not contain SigilNest.app"
+            fi
+            if bash scripts/macos/verify-dmg.sh "$WORK/payload/$dmg_base" --arch "$ARCH" --version "$version" --report "$WORK/verify-dmg-report.txt" >> "$LOG" 2>&1; then
+              record_pass "verify-dmg.sh accepted downloaded dmg"
+            else
+              record_fail "verify-dmg.sh rejected downloaded dmg"
+            fi
+          fi
+
+          {
+            echo "SigilNest macOS artifact verification"
+            echo "arch: ${ARCH}"
+            echo "commit: ${GITHUB_SHA:-unknown}"
+            echo "--- downloaded files"
+            while IFS= read -r file; do
+              [ -n "$file" ] || continue
+              if [ -f "$file" ]; then
+                size="$(wc -c < "$file" | tr -d '[:space:]')"
+                hash="$(shasum -a 256 "$file" | awk '{print $1}')"
+                echo "  $file ($size bytes, SHA-256 $hash)"
+              fi
+            done < "$WORK/found.txt"
+            echo "--- verification log"
+            cat "$LOG"
+            for detail in "$WORK/verify-bundle-report.txt" "$WORK/verify-signature-report.txt" "$WORK/verify-dmg-report.txt"; do
+              if [ -f "$detail" ]; then
+                echo "--- $(basename "$detail")"
+                cat "$detail"
+              fi
+            done
+          } > "$REPORT"
+          echo "artifact verification report: $REPORT (status=$status)"
+          exit "$status"
+
+      - name: Upload artifact verification report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sigilnest-macos-${{ matrix.arch }}-artifact-verify
+          path: ${{ runner.temp }}/sigilnest-artifact-verify-report.txt
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Artifact verification summary
+        if: always()
+        shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          {
+            echo "### macos-verify-${ARCH}"
+            echo "- commit: \`$GITHUB_SHA\`"
+            echo "- downloaded artifacts:"
+            if [ -d dist/macos ]; then
+              find dist/macos -type f -print | sort | while IFS= read -r file; do
+                [ -n "$file" ] || continue
+                size="$(wc -c < "$file" | tr -d '[:space:]')"
+                echo "  - \`$file\`: $size bytes"
+              done
+            fi
+            report="$RUNNER_TEMP/sigilnest-artifact-verify-report.txt"
+            if [ -f "$report" ]; then
+              echo "- verification result:"
+              grep -E '^\[(PASS|FAIL)\]' "$report" | sed 's/^/  - /'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
