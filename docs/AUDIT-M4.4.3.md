@@ -103,7 +103,7 @@ gap) > Info (accepted behavior/observation).
 | F-08 | Info | Child environment filter | `src/native/process.rs:78-84` | `is_sensitive_env` strips all `SIGILNEST_*`/`GLYPH_*` variables except the explicit `SIGILNEST_TEST_*` prefix needed by the portable test helper; that exemption is unconditional in release builds. No production secret uses that prefix, and the lifecycle test confirms `SIGILNEST_MINECRAFT_*`, `GLYPH_*` auth/data/keyring overrides do not reach a `process-test` child. | Accepted/test-only convention; consider narrowing the exemption to the exact helper variables if release hardening is desired later. |
 | F-09 | Info | Bundle launch classification | `src/host.rs:117-133`; `src/host.rs:159-195` | A macOS `.app` executable with no arguments and non-TTY stdin now launches the GUI (Finder/LaunchServices or scripted bundle launch), while explicit CLI subcommands and `--help` remain CLI. Automation invoking the bundle executable with no arguments and redirected stdin will get the GUI rather than a usage message; this is intentional for packaged GUI launch and is exercised by `test-gui-startup.sh`. | Accepted; ensure documentation states bundle no-arg launch is GUI. |
 | F-10 | Info | Ad-hoc distribution trust | `scripts/macos/sign-app.sh`; `scripts/macos/verify-signature.sh`; `docs/MACOS-SIGNING.md` | Artifacts are ad-hoc signed development builds only: no Developer ID, no hardened runtime, no notarization, no entitlements, no secure timestamp; `spctl --assess` rejects them by design and is informational only. Scripts do not disable Gatekeeper/SIP, clear quarantine, or alter security settings. | Accepted M4.4.3 scope; user guidance must not tell users to bypass Gatekeeper. |
-| F-11 | Pending | Hosted runner labels / artifact layout | `.github/workflows/macos.yml:37,40,378,381,468,470,483-488` | `actionlint` flags `macos-26` and `macos-26-intel` as unknown labels (expected per brief; hosted availability unconfirmed), and the verification job assumes `upload-artifact` `archive:false` + `download-artifact` pattern/`merge-multiple:false` layout (the job handles both nested and flat layouts via `find`, but the actual download layout has not been observed yet). | Pending first hosted run; lead/Agent 13 to confirm and update `docs/CI.md`. |
+| F-11 | Resolved (Info) | Hosted runner labels / artifact layout | `.github/workflows/macos.yml`; `docs/CI.md#m443-ci-results` | Hosted runs confirmed both runner labels (`macos-26`/`macos-26-intel` ran natively; `actionlint` 1.7.7's label list is stale). `actions/download-artifact@v7.0.0` failed on `3f7fa817` for raw `archive: false` file-backed artifacts (`Unable to download and extract artifact: Artifact download failed after 5 retries`); commit `30a39919` switched the verification job to the read-only artifacts API (`actions: read`; `/artifacts/<id>/zip` returns the raw file for file-backed artifacts). The fixed `macos-verify-*` job was not observed completing because the Intel packaging leg was cancelled per owner instruction; the download step was exercised locally for both arches. | Fixed in `30a39919`; hosted verify completion not observed. |
 
 No finding was raised for the following reviewed controls, which were
 examined and found consistent with the contract (details in the checklist):
@@ -143,18 +143,18 @@ macOS run; **Pending physical** = requires a physical Mac (M4.4.5).
 
 | Area | Status | Notes |
 | --- | --- | --- |
-| Bundle resource discovery | Reviewed + Mock | `src/host.rs` embedded `EmbeddedRuneLoader` default, `--rune-dir` validation, no CWD/repo search; hostile-cwd checks in `test-lifecycle.sh` mock passed; real Mach-O run pending CI. `verify-bundle.sh` fixed layout/plist/icon/executable/resource checks reviewed. |
+| Bundle resource discovery | Reviewed + Mock + Native CI verified | `src/host.rs` embedded `EmbeddedRuneLoader` default, `--rune-dir` validation, no CWD/repo search; hostile-cwd checks in `test-lifecycle.sh` mock passed; `verify-bundle.sh` fixed layout/plist/icon/executable/resource checks reviewed. Hosted macOS CI: 45 PASS / 0 FAIL unsigned and signed on both architectures (`30a39919` arm64; `3f7fa817` x86_64). |
 | App directory isolation | Reviewed | `src/native/platform.rs` macOS bundle-path guards for HOME/cwd/temp/Application Support/Caches; fallback to temp/`/tmp` outside `.app`; lifecycle and GUI scripts isolate HOME/TMPDIR/Applications under `$WORK`; no `/Applications` writes. |
-| Relocation | Reviewed + Pending CI | `test-zip-relocation.sh` (reviewed, not run locally) moves bundle into nested spaces/Unicode path and checks data/bundle hash; `verify-dmg.sh` copies to isolated Applications-like dir and diffs installed copy; `test-lifecycle.sh` reinstalls/upgrades/removes only `$WORK/Applications`. |
+| Relocation | Reviewed + Native CI verified | `test-zip-relocation.sh` moves bundle into nested spaces/Unicode path and checks data/bundle hash (hosted: 24 PASS / 0 FAIL / 1 SKIP on both arch); `verify-dmg.sh` copies to isolated Applications-like dir and diffs installed copy (13 PASS / 1 SKIP); `test-lifecycle.sh` reinstalls/upgrades/removes only `$WORK/Applications` (60 PASS / 0 FAIL). |
 | Permissions | Reviewed + Mock | Bundle executable `0755`, resources `0644`, dirs `0755` in `build-app.sh`; `verify-bundle.sh` checks executable bit; `accounts.json` mode `0600` enforced by `save_store` and asserted in lifecycle script (mock passed); app copies via `ditto`; keychain file mode handled by `security`. |
 | Symlinks | Reviewed | `verify-bundle.sh` rejects any symlink inside bundle; `build-app.sh`/`build-zip.sh` reject symlink inputs; `test-zip-relocation.sh` rejects symlinked entries; `verify-dmg.sh` requires root `Applications` symlink target exactly `/Applications` and root app to be a non-symlink directory; managed Java discovery rejects symlinked runtime roots (`rune/java.rn`). |
-| Archive integrity | Reviewed + Pending CI | `build-zip.sh` (`ditto -c -k --keepParent --sequesterRsrc`, rejects `.DS_Store`/AppleDouble, atomic failure cleanup); `test-zip-relocation.sh` (`unzip -Z1`/`-t`, entry checks); `verify-dmg.sh` (`hdiutil verify`, read-only mount); `test-lifecycle.sh` `hdiutil verify` of `--dmg` (mock passed); checksums verified in workflow download job. Real tools pending CI. |
+| Archive integrity | Reviewed + Native CI verified | `build-zip.sh` (`ditto -c -k --keepParent --sequesterRsrc`, rejects `.DS_Store`/AppleDouble, atomic failure cleanup); `test-zip-relocation.sh` (`unzip -Z1`/`-t`, entry checks); `verify-dmg.sh` (`hdiutil verify`, read-only mount); `test-lifecycle.sh` `hdiutil verify` of `--dmg`; checksums verified by `shasum -a 256 -c` (also independently by the lead on downloaded artifacts). Real macOS tools executed green on both architectures in hosted CI; the workflow's downstream `macos-verify-*` job was not observed completing (see F-11). |
 | DMG mounting / temp cleanup | Reviewed | Own mountpoint under `$work`, read-only/nobrowse/noautoopen, detach in EXIT trap (`verify-dmg.sh:270-320`), mountpoint removal verified; uncleaned mount left only when still attached and reported as FAIL; scripts remove only their `$WORK` dirs (F-05 SC2115 hardening note). |
 | Credential isolation / secret handling | Reviewed + Mock | Release gates on debug keyring/auth hooks (`src/native/keyring.rs:94-102`, `rune/auth.rn` `is_debug_build`); child env strips `SIGILNEST_*`/`GLYPH_*` (`src/native/process.rs:63-85`; lifecycle mock process-test passed with zero sensitive lines and no canary persistence); `accounts.json` 0600/no token fields; no temp `*.secret`/key files left in mock `$WORK`; reports sanitize paths and cap output; no raw `$HOME` in reviewed output paths. |
-| Native library trust | Reviewed | `verify-bundle.sh` and `inspect-architecture.sh` reject `/Users/*`, temp/build/repo/target/homebrew/non-system dylibs and require thin requested arch; `build-dmg.sh` invokes inspection; `build-zip.sh` gap recorded as F-02; ad-hoc signature/no hardened runtime documented. Real `otool`/`lipo` output pending CI. |
-| Signing | Reviewed + Pending CI | `sign-app.sh` validates plist identity/executable, rejects unexpected nested Mach-O unless explicitly allowed, signs inside-out, no `--deep`/hardened runtime/entitlements/timestamp; `verify-signature.sh` strict verify bundle/executable/nested, Identifier/Signature=adhoc/CDHash, no entitlements, informational `spctl`; workflow order unsigned verify -> sign -> signature verify -> signed verify matches contract. |
-| Upgrade behavior | Reviewed + Mock | `test-lifecycle.sh` builds old bundle with `--version old` from same binary, installs it, creates config/accounts/world/Java marker fixtures under old bundle, replaces with new signed bundle, verifies preserved data, legacy `.glyph-java.json` and current `.sigilnest-java.json` recognition via `java`, new plutil version, single Application Support dir; old bundle verified with `--version <numeric old>` without `--package-version`. Mock passed 60/0/0; real macOS run pending CI. |
-| CI workflow safety | Reviewed + Pending CI | `contents: read`, no secrets, pinned action SHAs (`checkout`, `rust-toolchain`, `rust-cache`, `upload-artifact`, `download-artifact`), no `pull_request_target`, no untrusted interpolation (only matrix/runner/github/inputs values), `fail-fast: false`, cache `save-if` main only, live Adoptium Java and disposable-Keystore steps restricted to non-PR events, checksums generated last, verification re-downloads artifacts. Unknown runner labels and download layout pending hosted confirmation (F-11). |
+| Native library trust | Reviewed + Native CI verified | `verify-bundle.sh` and `inspect-architecture.sh` reject `/Users/*`, temp/build/repo/target/homebrew/non-system dylibs and require thin requested arch; `build-dmg.sh` invokes inspection; `build-zip.sh` gap recorded as F-02; ad-hoc signature/no hardened runtime documented. Real `otool`/`lipo` executed green in hosted CI (arm64 and x86_64). |
+| Signing | Reviewed + Native CI verified | `sign-app.sh` validates plist identity/executable, rejects unexpected nested Mach-O unless explicitly allowed, signs inside-out, no `--deep`/hardened runtime/entitlements/timestamp; `verify-signature.sh` strict verify bundle/executable/nested, Identifier/Signature=adhoc/CDHash, no entitlements, informational `spctl`; workflow order unsigned verify -> sign -> signature verify -> signed verify matches contract. Hosted: 8 PASS / 0 FAIL / 3 INFO (`Signature=adhoc`, `spctl=rejected` informational) on both arch. |
+| Upgrade behavior | Reviewed + Mock + Native CI verified | `test-lifecycle.sh` builds old bundle with `--version old` from same binary, installs it, creates config/accounts/world/Java marker fixtures under old bundle, replaces with new signed bundle, verifies preserved data, legacy `.glyph-java.json` and current `.sigilnest-java.json` recognition via `java`, new plutil version, single Application Support dir; old bundle verified with `--version <numeric old>` without `--package-version`. Mock passed 60/0/0; hosted macOS CI also 60 PASS / 0 FAIL / 0 SKIP on both architectures. |
+| CI workflow safety | Reviewed + Native CI verified | `contents: read` plus read-only `actions: read` (macOS artifacts-API download), no secrets, pinned action SHAs (`checkout`, `rust-toolchain`, `rust-cache`, `upload-artifact`; `download-artifact` removed after failing on raw file-backed artifacts), no `pull_request_target`, no untrusted interpolation (only matrix/runner/github/inputs values), `fail-fast: false`, cache `save-if` main only, live Adoptium Java and disposable-Keychain steps restricted to non-PR events, checksums generated last, verification re-downloads artifacts. Runner labels confirmed natively hosted; download layout confirmed flat via artifact API; fixed `macos-verify-*` job not observed completing (F-11). |
 | Artifact contents | Reviewed + Mock | Fixed bundle layout only; no runtime/secret content; `SIGILNEST_PACKAGE_VERSION`/Info.plist version consistency verified in workflow and scripts; ZIP contains `SigilNest.app` + sequestered AppleDouble; DMG root contains app + `Applications -> /Applications`; `SHA256SUMS.txt` sorted lines for `.dmg`/`.zip`. |
 | User-data preservation | Reviewed + Mock | Upgrade/reinstall/removal scenarios compare config/accounts/world/instance hashes and unrelated sentinels under `$WORK` and `$HOME/Documents`; removal deletes only `$WORK/Applications/SigilNest.app`; reinstall reuses data; isolated `HOME`/`TMPDIR`/`cwd`; no real user data touched. Mock passed. |
 | GUI startup probe | Reviewed + Mock | `test-gui-startup.sh` launches only `$APP/Contents/MacOS/sigilnest` via bundle GUI path with stdin `/dev/null`, isolated HOME/TMPDIR/cwd, bounded 10s liveness check, exact PID command match, panic/error scan, explicit headless environment `[SKIP]` only, best-effort `lsappinfo`, SIGTERM then SIGKILL on exact PID, `wait` exit verification, bundle hash invariant, no AppleScript/privacy changes. Mock scenarios passed as recorded above. |
@@ -241,35 +241,45 @@ documented SKIP only when explicit environment text is emitted).
 
 ## Unverified locally (resolved by hosted CI where noted) / physical device
 
-Update after the hosted run: the first two bullets below (hosted macOS
-arm64/x86_64 builds/tests and real execution of the bundle/packaging scripts
-with Mach-O/plist/codesign/ditto/hdiutil/otool/lipo) were confirmed by hosted
-macOS CI on both architectures — arm64 on `30a39919` (run `52758822967`) and
-x86_64 on code-identical `3f7fa817` (run `52746004085`); see "Observed hosted
-results relevant to audit items" below. Remaining items are physical-device
-checks deferred to M4.4.5 or explicitly not executed (`macos-verify-*` hosted
-completion, `--extended` Java majors).
+Update after the hosted run: items marked **resolved** below were confirmed by
+hosted macOS CI on both architectures — arm64 on `30a39919` (run
+`52758822967`) and x86_64 on code-identical `3f7fa817` (run `52746004085`);
+see "Observed hosted results relevant to audit items" below. Remaining items
+are physical-device checks deferred to M4.4.5 or explicitly not executed
+(`macos-verify-*` hosted completion, `--extended` Java majors).
 
-- Hosted macOS arm64 and x86_64 builds/tests: `cargo fmt`, Clippy, Rust/CLI
-  tests (including `tests/macos_arch.rs`, `tests/macos_launch.rs`), Rune
-  self-tests, headless visual harness/`test-visual.sh`, and native smoke.
-- Real execution of all bundle/packaging scripts: `build-app.sh`,
-  `verify-bundle.sh`, `sign-app.sh`, `verify-signature.sh`, `build-zip.sh`,
-  `build-dmg.sh`, `test-zip-relocation.sh`, `verify-dmg.sh`,
+- **Resolved** — Hosted macOS arm64 and x86_64 builds/tests: `cargo fmt`,
+  Clippy, Rust/CLI tests (including `tests/macos_arch.rs`,
+  `tests/macos_launch.rs`), Rune self-tests, headless visual
+  harness/`test-visual.sh`, and native smoke (143 tests, 296 Rune checks,
+  53 visual PASS on both arch).
+- **Resolved** — Real execution of all bundle/packaging scripts:
+  `build-app.sh`, `verify-bundle.sh`, `sign-app.sh`, `verify-signature.sh`,
+  `build-zip.sh`, `build-dmg.sh`, `test-zip-relocation.sh`, `verify-dmg.sh`,
   `test-lifecycle.sh`, `test-gui-startup.sh`, `test-arch-compat.sh`,
   `build-checksums.sh`, `inspect-architecture.sh` with real Mach-O/plist/
-  codesign/ditto/hdiutil/otool/lipo.
-- Trusted-context `macos-java` live Adoptium lifecycle (Java 21 default;
-  extended 8/17/21/25 on x86_64, 17/21/25 on arm64 with Java 8 absent/SKIP)
-  and `test-keychain.sh` disposable Keychain roundtrip/restore.
-- `macos-verify-artifacts` download/verify job: actual `upload-artifact`
-  `archive:false` / `download-artifact` directory layout, checksum-file
-  verification, extracted app verification, downloaded DMG verification.
-- Availability of hosted runner labels `macos-26` and `macos-26-intel`, and
-  actual runner architecture/sysctl/Rosetta reporting.
-- Real Microsoft authentication, custom client-ID precedence, Keychain ACL
-  prompts, real offline launch, and actual Minecraft gameplay.
-- Physical-device UI/rendering: Finder/LaunchServices startup, window server,
+  codesign/ditto/hdiutil/otool/lipo (all green on both arch; see pass counts
+  in "Observed hosted results").
+- **Resolved (default major only)** — Trusted-context `macos-java` live
+  Adoptium lifecycle (Java 21 default on both arch, plus both Java jobs on
+  `30a39919`) and `test-keychain.sh` disposable Keychain roundtrip/restore
+  (42 PASS / 0 FAIL on both arch). Not executed: `--extended` majors
+  8/17/21/25 on x86_64 and 17/21/25 on arm64.
+- **Not observed hosted** — `macos-verify-artifacts` download/verify job: the
+  job failed on `3f7fa817` at `actions/download-artifact` for raw file-backed
+  artifacts; `30a39919` switched to the artifacts API download (step
+  exercised locally for both arch, artifacts independently
+  checksum/bundle-verified by the lead), but the fixed job was skipped after
+  the Intel packaging leg was cancelled per owner instruction.
+- **Resolved** — Availability of hosted runner labels `macos-26` and
+  `macos-26-intel`, and actual runner architecture/sysctl/Rosetta reporting
+  (both runners ran natively; Rosetta execution remained `[SKIP]` on native
+  hosts).
+- **Deferred to M4.4.5** — Real Microsoft authentication, custom client-ID
+  precedence, Keychain ACL prompts, real offline launch, and actual Minecraft
+  gameplay.
+- **Deferred to M4.4.5** — Physical-device UI/rendering: Finder/LaunchServices
+  startup, window server,
   Retina/HiDPI, native fonts, native menus/shortcut behavior, accessibility
   (VoiceOver/focus), Gatekeeper user experience, Disk Utility/Finder install,
   and physical Keystore ACL behavior.

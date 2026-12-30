@@ -184,7 +184,9 @@ certificate, or secret is added.
   Keychain entries and production services `sigilnest`/`glyph-launcher` are
   untouched. Synthetic secrets are never printed or reported. The test runs
   only in trusted push/`workflow_dispatch` contexts (PR jobs record an
-  explicit `SKIP` policy line) and its M4.4.3 hosted run is **pending**.
+  explicit `SKIP` policy line); its M4.4.3 hosted run passed with 42 PASS /
+  0 FAIL on arm64 (run `52758822967`, commit `30a39919`) and on the
+  code-identical `3f7fa817` for x86_64 (run `52746004085`).
 - **Ad-hoc CDHash ACL behavior (expected, not physically verified)**:
   macOS Keychain ACLs remember the accessing app's designated requirement.
   For an ad-hoc signature this is based on the build's CDHash, not a
@@ -336,8 +338,8 @@ Automated tests use deterministic synthetic credentials, mock HTTP endpoints, an
 | Linux aarch64 | Same automated platform job in `ci.yml` | Live authentication unverified (no owner live run recorded) |
 | Windows x86_64 | `cargo test --locked` in `ci.yml` and `windows.yml`; release-default `accounts status` check in `ci.yml`; synthetic native Credential Manager roundtrip in `windows.yml` | Live authentication unverified; physical desktop deferred to M4.4.5 |
 | Windows aarch64 | Same automated platform job in `ci.yml` | Live authentication unverified; physical desktop deferred to M4.4.5 |
-| macOS aarch64 | `cargo test --locked`; release-default `accounts status` check in `ci.yml`; M4.4.3 disposable `test-keychain.sh` roundtrip in trusted `macos.yml` contexts (hosted run pending) | Live authentication unverified; physical Keychain/sign-in deferred to M4.4.5 |
-| macOS x86_64 | `cargo test --locked`; release-default `accounts status` check in `ci.yml`; M4.4.3 disposable `test-keychain.sh` roundtrip in trusted `macos.yml` contexts (hosted run pending) | Live authentication unverified; physical Keychain/sign-in deferred to M4.4.5 |
+| macOS aarch64 | `cargo test --locked`; release-default `accounts status` check in `ci.yml`; M4.4.3 disposable `test-keychain.sh` roundtrip in trusted `macos.yml` contexts — Native CI verified 42 PASS / 0 FAIL (run `52758822967`, commit `30a39919`) | Live authentication unverified; physical Keychain/sign-in deferred to M4.4.5 |
+| macOS x86_64 | `cargo test --locked`; release-default `accounts status` check in `ci.yml`; M4.4.3 disposable `test-keychain.sh` roundtrip in trusted `macos.yml` contexts — Native CI verified 42 PASS / 0 FAIL on code-identical `3f7fa817` (run `52746004085`) | Live authentication unverified; physical Keychain/sign-in deferred to M4.4.5 |
 | MSRV Rust 1.95 | `cargo check --locked --all-targets` compiles the library and integration test targets, including `tests/authentication.rs` | Not applicable (compile-only job) |
 
 The release-default CI step runs the release binary `accounts status` in a fresh temporary data directory with client-ID/debug-hook environment variables cleared. It asserts the bundled official ID and source `bundled`, and rejects token-like fields. It performs no network access, login, or keyring lookup.
@@ -447,7 +449,7 @@ Active account: none
 
 - Minecraft requires the access token as a Java argument; it is visible in the OS process table. SigilNest never logs it and redacts dry-run output, but cannot hide it from the process table.
 - Live Microsoft authentication was owner-confirmed on Linux x86_64 with the bundled public client ID; automatic token rotation, GUI sign-in, custom client-ID override precedence, authenticated Minecraft launch, portable/offline-mode live checks, Linux aarch64, and Windows/macOS live authentication remain unverified and are not executed by agents/CI.
-- Windows and macOS physical desktop, GUI, Credential Manager/Keychain, installer, and gameplay verification remain deferred to M4.4.5; hosted CI exercises automated fixtures and release-default checks. M4.4.3 adds an ad-hoc-signed macOS bundle and a disposable-Keychain CI test (trusted contexts; hosted results pending); ad-hoc CDHash Keychain ACL prompt behavior and live macOS sign-in are not physically verified.
+- Windows and macOS physical desktop, GUI, Credential Manager/Keychain, installer, and gameplay verification remain deferred to M4.4.5; hosted CI exercises automated fixtures and release-default checks. M4.4.3 adds an ad-hoc-signed macOS bundle and a disposable-Keychain CI test (trusted contexts; Native CI verified 42 PASS / 0 FAIL on arm64 `30a39919` and on code-identical `3f7fa817` for x86_64); ad-hoc CDHash Keychain ACL prompt behavior and live macOS sign-in are not physically verified.
 - Keyring tokens rely on OS keyring protection; SigilNest does not add its own encryption layer. Headless Linux requires a working Secret Service/D-Bus session; there is no plaintext fallback.
 - Keyring operations are synchronous Rune calls: CLI blocks during them and the GUI runs them on its dedicated worker thread, never the UI thread.
 - Token validity is established through API responses; SigilNest does not perform independent server-side token introspection. Access-token expiry/refresh is handled locally with a 300-second safety window.

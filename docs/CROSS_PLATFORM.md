@@ -7,7 +7,11 @@ application bundle/DMG/ZIP distribution (ad-hoc signed), and the macOS
 Distribution workflow. The development machine used for implementation is
 Linux x86_64; hosted CI results and physical Windows/macOS verification are
 tracked separately and must not be claimed until observed. M4.4.3 hosted CI
-results are pending (see [docs/MACOS-PACKAGING.md](MACOS-PACKAGING.md)).
+results are recorded in [docs/CI.md](CI.md#m443-ci-results): arm64 verified on
+`30a39919` (run `52758822967`); x86_64 verified on code-identical `3f7fa817`
+(run `52746004085`); the Intel packaging job was skipped on `30a39919` per
+owner instruction and the downstream `macos-verify-*` job was not observed
+completing (both artifact sets independently checksum/bundle-verified).
 
 ## Supported and intended targets
 
@@ -510,8 +514,11 @@ remain deferred to M4.4.5.
 
 ### Limitations (M4.4.3)
 
-- Hosted M4.4.3 CI results are pending; do not mark macOS distribution
-  Native CI verified until the run is observed.
+- Hosted M4.4.3 CI results are observed and recorded in
+  [docs/CI.md](CI.md#m443-ci-results): arm64 verified on `30a39919` (run
+  `52758822967`); x86_64 verified on code-identical `3f7fa817` (run
+  `52746004085`); Intel packaging job cancelled/skipped on `30a39919` per
+  owner instruction; `macos-verify-*` not observed completing.
 - Ad-hoc signed development artifacts only: no Developer ID,
   hardened runtime, entitlements, secure timestamp, notarization, or
   stapling; `spctl` rejection is expected and never bypassed. Physical

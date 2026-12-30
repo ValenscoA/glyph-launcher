@@ -468,15 +468,24 @@ sequenceDiagram
 - **CI and tests:** `.github/workflows/macos.yml` runs `macos-package`
   (arm64 on `macos-26`, x86_64 on `macos-26-intel`, 120 min), trusted-only
   `macos-java` (90 min, live Adoptium), and `macos-verify-artifacts`
-  (independent download/verification) with pinned actions, `contents: read`,
-  no secrets/certificates/releases, and trusted gating for live Java/Keychain
+  (independent download/verification) with pinned actions, `contents: read`
+  plus read-only `actions: read` for the artifacts-API download, no
+  secrets/certificates/releases, and trusted gating for live Java/Keychain
   tests. Automated fixture coverage lives in `tests/macos_launch.rs`
   (legacy/modern/loader classifier and flag rules), `tests/macos_arch.rs`
   (fake-JDK process-architecture matrix, managed repair/offline-refusal,
   legacy markers, Rosetta process-vs-hardware rule), Rune self-tests, and
   Rust unit tests for `macos.rs`, platform bundle/Java discovery, host GUI
   classification/native-frame defaults, and GUI macOS shortcuts.
-- **Limitations:** M4.4.3 hosted CI results are pending; artifacts are
+- **Observed CI:** run `52758822967` on `30a39919` (`macos-arm64-distribution`,
+  `macos-java-arm64`, `macos-java-x86_64` success; Intel packaging job
+  cancelled/skipped per owner instruction; downstream `macos-verify-*` skipped
+  with it) and run `52746004085` on code-identical `3f7fa817` (all four
+  primary macOS jobs success, including `macos-x86_64-distribution`);
+  baseline CI and Windows Distribution green (`52746004086` 7/7,
+  `52746004173` 4/4; `52758822965` 4/4 on `30a39919`). Full tables and
+  artifact checksums are in `docs/CI.md#m443-ci-results`.
+- **Limitations:** artifacts are
   ad-hoc signed without notarization, hardened runtime, or Gatekeeper trust
   (Developer ID/notarization requirements are documented but not
   implemented); no universal binary or macOS portable distribution; physical
@@ -502,7 +511,7 @@ sequenceDiagram
 - `SIGILNEST_MINECRAFT_*` session loading is a temporary M1 interface and not secure long-term storage.
 
 - M4.3 offline mode and local accounts are implemented and verified on Linux x86_64 with fixtures/headless Slint; owner-confirmed live Microsoft authentication on Linux x86_64 with the bundled ID; real authenticated Minecraft startup, automatic token rotation, GUI sign-in, Windows/macOS offline paths, and custom local skins remain unverified/deferred. Offline mode blocks launcher-controlled network operations (native transport + Rune guards), not Minecraft/mod/processor network activity; no OS-level isolation is claimed.
-- M4.4.3 macOS integration and distribution is implemented (native bundle/DMG/ZIP, ad-hoc signing, macOS Distribution CI); hosted CI results are pending, and physical Retina/window/Keychain/sign-in/Java/gameplay verification is deferred to M4.4.5. Developer ID signing/notarization and Gatekeeper trust are not implemented; see ADR-017, `docs/MACOS.md`, `docs/MACOS-PACKAGING.md`, and `docs/MACOS-SIGNING.md`.
+- M4.4.3 macOS integration and distribution is implemented (native bundle/DMG/ZIP, ad-hoc signing, macOS Distribution CI) and hosted-CI verified for arm64 (`30a39919`, run `52758822967`) and x86_64 (code-identical `3f7fa817`, run `52746004085`; Intel packaging job skipped on the final workflow-only commit per owner instruction; downstream `macos-verify-*` not observed completing; both artifact sets independently checksum/bundle-verified). Physical Retina/window/Keychain/sign-in/Java/gameplay verification is deferred to M4.4.5. Developer ID signing/notarization and Gatekeeper trust are not implemented; see ADR-017, `docs/MACOS.md`, `docs/MACOS-PACKAGING.md`, and `docs/MACOS-SIGNING.md`.
 
 ## 4. Verification record (2026-12-28, Linux x86_64)
 

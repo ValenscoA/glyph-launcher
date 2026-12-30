@@ -14,9 +14,11 @@ Two artifact families exist:
   `SigilNest.app` bundle, covered by sections 7–10 below.
 
 Automated hosted CI runs the packaging/verification scripts on macOS runners;
-those run results are **pending for M4.4.3** (placeholders in
-[docs/CI.md](CI.md), [docs/CROSS_PLATFORM.md](CROSS_PLATFORM.md), and
-[docs/MACOS-PACKAGING.md](MACOS-PACKAGING.md)). Physical-device checks
+observed M4.4.3 results are recorded in [docs/CI.md](CI.md#m443-ci-results)
+(arm64 verified on `30a39919`, run `52758822967`; x86_64 verified on
+code-identical `3f7fa817`, run `52746004085`; the Intel packaging job was
+skipped on the final workflow-only commit per owner instruction and the
+downstream `macos-verify-*` job was not observed completing). Physical-device checks
 (Retina rendering, native menu/window behavior, Gatekeeper UI, Keychain ACL
 prompts, live sign-in, real Java installs, Minecraft gameplay) are **deferred
 to M4.4.5** and remain unverified until executed on a physical Mac.

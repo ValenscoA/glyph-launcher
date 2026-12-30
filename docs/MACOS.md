@@ -1,11 +1,16 @@
 # SigilNest on macOS
 
-Status: **M4.4.3 implementation**. SigilNest builds and validates native Apple
-Silicon (`arm64`) and Intel (`x86_64`) macOS distribution artifacts through the
-dedicated macOS Distribution workflow (`macos-26` / `macos-26-intel`). Hosted
-CI results for M4.4.3 are **pending**; physical Mac verification is deferred to
-M4.4.5. Do not read "automated fixture" or "implemented" as physically
-tested on a Mac.
+Status: **M4.4.3 implementation; hosted CI verified**. SigilNest builds and
+validates native Apple Silicon (`arm64`) and Intel (`x86_64`) macOS
+distribution artifacts through the dedicated macOS Distribution workflow
+(`macos-26` / `macos-26-intel`). Hosted macOS CI verified the arm64 pipeline
+on final functional commit `30a39919` (run `52758822967`) and the x86_64
+pipeline on code-identical `3f7fa817` (run `52746004085`); the Intel packaging
+job was cancelled/skipped on `30a39919` per owner instruction and the
+downstream `macos-verify-*` job was not observed completing (see
+[docs/CI.md](CI.md#m443-ci-results)). Physical Mac verification is deferred
+to M4.4.5. Do not read "automated fixture", "headless", or "Native CI
+verified" as physically tested on a Mac.
 
 Status vocabulary used in this document and in
 [docs/CROSS_PLATFORM.md](CROSS_PLATFORM.md):

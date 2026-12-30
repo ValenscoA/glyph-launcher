@@ -266,7 +266,9 @@ a verified tag commit and update this table; do not invent a SHA.
 
 ## Security model
 
-- Top-level `permissions: contents: read`; no write scopes, no
+- Top-level `permissions: contents: read` (plus read-only `actions: read` in
+  `macos.yml` so the downstream verification job can list and download the
+  run's file-backed artifacts via the artifacts API); no write scopes, no
   `pull_request_target`, no repository secrets, no production credentials.
 - Pull request code runs only with the read-only `GITHUB_TOKEN`; checkout does
   not persist credentials.

@@ -94,7 +94,8 @@ Anyway**) or build from source.
 See [docs/MACOS.md](docs/MACOS.md) for installation, Java/Rosetta rules,
 Keychain behavior, troubleshooting, and the M4.4.5 physical checklist;
 [docs/MACOS-PACKAGING.md](docs/MACOS-PACKAGING.md) for packaging/CI/artifact
-download commands. Hosted M4.4.3 CI results are pending; physical Mac
+download commands. Hosted M4.4.3 results, artifact IDs and SHA-256 values are
+recorded in [docs/CI.md](docs/CI.md#m443-ci-results); physical Mac
 verification is deferred to M4.4.5.
 
 ## Verification status (2026-12-28, Linux x86_64)
