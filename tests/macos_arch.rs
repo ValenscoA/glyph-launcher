@@ -323,8 +323,16 @@ fn matching_arch_probe_and_set_are_accepted() {
         "unexpected java set output: {set_stdout}"
     );
     let config = fs::read_to_string(data_dir.join("config.toml")).unwrap();
+    // Windows paths are written as TOML literal strings (single quotes), other
+    // platforms as basic strings; assert the configured value either way.
+    let java_path_line = config
+        .lines()
+        .find(|line| line.trim_start().starts_with("java_path ="))
+        .unwrap_or_default();
     assert!(
-        config.contains("java_path = \"") && !config.contains("java_path = \"\""),
+        java_path_line.contains("jdk-41")
+            && !java_path_line.ends_with("\"\"")
+            && !java_path_line.ends_with("''"),
         "java_path should be set: {config}"
     );
 
