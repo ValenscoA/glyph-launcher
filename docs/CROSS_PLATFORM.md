@@ -23,12 +23,12 @@ with `include_intel=true` and never block Apple Silicon jobs. Historical Intel
 verification (run `52746004085` at `3f7fa817`) is preserved.
 
 M4.4.4 Linux distribution status: implemented for x86_64 and aarch64; local
-rootfs/host verification passed on the pre-remap x86_64 artifact set; the
-final `--remap-path-prefix` rebuild and hosted Linux Distribution runs
-(including native aarch64 and host-mode Flatpak) were pending at the time of
-writing; Docker/Podman container backends were blocked on the development host
-(daemon inaccessible, rootless Podman `newuidmap` failure) and all local
-container verification used the unprivileged `bwrap` rootfs harness. See
+rootfs/host verification passed on the rebuilt x86_64 artifact set at commit
+`34cc092` (zero embedded build paths); hosted Linux Distribution runs are
+recorded in [docs/CI.md](CI.md); Docker/Podman container backends were blocked
+on the development host (daemon inaccessible, rootless Podman `newuidmap`
+failure) and all local container verification used the unprivileged `bwrap`
+rootfs harness. See
 §"Linux distribution status (M4.4.4)" below, [docs/LINUX.md](LINUX.md),
 [docs/LINUX-PACKAGING.md](LINUX-PACKAGING.md), and
 [docs/AUDIT-M4.4.4.md](AUDIT-M4.4.4.md).

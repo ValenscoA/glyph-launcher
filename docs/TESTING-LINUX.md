@@ -185,28 +185,27 @@ version/commit/baseline and builds it once otherwise (unless `--no-build`).
 Run directly against built artifacts (all accept `--artifact <path>` where
 shown):
 
-| Format | Command | Observed result (pre-remap artifacts; final rerun pending) |
+| Format | Command | Observed result (rebuilt artifacts, commit `34cc092`) |
 | --- | --- | --- |
 | Portable | `bash scripts/linux/test-portable.sh --artifact dist/linux/out/SigilNest-0.1.0-linux-x86_64.tar.gz` | 32 passed, 0 failed, 0 skipped |
 | AppImage | `bash scripts/linux/test-appimage.sh --artifact dist/linux/out/SigilNest-0.1.0-linux-x86_64.AppImage` | 33 passed, 0 failed, 1 skipped — FUSE direct run skipped (FUSE mount denied in the sandbox); `--appimage-extract-and-run` and headless Sway GUI passed |
-| Debian | `bash scripts/linux/test-deb.sh --artifact dist/linux/out/sigilnest_0.1.0_amd64.deb` | 239 passed, 0 failed, 5 skipped across `debian12 ubuntu2204 ubuntu2404 ubuntu2604` — lintian clean, `appstreamcli`/`desktop-file-validate` pass, upgrades alpha.3 → alpha.4 → 0.1.0 |
-| RPM | `bash scripts/linux/test-rpm.sh --artifact dist/linux/out/sigilnest-0.1.0-1.x86_64.rpm` | 106 passed, 0 failed, 2 skipped across `fedora45 fedora44` — rpmlint 0 errors, 2 warnings (no man pages) |
-| Arch | `bash scripts/linux/test-arch.sh --artifact dist/linux/out/sigilnest-bin-0.1.0-1-x86_64.pkg.tar.zst` | 124 passed, 0 failed, 2 skipped — binary package; source PKGBUILD `v0.1.0-alpha.3` built in the Arch rootfs; namcap 0 errors |
+| Debian | `bash scripts/linux/test-deb.sh --artifact dist/linux/out/sigilnest_0.1.0_amd64.deb` | 238 passed, 0 failed, 6 skipped across `debian12 ubuntu2204 ubuntu2404 ubuntu2604` — lintian clean, `appstreamcli`/`desktop-file-validate` pass, upgrades alpha.3 → alpha.4 → 0.1.0 |
+| RPM | `bash scripts/linux/test-rpm.sh --artifact dist/linux/out/sigilnest-0.1.0-1.x86_64.rpm` | 108 passed, 0 failed, 2 skipped across `fedora45 fedora44` — rpmlint 0 errors, 2 warnings (no man pages) |
+| Arch | `bash scripts/linux/test-arch.sh --artifact dist/linux/out/sigilnest-bin-0.1.0-1-x86_64.pkg.tar.zst` | 126 passed, 0 failed, 2 skipped — binary package; source PKGBUILD `v0.1.0-alpha.3` built in the Arch rootfs; namcap 0 errors |
 | Flatpak | `bash scripts/linux/test-flatpak.sh --artifact dist/linux/out/com.sigilnest.launcher-0.1.0-x86_64.flatpak` | 30 passed, 0 failed, 3 skipped — runtime 26.08, bundle install/run/data preservation; GUI/keyring/managed-Java skipped in the rootfs backend |
 | Desktop | `bash scripts/linux/test-desktop.sh` | 32 passed, 0 failed, 1 skipped — X11 unavailable; headless Sway sizes 900x620–1920x1080, scaling 100/125/150/200%, dark/light/system themes |
-| Runtime | `bash scripts/linux/test-runtime.sh` | 94 passed, 0 failed across 8 distros |
+| Runtime | `bash scripts/linux/test-runtime.sh` | 96 passed, 0 failed across 8 distros |
 | Java | `bash scripts/linux/test-java.sh` | 25 passed, 0 failed, 2 skipped — live Temurin 21 install/repair/remove, fake JDK 17, host Java 25; Java 8/17 discovery skipped (not installed) |
 | Keyring | `bash scripts/linux/test-keyring.sh` | 10 passed, 0 failed — no-DBus/dead-bus graceful errors, disposable `dbus-run-session` + `gnome-keyring` roundtrip |
 
-> **Pre-remap vs final evidence:** the counts above were observed against the
-> pre-remap artifacts before the lead's `--remap-path-prefix` rebuild and
-> full artifact rebuild. The final verification rerun and artifact hashes are
-> recorded by the lead after the rebuild; do not hardcode stale hashes. The
-> orchestrator `--quick` and 5-format rootfs runs observed **305 passed, 0
-> failed, 5 skipped** across portable/appimage/deb/rpm/arch (and a 2-format
-> quick run 64 passed, 0 failed, 2 skipped). Per-format counts can vary by
-> one or two SKIPs depending on host tool availability (for example
-> `desktop-file-validate`, `appstreamcli`, `sway`, `fuse`, `flatpak`).
+> **Evidence basis:** the counts above were observed on the rebuilt artifacts
+> at commit `34cc092` (zero embedded build paths). `test-linux-local.sh --all
+> --backend rootfs` passed all 7 formats (portable 32/0/0, AppImage 32/0/2,
+> deb 298/0/6, rpm 108/0/2, Arch 126/0/2, Flatpak 30/0/3, desktop 32/0/1
+> after the short-TMPDIR fix). Per-format counts can vary by one or two SKIPs
+> depending on host tool availability (for example `desktop-file-validate`,
+> `appstreamcli`, `sway`, `fuse`, `flatpak`). Hosted results are in
+> [docs/CI.md](CI.md).
 
 Skip expectations:
 
@@ -327,9 +326,10 @@ Glyph tree (schema-1 accounts, `.glyph-java.json`, legacy shortcuts, config
 and instance `java_path` values pointing into the legacy directory) for
 default-path migration tests.
 
-Observed lifecycle results (pre-remap; final rerun pending): portable
-102 passed/0 failed/4 skipped; appimage 89/0/6; deb `ubuntu2204` 121/0/0;
-deb `debian12` 118/0/5; rpm `fedora45` 117/0/3; arch 117/0/1; flatpak 9/0/1.
+Observed lifecycle results on the rebuilt artifacts: `test-lifecycle.sh
+--format all` reported **673 passed, 0 failed, 20 skipped** (portable,
+AppImage, Debian, RPM, Arch and Flatpak). Host-side checks accept any non-root
+uid (GitHub runners use uid 1001).
 Checks cover install, file list/modes, runtime with isolated data, upgrade,
 removal, data preservation, legacy migration, and fixture-based launcher
 commands. Missing artifacts or unavailable external tooling are `[SKIP]` with

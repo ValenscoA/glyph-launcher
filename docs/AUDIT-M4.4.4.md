@@ -20,15 +20,12 @@ Linux Distribution workflow, and fail-closed dry-run release preparation.
 
 **Verification state (honest):**
 
-- **Local x86_64 rootfs/host verification: observed** on the pre-remap
-  artifact set (see §4). All format/runtime/Java/keyring/desktop/lifecycle
-  checks passed with only environment-driven SKIPs.
-- **Final rebuild with `--remap-path-prefix`: in progress by the lead.**
-  The staged binary and `dist/linux/out` present at the time of writing
-  predate the final rebuild (the staged `sigilnest` still contained `/work/`
-  build-path strings and `build-info` recorded the old hash). Final artifact
-  hashes and the final audit rerun are recorded by the lead after the rebuild;
-  this document deliberately does not hardcode stale hashes.
+- **Local x86_64 rootfs/host verification: observed** on the rebuilt
+  artifact set at commit `34cc092` (see §4). All format/runtime/Java/keyring/
+  desktop/lifecycle checks passed with only environment-driven SKIPs.
+- **Final rebuild with `--remap-path-prefix`: complete.** The baseline binary
+  and all six Linux artifacts were rebuilt with zero embedded `/work/` or
+  `/home/` build paths, and `audit-packages.sh` passes 264/0/0.
 - **Hosted CI: pending.** `.github/workflows/linux.yml` is implemented but no
   hosted run was observed at the time of writing. Do not claim hosted CI or
   aarch64 native verification passed.
@@ -46,12 +43,12 @@ Status categories: **Implemented**, **Locally verified**, **Container
 
 | Area | Status | Evidence / notes |
 | --- | --- | --- |
-| Shared staged baseline (Ubuntu 22.04, glibc 2.35, Rust 1.101.0) | Implemented; Locally verified (pre-remap); final remap rebuild pending | `build-linux.sh` builds in the Ubuntu 22.04 rootfs with `--remap-path-prefix`; ELF max `GLIBC_2.35`; `verify-binary-baseline.sh` checks arch/GLIBC/paths |
+| Shared staged baseline (Ubuntu 22.04, glibc 2.35, Rust 1.101.0) | Implemented; Locally verified | `build-linux.sh` builds in the Ubuntu 22.04 rootfs with `--remap-path-prefix`; ELF max `GLIBC_2.35`; zero embedded build paths; `verify-binary-baseline.sh` checks arch/GLIBC/paths |
 | Portable `tar.gz` (x86_64) | Implemented; Locally verified; Container(rootfs) verified | 32 pass/0 fail; deterministic tar/gzip; internal `SHA256SUMS`; portable marker/`--portable`; read-only/Unicode paths |
 | AppImage (x86_64) | Implemented; Locally verified; Container(rootfs) verified | 33 pass/0 fail/1 skip (FUSE direct run denied); extract-and-run + headless Sway GUI passed; pinned appimagetool 1.9.1/type2-runtime 20251108 |
-| Debian `.deb` (x86_64) | Implemented; Locally verified; Container(rootfs) verified | 239 pass/0 fail/5 skip across debian12/ubuntu2204/ubuntu2404/ubuntu2604; lintian clean; appstreamcli/desktop-file-validate pass; upgrade alpha.3→alpha.4→0.1.0 |
-| RPM `.rpm` (x86_64) | Implemented; Locally verified; Container(rootfs) verified | 106 pass/0 fail/2 skip on fedora45/fedora44; rpmlint 0 errors, 2 warnings (no man pages) |
-| Arch `sigilnest-bin` (x86_64) | Implemented; Locally verified; Container(rootfs) verified | 124 pass/0 fail/2 skip; namcap 0 errors; pacman install/upgrade/remove/data preservation; `.BUILDINFO` path sanitized |
+| Debian `.deb` (x86_64) | Implemented; Locally verified; Container(rootfs) verified | 238 pass/0 fail/6 skip across debian12/ubuntu2204/ubuntu2404/ubuntu2604; lintian clean; appstreamcli/desktop-file-validate pass; upgrade alpha.3→alpha.4→0.1.0 |
+| RPM `.rpm` (x86_64) | Implemented; Locally verified; Container(rootfs) verified | 108 pass/0 fail/2 skip on fedora45/fedora44; rpmlint 0 errors, 2 warnings (no man pages) |
+| Arch `sigilnest-bin` (x86_64) | Implemented; Locally verified; Container(rootfs) verified | 126 pass/0 fail/2 skip; namcap 0 errors; pacman install/upgrade/remove/data preservation; `.BUILDINFO` path sanitized |
 | Arch source `sigilnest` (x86_64) | Implemented; Locally verified (legacy tag); Hosted pending | Pinned `v0.1.0-alpha.3`; source PKGBUILD built in Arch rootfs; namcap 0 errors; outside 0.1.0 release set |
 | Flatpak bundle (x86_64) | Implemented; Locally verified; Container(rootfs) verified | 30 pass/0 fail/3 skip (runtime 26.08; bundle install/run/data preservation; GUI/keyring/managed-Java skipped in rootfs); hosted CI result in `docs/CI.md` |
 | Desktop/AppStream/icons | Implemented; Locally verified; Container(rootfs) verified | 32 pass/0 fail/1 skip (X11 unavailable); headless Sway sizes 900x620–1920x1080, scaling 100/125/150/200%, dark/light/system themes; `desktop-file-validate` + `appstreamcli validate --no-net` pass |
@@ -137,8 +134,8 @@ post-rebuild audit rerun is pending.
 | Finding | Severity | Status | Notes |
 | --- | --- | --- | --- |
 | H-1 rootfs harness shared host PID/IPC/UTS namespaces | High | **Fixed** | `scripts/linux/lib/rootfs.sh` now passes `--unshare-pid --unshare-ipc --unshare-uts --new-session --die-with-parent` (plus `--unshare-user`). Network remains shared (`--share-net`) by design for in-rootfs dependency installation; cgroup namespace is not unshared. |
-| H-2 stale/mismatched Arch source package checksum | High | **Fixed** | Checksum regenerated with the locked/atomic helper; legacy `0.1.0alpha.3` source package excluded from the 0.1.0 release matrix; final audit rerun pending. |
-| M-1 build-container `/work/` paths embedded in binaries | Medium | **Fixed in source; final rebuild pending** | `--remap-path-prefix` added to both rootfs and host baselines; `test-runtime.sh` now FAILs on `/work/` hits; `audit-packages.sh` fails on dev/build paths. At doc time the staged binary was still pre-remap; lead rebuilding. Arch `.BUILDINFO` paths sanitized via real `/build` staging. |
+| H-2 stale/mismatched Arch source package checksum | High | **Fixed** | Checksum regenerated with the locked/atomic helper; legacy `0.1.0alpha.3` source package excluded from the 0.1.0 release matrix; final audit 264/0/0. |
+| M-1 build-container `/work/` paths embedded in binaries | Medium | **Fixed** | `--remap-path-prefix` active for rootfs and host baselines; `test-runtime.sh` FAILs on `/work/` hits; `audit-packages.sh` fails on dev/build paths; rebuilt binaries contain zero `/work/` or `/home/` paths. Arch `.BUILDINFO` paths sanitized via real `/build` staging. |
 | M-2 Flatpak finish-args validators denylist-based | Medium | **Fixed** | `packaging/linux/flatpak/lib.sh` and `scripts/linux/test-flatpak.sh` now enforce a strict allowlist of the seven approved args; unknown args fail closed; installed bundle metadata checked. |
 | M-3 Docker build images pipe unpinned rustup installer | Medium | **Fixed** | `packaging/linux/docker/install-rust.sh` downloads pinned `rustup-init` 1.29.4 with per-arch SHA-256 verification; Dockerfiles call it; no `curl \| sh`. Docker runtime build still untested (daemon blocked). |
 | M-4 shared SHA256SUMS updates not uniformly locked/atomic/0644 | Medium | **Fixed** | `linux_merge_checksum` (flock + atomic rename + 0644 + sort) used by portable/AppImage/deb/rpm; Arch and Flatpak helpers updated with flock/atomic/0644. |
@@ -155,7 +152,7 @@ post-rebuild audit rerun is pending.
 | L-10 No Linux packaging/audit workflow or release workflow in CI | Low | **Fixed** | `.github/workflows/linux.yml` and `.github/workflows/release.yml` added with pinned SHAs, read-only permissions, no secrets, no `pull_request_target`; hosted runs pending. |
 | L-11 Test-time dependency/tool installation from mutable repos | Low | **Accepted residual risk** | Base images digest-pinned; test/build tooling installed from signed distro/Flathub repos at mutable versions inside disposable environments; reports record tool versions where logged. |
 | I-1 Bundled public OAuth client ID present | Informational | **Expected** | `5754860b-7eec-470b-9c2f-87a49f5e1160` is a public identifier, present twice per 0.1.0 binary; audited PASS. |
-| I-2 Artifact structural/ELF audit clean | Informational | **Clean (pre-remap)** | No setuid/symlink/credentials/scripts; PIE/NX/full RELRO/no RPATH; NEEDED set as expected; max `GLIBC_2.35`. |
+| I-2 Artifact structural/ELF audit clean | Informational | **Clean (post-remap)** | No setuid/symlink/credentials/scripts; PIE/NX/full RELRO/no RPATH; NEEDED set as expected; max `GLIBC_2.35`. |
 | I-3 Non-sensitive dev examples/fixtures | Informational | **Accepted** | Documentation/self-test fixtures only; no real account data. |
 | I-4 Existing workflows pass security checklist | Informational | **Verified** | `ci.yml`/`macos.yml`/`windows.yml` keep pinned SHAs, read-only permissions, no secrets/`pull_request_target`; new Linux/release workflows follow the same rules. |
 | I-5 Docker test containers least-privilege | Informational | **Statically verified** | No privileged/socket/host-HOME mounts, dropped capabilities, label-checked cleanup; runtime not exercised due to blocked daemon. |
@@ -183,11 +180,11 @@ post-rebuild audit rerun is pending.
 
 ## 7. Remaining gaps and blockers
 
-1. **Final remap rebuild and verification rerun (in progress, lead):** rebuild
-   the staged baseline with `--remap-path-prefix`, rebuild all artifacts, run
-   `audit-packages.sh` (expect 0 FAIL), rerun `test-linux-local.sh --all`, and
-   record final hashes. At doc time `dist/linux/out` was empty and the staged
-   binary was pre-remap.
+1. **Final remap rebuild and verification rerun (completed, lead):** baseline
+   and all artifacts rebuilt with `--remap-path-prefix`; `audit-packages.sh`
+   264/0/0; `test-linux-local.sh --all` passed all 7 formats; final hashes are
+   in `dist/linux/out/SigilNest-0.1.0-linux-x86_64-SHA256SUMS.txt` and the
+   release dry-run manifest.
 2. **Hosted CI unobserved:** `.github/workflows/linux.yml` (both arches,
    Flatpak host mode, artifact verification) and `.github/workflows/release.yml`
    have not run on GitHub. Record results; fix any hosted-only failures.
