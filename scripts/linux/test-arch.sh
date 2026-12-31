@@ -201,7 +201,7 @@ rootfs_fetch "$ARCH_ROOTFS_DISTRO" >/dev/null
 arch_make_workdir "sigilnest-arch-tools"
 tools_work="$ARCH_WORKDIR"
 arch_rootfs_sync "$tools_work"
-arch_rootfs_install_packages "$tools_work" namcap desktop-file-utils fontconfig hicolor-icon-theme
+arch_rootfs_install_packages "$tools_work" namcap diffutils desktop-file-utils fontconfig hicolor-icon-theme
 if ! arch_rootfs_try_install_packages "$tools_work" appstream; then
     linux_warn "tools" "could not install appstream in archlinux rootfs; appstreamcli validation will be skipped"
 fi
@@ -1014,7 +1014,7 @@ run_suite() {
         fi
     fi
     arch_write_pacman_conf "$work"
-    arch_rootfs_install_packages "$work" namcap desktop-file-utils fontconfig hicolor-icon-theme
+    arch_rootfs_install_packages "$work" namcap diffutils desktop-file-utils fontconfig hicolor-icon-theme
 
     install_checks_script "$work/scripts/install-checks.sh"
     user_checks_script "$work/scripts/user-checks.sh"
