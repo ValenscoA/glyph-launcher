@@ -443,10 +443,12 @@ Jobs:
    format, runs desktop tests, lifecycle suite (`ci/run-lifecycle.sh`),
    finalizes checksums, uploads raw `archive: false` 14-day artifacts per
    format plus checksum and diagnostics, and writes a job summary.
-2. **`linux-flatpak`** — `ubuntu-24.04`, x86_64 only, host-mode Flatpak build
-   and test with flatpak/flatpak-builder, building the baseline in the
-   Ubuntu 22.04 rootfs, isolated `FLATPAK_USER_DIR`/HOME/XDG, 3 attempts,
-   uploads the bundle/checksum/logs. Skipped when `run_flatpak=false`.
+2. **`linux-flatpak`** — `ubuntu-22.04`, x86_64 only; builds the baseline
+   natively and builds/tests Flatpak inside the pinned Ubuntu 24.04 rootfs
+   harness (flatpak/flatpak-builder 1.14.6, Freedesktop 26.08), isolated
+   `FLATPAK_USER_DIR`/HOME/XDG, 3 attempts, uploads the bundle/checksum/logs.
+   Skipped when `run_flatpak=false`. Ubuntu 24.04 runners restrict
+   unprivileged user namespaces, which blocks bwrap/flatpak-builder.
 3. **`linux-verify-artifacts`** — `ubuntu-24.04`, `needs: linux-package`.
    Downloads this run's artifacts through the GitHub artifacts API (read-only
    token), verifies magic bytes, checksum files, extraction, CLI self-test and
@@ -459,11 +461,12 @@ Artifact names: `sigilnest-linux-<arch>-{portable,appimage,deb,rpm,arch,flatpak,
 `sigilnest-linux-verify-report` (+ diagnostics). All are raw files (not zipped)
 with `retention-days` 14 (7 for diagnostics).
 
-**Status:** hosted runs of this workflow were not yet observed at the time of
-writing. Local verification used the rootfs harness; aarch64 and the hosted
-jobs (including `ubuntu-22.04-arm` and the Flatpak host-mode job) remain
-pending hosted verification. Do not claim hosted CI passed until the run IDs
-and results are recorded.
+**Status:** hosted verified. `Linux Distribution` run `53027462108` on commit
+`b5afe93519c9e2c099e2b3cca1a57a0da24006f4` passed all four jobs
+(`linux-x86_64-package`, native `linux-aarch64-package`,
+`linux-x86_64-flatpak`, `linux-verify-x86_64`); the verify report shows 485
+passed, 0 failed, 0 skipped, and all 11 hosted Linux artifacts were
+independently downloaded and checksum-verified. See [docs/CI.md](CI.md).
 
 `.github/workflows/release.yml` is separate, `workflow_dispatch` only, and
 dry-run only; see [docs/RELEASE-PREPARATION.md](RELEASE-PREPARATION.md).

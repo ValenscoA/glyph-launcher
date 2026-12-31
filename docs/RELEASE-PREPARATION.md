@@ -217,27 +217,30 @@ never count as real release artifacts.
 
 A local fixture dry-run output exists at
 `dist/release/0.1.0-6d64106e5dac-dry-run/` (git-ignored, generated during
-development): status `passed`, 20/20 synthetic artifacts, 0 required/optional
+development): status `passed`, 19/19 synthetic artifacts, 0 required/optional
 missing, 0 errors, 0 warnings. It does not represent real release artifacts.
+Arch `aarch64` is excluded from the matrix because Arch Linux ARM is a
+separate project (the official `archlinux` image has no arm64 manifest).
 
 ## 7. Real-artifact gap
 
-The real-artifact dry-run against `dist/linux/out` currently **fails closed**
-with an accurate missing list:
+The real-artifact dry-run against the **hosted Linux artifacts** from run
+`53027462108` (commit `b5afe93`, downloaded from the artifacts API with
+build-info sidecars) verifies all 11 present Linux artifacts (x86_64 and
+aarch64: portable, AppImage, deb, rpm, Arch binary for x86_64, Flatpak) and
+**fails closed** with an accurate missing list:
 
-- Linux `aarch64`: 6 required artifacts missing (portable, AppImage, deb, rpm,
-  arch, Flatpak) — aarch64 packaging is implemented but locally unverified and
-  hosted native aarch64 results are pending.
 - Windows: 4 required artifacts missing (x86_64/arm64 setup and portable ZIP).
 - macOS `arm64`: 2 required artifacts missing (DMG, ZIP).
 - macOS `x86_64`: 2 optional artifacts missing (DMG, ZIP) — allowed to be
   omitted.
 
-Linux `x86_64` artifacts are inspected and verified when present. The dry-run
-is expected to keep failing closed until all required platform artifacts are
-collected into artifact directories (with build-info sidecars) for a real
-release. This is intentional: it prevents an incomplete set from being
-presented as releasable.
+Linux `x86_64` and `aarch64` artifacts are inspected and verified when present
+(including the Linux x86_64 Arch binary; Linux aarch64 Arch is unsupported and
+not part of the matrix). The dry-run is expected to keep failing closed until
+all required platform artifacts are collected into artifact directories (with
+build-info sidecars) for a real release. This is intentional: it prevents an
+incomplete set from being presented as releasable.
 
 ## 8. SOURCE_DATE_EPOCH and reproducibility
 

@@ -3,15 +3,16 @@
 > **Post-research status note (2027-01-01):** this document records the
 > baseline audit performed before the final remap rebuild and before the
 > remaining packaging/CI/docs landed. Stale facts corrected here: the
-> `--remap-path-prefix` rebuild is now implemented in `build-linux.sh` (the
-> final artifact rebuild is performed by the lead; the binaries measured in
+> `--remap-path-prefix` rebuild is implemented in `build-linux.sh` and the
+> rebuilt artifacts have zero embedded build paths (the binaries measured in
 > this document were pre-remap), the Flatpak bundle now exists and is tested
 > (`dist/linux/out/com.sigilnest.launcher-0.1.0-x86_64.flatpak`; see
 > `docs/AUDIT-M4.4.4.md`), `docs/LINUX.md` and `docs/LINUX-PACKAGING.md` now
 > exist, `CONTRACT.md` now names Freedesktop 26.08, `test-runtime.sh` now
 > FAILs on embedded `/work/` build paths, and the rootfs harness now unshares
-> PID/IPC/UTS namespaces. Final artifact hashes are recorded after the rebuild
-> and are not the pre-remap hashes shown in the baseline tables below.
+> PID/IPC/UTS namespaces. Final hosted artifact hashes are recorded in
+> `docs/CI.md` and are not the pre-remap hashes shown in the baseline tables
+> below.
 >
 > Audit date: 2027-01-01. Scope: the shared x86_64 staged release tree
 (`dist/linux/stage/x86_64/`), the reusable runtime/Java/keyring tests added in

@@ -11,7 +11,7 @@ Distribution workflow for arm64/x86_64 application bundle/DMG/ZIP packaging
 (ad-hoc signed), lifecycle/Java/Keychain/arch/GUI/visual verification, and
 independent artifact verification. `.github/workflows/linux.yml` is the
 dedicated M4.4.4 Linux Distribution workflow (native x86_64/aarch64 package
-builds, host-mode Flatpak, and independent artifact verification), and
+builds, rootfs-isolated Flatpak, and independent artifact verification), and
 `.github/workflows/release.yml` is the opt-in `workflow_dispatch` dry-run
 release preparation workflow (no publishing). All are
 validation/build/development-artifact CI only; none creates releases, tags,
@@ -183,9 +183,10 @@ SHA-256 values.
 ## Linux Distribution workflow (M4.4.4)
 
 `.github/workflows/linux.yml` (`name: Linux Distribution`) builds and verifies
-the Linux distribution artifacts. It was added in M4.4.4; **no hosted run was
-observed at the time of writing**, so all hosted results (including aarch64
-and host-mode Flatpak) are pending.
+the Linux distribution artifacts. It was added in M4.4.4 and is **hosted
+verified** by run `53027462108` on commit
+`b5afe93519c9e2c099e2b3cca1a57a0da24006f4` (all four jobs succeeded; see
+"Observed hosted results" below).
 
 Triggers:
 
@@ -223,11 +224,16 @@ Jobs:
   (`ci/finalize-artifacts.sh`), uploads raw `archive: false` 14-day artifacts
   (`sigilnest-linux-<arch>-{portable,appimage,deb,rpm,arch,flatpak,checksums,diagnostics}`),
   and writes a job summary.
-- **`linux-flatpak`** — `ubuntu-24.04`, x86_64 only, host-mode Flatpak build
-  and test with flatpak/flatpak-builder, baseline built in the Ubuntu 22.04
-  rootfs, isolated `FLATPAK_USER_DIR`/HOME/XDG, 3 build attempts, uploads the
-  bundle, checksum file, and build/test logs (`sigilnest-linux-x86_64-flatpak`
-  plus diagnostics). Skipped when `run_flatpak=false`.
+- **`linux-flatpak`** — `ubuntu-22.04`, x86_64 only; builds the baseline
+  natively and builds/tests Flatpak inside the pinned Ubuntu 24.04 rootfs
+  harness (flatpak 1.14.6, flatpak-builder 1.4.2, Freedesktop 26.08), isolated
+  `FLATPAK_USER_DIR`/HOME/XDG, 3 build attempts, uploads the bundle, checksum
+  file, and build/test logs (`sigilnest-linux-x86_64-flatpak` plus
+  diagnostics). Skipped when `run_flatpak=false`. Ubuntu 24.04 runners
+  restrict unprivileged user namespaces (bwrap: setting up uid map:
+  Permission denied), which blocks flatpak-builder; the job therefore uses the
+  verified rootfs harness on an Ubuntu 22.04 runner rather than disabling the
+  runner's AppArmor userns restriction.
 - **`linux-verify-artifacts`** — `ubuntu-24.04`, `needs: linux-package`.
   Downloads this run's artifacts via the GitHub artifacts API using the
   read-only `github.token` (`scripts/linux/ci/download-artifacts.sh`),
@@ -241,12 +247,82 @@ The release dry-run workflow `.github/workflows/release.yml` is separate:
 `reproducibility_check`/`artifacts_dirs`, `contents: read`, no secrets, no
 publishing hook; see [docs/RELEASE-PREPARATION.md](RELEASE-PREPARATION.md).
 
-Local Linux distribution verification (rootfs/host) and its pre-remap results
-are recorded in [docs/AUDIT-M4.4.4.md](AUDIT-M4.4.4.md) and
-[docs/TESTING-LINUX.md](TESTING-LINUX.md); packaging details are in
-[docs/LINUX-PACKAGING.md](LINUX-PACKAGING.md). **Pending hosted results must be
-recorded here (run IDs, per-job outcomes, artifact names/sizes/SHA-256) once
-observed; do not claim them before then.**
+Local Linux distribution verification (rootfs/host) is recorded in
+[docs/AUDIT-M4.4.4.md](AUDIT-M4.4.4.md) and [docs/TESTING-LINUX.md](TESTING-LINUX.md);
+packaging details are in [docs/LINUX-PACKAGING.md](LINUX-PACKAGING.md).
+
+### Observed hosted results (M4.4.4)
+
+**Final run:** `Linux Distribution` run `53027462108` —
+https://github.com/ValenscoA/sigilnest/actions/runs/53027462108 — **success**
+on commit `b5afe93519c9e2c099e2b3cca1a57a0da24006f4`, branch
+`feature/m4.4.4-linux-distribution`, total 36m02s.
+
+| Job | Runner | Result | Duration | Notes |
+| --- | --- | --- | --- | --- |
+| `linux-x86_64-package` | `ubuntu-22.04` (native x86_64) | success | 33m10s | fmt/clippy/tests, glibc 2.35 baseline, portable/AppImage/deb/rpm/Arch/Flatpak builds and format tests, lifecycle suite, checksums, uploads |
+| `linux-aarch64-package` | `ubuntu-22.04-arm` (native aarch64) | success | 32m21s | same matrix; Arch explicitly `[SKIP]` (no official arm64 image); Flatpak arm64 bundle built and tested |
+| `linux-x86_64-flatpak` | `ubuntu-22.04` + pinned Ubuntu 24.04 rootfs | success | 11m50s | isolated Flatpak build + full `test-flatpak.sh` |
+| `linux-verify-x86_64` | `ubuntu-24.04` | success | 2m41s | artifacts-API download of all raw artifacts, magic/checksum/ELF/smoke checks, `.deb` install, `audit-packages.sh` |
+
+Artifact verification report: **485 passed, 0 failed, 0 skipped**; the
+verify job's `audit-packages.sh` run: **53 passed, 0 failed, 6 skipped**
+(verification-job subset). All 11 downloadable Linux artifacts were
+independently downloaded from the artifacts API and their SHA-256 checksums
+verified after the run.
+
+**Run history (fixes validated by hosted runs):**
+
+| Run | Commit | Result | Cause / fix |
+| --- | --- | --- | --- |
+| `53009070103` | `34cc092` | cancelled | Initial run: Flatpak job failed because `ubuntu-24.04` runners restrict bwrap user namespaces; aarch64 Debian build failed because the rootfs chown shim was compiled inside a gcc-less Ubuntu 22.04 rootfs. Fixed by compiling the shim on the host with `-nostdlib` and moving the Flatpak job to the Ubuntu 22.04 + Ubuntu 24.04 rootfs harness. |
+| `53011299174` | `e15bff3` | cancelled | Flatpak job embedded `$HOME/.cargo` paths (host baseline lacked CARGO_HOME remap); aarch64 lifecycle assumed uid 1000 (runner uses 1001); diagnostics upload traversed an unreadable Flatpak build tree. Fixed in `build-linux.sh`, `tests/linux/lib/user-checks.sh` and the workflow. |
+| `53016594623` | `33cf86b` | failure | `linux-x86_64-flatpak` and `linux-aarch64-package` succeeded; x86_64 Arch test failed because the Arch base image lacks `diff`; verify skipped. Fixed by installing `diffutils` in the Arch test rootfs. |
+| `53021093551` | `ee5c9ed` | failure | All three build jobs succeeded; verify job failed on `dpkg-deb -c | grep -q` SIGPIPE under pipefail and AppImage audit using 7z (no squashfs support). Fixed by capturing `dpkg-deb -c` output and using `unsquashfs` on a validated squashfs slice; added `squashfs-tools` to the verify job. |
+| `53027462108` | `b5afe93` | **success** | Final run; all four jobs passed. |
+
+**Hosted artifacts (run `53027462108`, commit `b5afe93`):**
+
+| Artifact | Arch | Size (bytes) | SHA-256 | Artifact ID |
+| --- | --- | ---: | --- | --- |
+| `SigilNest-0.1.0-linux-x86_64.tar.gz` | x86_64 | 34,236,266 | `48cc0fcae06ddc58ebe90c39b7d55a42a2f139dc12a26a309ec47ab655026df6` | `18355898883` |
+| `SigilNest-0.1.0-linux-x86_64.AppImage` | x86_64 | 31,844,856 | `e3bd6907aa8261acd285a8f0fa1d002c73b006fd6a10bebf03d4759834f3d926` | `18356028632` |
+| `sigilnest_0.1.0_amd64.deb` | x86_64 | 26,661,400 | `399b18f566c417263b74963cc72a0e6d240c50a7b7391f385352df29ce694fbe` | `18357022214` |
+| `sigilnest-0.1.0-1.x86_64.rpm` | x86_64 | 26,403,259 | `e47608160d7b3db3e409680c70b602d0dba869f71b84c007a9907446659a27b7` | `18357216790` |
+| `sigilnest-bin-0.1.0-1-x86_64.pkg.tar.zst` | x86_64 | 32,435,636 | `ed6906635de5e6dfe20be6753407c6d8030ab73827606281915c5f16d8838c09` | `18356093656` |
+| `com.sigilnest.launcher-0.1.0-x86_64.flatpak` | x86_64 | 23,638,552 | `e5ed1d9cfff62137f35479c3e591e0ead2150d216df3feb36e517f4bfda1b683` | `18357845325` |
+| `SigilNest-0.1.0-linux-aarch64.tar.gz` | aarch64 | 32,916,305 | `443777ed04879b78f1c86c9066d7899e9249258cae9fc913c976d5806c3e7406` | `18356333919` |
+| `SigilNest-0.1.0-linux-aarch64.AppImage` | aarch64 | 30,657,032 | `80740991c74ea54c98d56624f12e92f82eb6a6eb4537847dfd4d3fdd14f157b1` | `18357203205` |
+| `sigilnest_0.1.0_arm64.deb` | aarch64 | 25,717,930 | `250d49830968542524b5feec426c4268a3de30d5599ddff13ce493e74616087f` | `18358085157` |
+| `sigilnest-0.1.0-1.aarch64.rpm` | aarch64 | 25,493,054 | `287349c8ccbd68bb18cd8f7caff15c0c9b3d8f923251bdaa9b849ff14aa0b41c` | `18356922910` |
+| `com.sigilnest.launcher-0.1.0-aarch64.flatpak` | aarch64 | 21,628,424 | `1fc6c51779cfb56a56665d685c4df954f2c6f9329505692576c41aa9808d0188` | `18356533592` |
+
+Checksum files: `SigilNest-0.1.0-linux-x86_64-SHA256SUMS.txt` (ID `18356712708`)
+and `SigilNest-0.1.0-linux-aarch64-SHA256SUMS.txt` (ID `18356854434`).
+Diagnostics: x86_64 `18357605728`, aarch64 `18358100160`, Flatpak `18356785488`,
+verify report `18356752963`, verify diagnostics `18356378568`.
+
+Download artifacts for this run:
+
+```bash
+run=53027462108
+for id in 18355898883 18356028632 18357022214 18357216790 18356093656 18357845325 \
+          18356333919 18357203205 18358085157 18356922910 18356533592 \
+          18356712708 18356854434; do
+  name="$(gh api repos/ValenscoA/sigilnest/actions/artifacts/$id --jq .name)"
+  gh api "repos/ValenscoA/sigilnest/actions/artifacts/$id/zip" > "$name"
+done
+sha256sum -c SigilNest-0.1.0-linux-x86_64-SHA256SUMS.txt
+sha256sum -c SigilNest-0.1.0-linux-aarch64-SHA256SUMS.txt
+```
+
+**Known limitations of hosted verification:** aarch64 artifacts are executed
+natively only inside `linux-aarch64-package` (the x86_64 verify job checks
+magic/metadata/ELF but does not execute aarch64 binaries); Arch ARM64 is not
+supported; Windows/macOS artifacts are not produced by this workflow; the
+release dry-run workflow (`release.yml`) has not been dispatched on GitHub
+(it was validated locally with fixtures and with the real Linux artifacts
+above).
 
 ## Jobs and runner mapping
 
