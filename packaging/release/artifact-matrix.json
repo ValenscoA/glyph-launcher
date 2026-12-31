@@ -1,0 +1,202 @@
+{
+  "schema_version": "1.0",
+  "product": "SigilNest",
+  "application_id": "com.sigilnest.launcher",
+  "description": "Expected cross-platform release artifact matrix for SigilNest dry-run release preparation. Version placeholders are expanded by scripts/release/prepare-release.sh and scripts/release/generate-fixtures.sh.",
+  "platforms": [
+    {
+      "platform": "linux",
+      "arches": [
+        {
+          "canonical_arch": "x86_64",
+          "native_arch": "x86_64",
+          "target": "x86_64-unknown-linux-gnu",
+          "deb_arch": "amd64",
+          "rpm_arch": "x86_64",
+          "required": true,
+          "checksum_file": "SigilNest-{version}-linux-{native_arch}-SHA256SUMS.txt",
+          "build_info_files": [
+            "{native_arch}.txt",
+            "linux-{native_arch}.txt"
+          ],
+          "artifacts": [
+            {
+              "format": "portable",
+              "required": true,
+              "filename": "SigilNest-{version}-linux-{native_arch}.tar.gz"
+            },
+            {
+              "format": "appimage",
+              "required": true,
+              "filename": "SigilNest-{version}-linux-{native_arch}.AppImage"
+            },
+            {
+              "format": "deb",
+              "required": true,
+              "filename": "sigilnest_{debversion}_{deb_arch}.deb"
+            },
+            {
+              "format": "rpm",
+              "required": true,
+              "filename": "sigilnest-{rpmversion}-{pkgrel}.{rpm_arch}.rpm"
+            },
+            {
+              "format": "arch",
+              "required": true,
+              "filename": "sigilnest-bin-{archver}-{pkgrel}-{native_arch}.pkg.tar.zst"
+            },
+            {
+              "format": "flatpak",
+              "required": true,
+              "filename": "com.sigilnest.launcher-{version}-{native_arch}.flatpak"
+            }
+          ]
+        },
+        {
+          "canonical_arch": "aarch64",
+          "native_arch": "aarch64",
+          "target": "aarch64-unknown-linux-gnu",
+          "deb_arch": "arm64",
+          "rpm_arch": "aarch64",
+          "required": true,
+          "checksum_file": "SigilNest-{version}-linux-{native_arch}-SHA256SUMS.txt",
+          "build_info_files": [
+            "{native_arch}.txt",
+            "linux-{native_arch}.txt"
+          ],
+          "artifacts": [
+            {
+              "format": "portable",
+              "required": true,
+              "filename": "SigilNest-{version}-linux-{native_arch}.tar.gz"
+            },
+            {
+              "format": "appimage",
+              "required": true,
+              "filename": "SigilNest-{version}-linux-{native_arch}.AppImage"
+            },
+            {
+              "format": "deb",
+              "required": true,
+              "filename": "sigilnest_{debversion}_{deb_arch}.deb"
+            },
+            {
+              "format": "rpm",
+              "required": true,
+              "filename": "sigilnest-{rpmversion}-{pkgrel}.{rpm_arch}.rpm"
+            },
+            {
+              "format": "arch",
+              "required": true,
+              "filename": "sigilnest-bin-{archver}-{pkgrel}-{native_arch}.pkg.tar.zst"
+            },
+            {
+              "format": "flatpak",
+              "required": true,
+              "filename": "com.sigilnest.launcher-{version}-{native_arch}.flatpak"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "platform": "windows",
+      "arches": [
+        {
+          "canonical_arch": "x86_64",
+          "native_arch": "x86_64",
+          "target": "x86_64-pc-windows-msvc",
+          "required": true,
+          "checksum_file": "SigilNest-{version}-windows-{native_arch}-SHA256SUMS.txt",
+          "build_info_files": [
+            "windows-{native_arch}.txt"
+          ],
+          "artifacts": [
+            {
+              "format": "setup",
+              "required": true,
+              "filename": "SigilNest-{version}-windows-{native_arch}-setup.exe"
+            },
+            {
+              "format": "portable-zip",
+              "required": true,
+              "filename": "SigilNest-{version}-windows-{native_arch}-portable.zip"
+            }
+          ]
+        },
+        {
+          "canonical_arch": "aarch64",
+          "native_arch": "arm64",
+          "target": "aarch64-pc-windows-msvc",
+          "required": true,
+          "checksum_file": "SigilNest-{version}-windows-{native_arch}-SHA256SUMS.txt",
+          "build_info_files": [
+            "windows-{native_arch}.txt"
+          ],
+          "artifacts": [
+            {
+              "format": "setup",
+              "required": true,
+              "filename": "SigilNest-{version}-windows-{native_arch}-setup.exe"
+            },
+            {
+              "format": "portable-zip",
+              "required": true,
+              "filename": "SigilNest-{version}-windows-{native_arch}-portable.zip"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "platform": "macos",
+      "arches": [
+        {
+          "canonical_arch": "aarch64",
+          "native_arch": "arm64",
+          "target": "aarch64-apple-darwin",
+          "required": true,
+          "checksum_file": "SigilNest-{version}-macos-{native_arch}-SHA256SUMS.txt",
+          "build_info_files": [
+            "macos-{native_arch}.txt"
+          ],
+          "artifacts": [
+            {
+              "format": "dmg",
+              "required": true,
+              "filename": "SigilNest-{version}-macos-{native_arch}.dmg"
+            },
+            {
+              "format": "zip",
+              "required": true,
+              "filename": "SigilNest-{version}-macos-{native_arch}.zip"
+            }
+          ]
+        },
+        {
+          "canonical_arch": "x86_64",
+          "native_arch": "x86_64",
+          "target": "x86_64-apple-darwin",
+          "required": false,
+          "optional_reason": "Intel macOS DMG+ZIP is optional and included only when explicitly provided; both files are required if either is present.",
+          "checksum_file": "SigilNest-{version}-macos-{native_arch}-SHA256SUMS.txt",
+          "build_info_files": [
+            "macos-{native_arch}.txt"
+          ],
+          "artifacts": [
+            {
+              "format": "dmg",
+              "required": true,
+              "filename": "SigilNest-{version}-macos-{native_arch}.dmg"
+            },
+            {
+              "format": "zip",
+              "required": true,
+              "filename": "SigilNest-{version}-macos-{native_arch}.zip"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

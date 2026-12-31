@@ -1,0 +1,751 @@
+name: Linux Distribution
+
+# Linux distribution packaging and verification (M4.4.4).
+# workflow_dispatch requires this workflow to exist on the default branch;
+# pushes to main or feature/m4.4.4-linux-distribution that touch the path
+# filters below trigger it directly from the feature branch.
+on:
+  workflow_dispatch:
+    inputs:
+      run_flatpak:
+        description: "Build and verify Flatpak bundles (x86_64 host mode on ubuntu-24.04; aarch64 attempted on ubuntu-22.04-arm)"
+        required: false
+        type: boolean
+        default: true
+      run_lifecycle:
+        description: "Run the shared Linux install/lifecycle regression suite for built artifacts"
+        required: false
+        type: boolean
+        default: true
+  push:
+    branches:
+      - main
+      - feature/m4.4.4-linux-distribution
+    paths:
+      - 'packaging/linux/**'
+      - 'scripts/linux/**'
+      - 'scripts/release/**'
+      - '.github/workflows/linux.yml'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'build.rs'
+      - 'src/**'
+      - 'rune/**'
+      - 'ui/**'
+      - 'assets/**'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'packaging/linux/**'
+      - 'scripts/linux/**'
+      - 'scripts/release/**'
+      - '.github/workflows/linux.yml'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'build.rs'
+      - 'src/**'
+      - 'rune/**'
+      - 'ui/**'
+      - 'assets/**'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: linux-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux-package:
+    name: linux-${{ matrix.arch }}-package
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            deb_arch: amd64
+          - arch: aarch64
+            os: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+            deb_arch: arm64
+    env:
+      ARCH: ${{ matrix.arch }}
+      TARGET: ${{ matrix.target }}
+      DEB_ARCH: ${{ matrix.deb_arch }}
+      RUN_FLATPAK: ${{ github.event_name != 'workflow_dispatch' || inputs.run_flatpak == true }}
+      RUN_LIFECYCLE: ${{ github.event_name != 'workflow_dispatch' || inputs.run_lifecycle == true }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Runner diagnostics
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "arch=${ARCH} target=${TARGET} runner=$(uname -m)"
+          uname -a
+          if [ "$(uname -m)" != "${ARCH}" ]; then
+            echo "runner $(uname -m) is not native ${ARCH}; QEMU emulation is not used" >&2
+            exit 1
+          fi
+          getconf GNU_LIBC_VERSION
+          ldd --version | head -n 1
+          if [ "$(getconf GNU_LIBC_VERSION)" != "glibc 2.35" ]; then
+            echo "expected Ubuntu 22.04 glibc 2.35 baseline runner, got $(getconf GNU_LIBC_VERSION)" >&2
+            exit 1
+          fi
+          nproc
+          df -h /
+
+      - name: Install Linux build and packaging dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libfontconfig1-dev libfreetype-dev libxkbcommon-dev \
+            libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev \
+            libgl1-mesa-dev \
+            bubblewrap jq curl tar zstd gzip xz-utils file binutils \
+            desktop-file-utils python3 python3-yaml dpkg-dev fakeroot \
+            rpm cpio dbus unzip ca-certificates
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: "1.101.0"
+          components: rustfmt, clippy
+
+      - name: Restore Cargo cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: linux-distribution-${{ matrix.arch }}-${{ matrix.target }}
+          workspaces: ". -> target"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Initialize reports
+        shell: bash
+        run: |
+          set -euo pipefail
+          report="$RUNNER_TEMP/sigilnest-linux-${ARCH}-report.txt"
+          : > "$report"
+          echo "SIGILNEST_LINUX_REPORT=$report" >> "$GITHUB_ENV"
+
+      - name: Derive package version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')"
+          case "$version" in
+            ''|*[!0-9A-Za-z._+-]*)
+              echo "invalid package version '$version'" >&2
+              exit 1
+              ;;
+          esac
+          echo "PACKAGE_VERSION=$version" >> "$GITHUB_ENV"
+          echo "package version: $version"
+
+      - name: Check formatting
+        shell: bash
+        run: cargo fmt --check
+
+      - name: Run Clippy
+        shell: bash
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Run Rust and CLI tests
+        shell: bash
+        run: cargo test --locked
+
+      # build-linux.sh --baseline host remaps $repo -> /sigilnest and
+      # $HOME/.rustup -> /rust, but Cargo registry source paths default to
+      # $HOME/.cargo (an owner path that audit-packages.sh rejects). Use a
+      # repo-local CARGO_HOME (remapped under /sigilnest) and seed it from the
+      # restored ~/.cargo registry cache.
+      - name: Prepare remapped Cargo home for the release build
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo_root="$(cd "$GITHUB_WORKSPACE" && pwd)"
+          cargo_home="$repo_root/.ci-cargo-home"
+          rm -rf "$cargo_home"
+          mkdir -p "$cargo_home"
+          if [ -d "$HOME/.cargo/registry" ]; then
+            cp -a "$HOME/.cargo/registry" "$cargo_home/"
+          fi
+          if [ -d "$HOME/.cargo/git" ]; then
+            cp -a "$HOME/.cargo/git" "$cargo_home/"
+          fi
+          echo "CARGO_HOME=$cargo_home" >> "$GITHUB_ENV"
+          echo "repo-local CARGO_HOME prepared at .ci-cargo-home"
+
+      - name: Build release baseline (Ubuntu 22.04 / glibc 2.35)
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/linux/build-linux.sh --arch "$ARCH" --baseline host --force
+
+      - name: Verify ELF architecture and GLIBC <= 2.35 baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/linux/ci/verify-binary-baseline.sh --arch "$ARCH" --max-glibc 2.35
+
+      - name: Native smoke test
+        shell: bash
+        env:
+          SIGILNEST_NATIVE_REPORT: ${{ runner.temp }}/sigilnest-native-report-${{ matrix.arch }}.txt
+        run: |
+          set -euo pipefail
+          bash scripts/test-native-linux.sh target/release/sigilnest
+
+      - name: Build portable tar.gz
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/linux/build-portable.sh --arch "$ARCH"
+
+      - name: Build AppImage
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/linux/build-appimage.sh --arch "$ARCH"
+
+      - name: Build Debian package
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/linux/build-deb.sh --arch "$ARCH"
+
+      - name: Build RPM package
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/linux/build-rpm.sh --arch "$ARCH"
+
+      - name: Build Arch binary package (x86_64 only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$ARCH" = "x86_64" ]; then
+            bash scripts/linux/build-arch.sh --arch x86_64
+          else
+            msg="[SKIP] arch-package: Arch Linux official ARM64 is not supported; archlinux rootfs image has no arm64 manifest; skipped on aarch64"
+            printf '%s\n' "$msg"
+            printf '%s\n' "$msg" >> "$SIGILNEST_LINUX_REPORT"
+          fi
+
+      - name: Build Flatpak bundle
+        id: flatpak
+        if: ${{ env.RUN_FLATPAK == 'true' }}
+        shell: bash
+        env:
+          FLATPAK_LOG: ${{ runner.temp }}/sigilnest-flatpak-build-${{ matrix.arch }}.log
+        run: |
+          set -euo pipefail
+          args=(--arch "$ARCH" --output-dir dist/linux/out --log "$FLATPAK_LOG")
+          if [ "$ARCH" = "aarch64" ]; then
+            args+=(--allow-unavailable-runtime)
+          fi
+          bash scripts/linux/ci/build-flatpak.sh "${args[@]}"
+
+      - name: Record disabled Flatpak build
+        if: ${{ env.RUN_FLATPAK != 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          msg="[SKIP] flatpak-build: disabled by workflow_dispatch input run_flatpak=false"
+          printf '%s\n' "$msg"
+          printf '%s\n' "$msg" >> "$SIGILNEST_LINUX_REPORT"
+
+      - name: Test portable archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(dist/linux/out/SigilNest-*-linux-"$ARCH".tar.gz)
+          if [ "${#files[@]}" -ne 1 ]; then
+            echo "expected exactly one portable archive, found ${#files[@]}" >&2
+            exit 1
+          fi
+          bash scripts/linux/test-portable.sh --arch "$ARCH" --artifact "${files[0]}"
+
+      - name: Test AppImage
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(dist/linux/out/SigilNest-*-linux-"$ARCH".AppImage)
+          if [ "${#files[@]}" -ne 1 ]; then
+            echo "expected exactly one AppImage, found ${#files[@]}" >&2
+            exit 1
+          fi
+          bash scripts/linux/test-appimage.sh --artifact "${files[0]}"
+
+      - name: Test Debian package
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(dist/linux/out/sigilnest_*_"$DEB_ARCH".deb)
+          if [ "${#files[@]}" -ne 1 ]; then
+            echo "expected exactly one .deb, found ${#files[@]}" >&2
+            exit 1
+          fi
+          bash scripts/linux/test-deb.sh --artifact "${files[0]}" --distros "ubuntu2204 ubuntu2404"
+
+      - name: Test RPM package
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(dist/linux/out/sigilnest-*."$ARCH".rpm)
+          if [ "${#files[@]}" -ne 1 ]; then
+            echo "expected exactly one .rpm, found ${#files[@]}" >&2
+            exit 1
+          fi
+          bash scripts/linux/test-rpm.sh --artifact "${files[0]}" --arch "$ARCH"
+
+      - name: Test Arch binary package
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$ARCH" = "x86_64" ]; then
+            shopt -s nullglob
+            files=(dist/linux/out/sigilnest-bin-*-x86_64.pkg.tar.zst)
+            if [ "${#files[@]}" -ne 1 ]; then
+              echo "expected exactly one Arch binary package, found ${#files[@]}" >&2
+              exit 1
+            fi
+            bash scripts/linux/test-arch.sh --artifact "${files[0]}" --arch x86_64 --skip-source-build
+          else
+            msg="[SKIP] arch-test: Arch Linux official ARM64 is not supported; skipped on aarch64"
+            printf '%s\n' "$msg"
+            printf '%s\n' "$msg" >> "$SIGILNEST_LINUX_REPORT"
+          fi
+
+      - name: Test desktop integration assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/linux/test-desktop.sh
+
+      - name: Test Flatpak bundle
+        shell: bash
+        env:
+          FLATPAK_BUILT: ${{ steps.flatpak.outputs.built }}
+        run: |
+          set -euo pipefail
+          if [ "${RUN_FLATPAK:-true}" != "true" ]; then
+            msg="[SKIP] flatpak-test: Flatpak disabled by workflow_dispatch input run_flatpak=false"
+            printf '%s\n' "$msg"
+            printf '%s\n' "$msg" >> "$SIGILNEST_LINUX_REPORT"
+          elif [ "$ARCH" = "x86_64" ]; then
+            msg="[INFO] flatpak-test: full host-mode test-flatpak.sh runs in the linux-flatpak job on ubuntu-24.04"
+            printf '%s\n' "$msg"
+            printf '%s\n' "$msg" >> "$SIGILNEST_LINUX_REPORT"
+          elif [ "${FLATPAK_BUILT:-false}" = "true" ]; then
+            shopt -s nullglob
+            files=(dist/linux/out/com.sigilnest.launcher-*-aarch64.flatpak)
+            if [ "${#files[@]}" -ne 1 ]; then
+              echo "expected exactly one arm64 Flatpak bundle, found ${#files[@]}" >&2
+              exit 1
+            fi
+            bash scripts/linux/test-flatpak.sh --artifact "${files[0]}"
+          else
+            msg="[SKIP] flatpak-test: arm64 Flatpak bundle not built; Freedesktop 26.08 arm64 runtime availability is reported by the flatpak build step"
+            printf '%s\n' "$msg"
+            printf '%s\n' "$msg" >> "$SIGILNEST_LINUX_REPORT"
+          fi
+
+      - name: Run lifecycle regression suite
+        if: ${{ env.RUN_LIFECYCLE == 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/linux/ci/run-lifecycle.sh --arch "$ARCH" --output-dir dist/linux/out
+
+      - name: Record disabled lifecycle suite
+        if: ${{ env.RUN_LIFECYCLE != 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          msg="[SKIP] lifecycle: disabled by workflow_dispatch input run_lifecycle=false"
+          printf '%s\n' "$msg"
+          printf '%s\n' "$msg" >> "$SIGILNEST_LINUX_REPORT"
+
+      - name: Verify combined checksums for all built formats
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/linux/ci/finalize-artifacts.sh \
+            --arch "$ARCH" \
+            --output-dir dist/linux/out \
+            --expect-flatpak "${RUN_FLATPAK:-true}"
+
+      - name: Upload portable tar.gz artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sigilnest-linux-${{ matrix.arch }}-portable
+          path: dist/linux/out/SigilNest-*-linux-${{ matrix.arch }}.tar.gz
+          archive: false
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload AppImage artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sigilnest-linux-${{ matrix.arch }}-appimage
+          path: dist/linux/out/SigilNest-*-linux-${{ matrix.arch }}.AppImage
+          archive: false
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Debian package artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sigilnest-linux-${{ matrix.arch }}-deb
+          path: dist/linux/out/sigilnest_*_${{ matrix.deb_arch }}.deb
+          archive: false
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload RPM package artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sigilnest-linux-${{ matrix.arch }}-rpm
+          path: dist/linux/out/sigilnest-*.${{ matrix.arch }}.rpm
+          archive: false
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Arch binary package artifact
+        if: ${{ matrix.arch == 'x86_64' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sigilnest-linux-x86_64-arch
+          path: dist/linux/out/sigilnest-bin-*-x86_64.pkg.tar.zst
+          archive: false
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Flatpak bundle artifact
+        if: ${{ env.RUN_FLATPAK == 'true' && (matrix.arch == 'x86_64' || steps.flatpak.outputs.built == 'true') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sigilnest-linux-${{ matrix.arch }}-flatpak
+          path: dist/linux/out/com.sigilnest.launcher-*-${{ matrix.arch }}.flatpak
+          archive: false
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload combined checksum artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sigilnest-linux-${{ matrix.arch }}-checksums
+          path: dist/linux/out/SigilNest-*-linux-${{ matrix.arch }}-SHA256SUMS.txt
+          archive: false
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload diagnostics and logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sigilnest-linux-${{ matrix.arch }}-diagnostics
+          path: |
+            ${{ runner.temp }}/sigilnest-linux-${{ matrix.arch }}-report.txt
+            ${{ runner.temp }}/sigilnest-native-report-${{ matrix.arch }}.txt
+            ${{ runner.temp }}/sigilnest-flatpak-build-${{ matrix.arch }}.log
+            dist/linux/reports/**
+            dist/linux/build-info/**
+            dist/linux/build/**/*.log
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Job summary
+        if: always()
+        shell: bash
+        env:
+          OS: ${{ matrix.os }}
+        run: |
+          set -uo pipefail
+          {
+            echo "### linux-${ARCH}-package"
+            echo "- runner: \`${OS}\` (native $(uname -m), $(getconf GNU_LIBC_VERSION))"
+            echo "- target: \`${TARGET}\`"
+            echo "- commit: \`${GITHUB_SHA}\`"
+            echo "- package version: \`${PACKAGE_VERSION:-unknown}\`"
+            echo "- run_flatpak: \`${RUN_FLATPAK}\`  run_lifecycle: \`${RUN_LIFECYCLE}\`"
+            echo "- artifacts:"
+            shopt -s nullglob
+            for artifact in dist/linux/out/*; do
+              [ -f "$artifact" ] || continue
+              size="$(wc -c < "$artifact" | tr -d '[:space:]')"
+              hash="$(sha256sum "$artifact" | awk '{print $1}')"
+              echo "  - \`$(basename "$artifact")\`: $size bytes, SHA-256 \`$hash\`"
+            done
+            report="${SIGILNEST_LINUX_REPORT:-$RUNNER_TEMP/sigilnest-linux-${ARCH}-report.txt}"
+            if [ -f "$report" ]; then
+              echo "- checks:"
+              grep -E '^\[(PASS|FAIL|SKIP|WARN)\]|^Summary:' "$report" | tail -n 40 | sed 's/^/  - /'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # Dedicated host-mode Flatpak build and verification on Ubuntu 24.04
+  # (flatpak 1.14 / flatpak-builder 1.4), using an isolated
+  # FLATPAK_USER_DIR/HOME/XDG environment and a glibc 2.35 baseline binary.
+  linux-flatpak:
+    name: linux-x86_64-flatpak
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_flatpak == true }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      ARCH: x86_64
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Runner diagnostics
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "arch=${ARCH} runner=$(uname -m)"
+          uname -a
+          getconf GNU_LIBC_VERSION
+          ldd --version | head -n 1
+
+      - name: Install Flatpak tooling and baseline build dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libfontconfig1-dev libfreetype-dev libxkbcommon-dev \
+            libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev \
+            libgl1-mesa-dev \
+            flatpak flatpak-builder bubblewrap dbus desktop-file-utils appstream \
+            librsvg2-common jq curl tar zstd gzip xz-utils file binutils \
+            python3 python3-yaml ca-certificates
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: "1.101.0"
+
+      - name: Verify Flatpak host tooling
+        shell: bash
+        run: |
+          set -euo pipefail
+          flatpak --version
+          flatpak-builder --version
+          bwrap --unshare-user --ro-bind / / -- true
+
+      - name: Build glibc 2.35 baseline binary in Ubuntu 22.04 rootfs
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/linux/build-linux.sh --arch x86_64 --baseline ubuntu2204 --force
+
+      - name: Verify ELF architecture and GLIBC <= 2.35 baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/linux/ci/verify-binary-baseline.sh --arch x86_64 --max-glibc 2.35
+
+      - name: Build Flatpak bundle (host mode, isolated environment)
+        shell: bash
+        env:
+          FLATPAK_LOG: ${{ runner.temp }}/sigilnest-flatpak-host-build.log
+        run: |
+          set -euo pipefail
+          bash scripts/linux/ci/build-flatpak.sh \
+            --arch x86_64 \
+            --output-dir dist/linux/out \
+            --log "$FLATPAK_LOG" \
+            --attempts 3
+
+      - name: Test Flatpak bundle (host mode, isolated environment)
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(dist/linux/out/com.sigilnest.launcher-*-x86_64.flatpak)
+          if [ "${#files[@]}" -ne 1 ]; then
+            echo "expected exactly one x86_64 Flatpak bundle, found ${#files[@]}" >&2
+            exit 1
+          fi
+          bash scripts/linux/test-flatpak.sh --artifact "${files[0]}" 2>&1 \
+            | tee "$RUNNER_TEMP/sigilnest-flatpak-host-test.log"
+
+      - name: Upload Flatpak bundle and logs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sigilnest-linux-x86_64-flatpak
+          path: |
+            dist/linux/out/com.sigilnest.launcher-*-x86_64.flatpak
+            dist/linux/out/SigilNest-*-linux-x86_64-SHA256SUMS.txt
+            ${{ runner.temp }}/sigilnest-flatpak-host-build.log
+            ${{ runner.temp }}/sigilnest-flatpak-host-test.log
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Flatpak diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sigilnest-linux-x86_64-flatpak-diagnostics
+          path: |
+            ${{ runner.temp }}/sigilnest-flatpak-host-build.log
+            ${{ runner.temp }}/sigilnest-flatpak-host-test.log
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Job summary
+        if: always()
+        shell: bash
+        run: |
+          set -uo pipefail
+          {
+            echo "### linux-x86_64-flatpak"
+            echo "- runner: \`ubuntu-24.04\` (native $(uname -m), $(getconf GNU_LIBC_VERSION))"
+            echo "- commit: \`${GITHUB_SHA}\`"
+            echo "- flatpak: $(flatpak --version 2>/dev/null || echo unavailable), flatpak-builder: $(flatpak-builder --version 2>/dev/null || echo unavailable)"
+            for artifact in dist/linux/out/*.flatpak; do
+              [ -f "$artifact" ] || continue
+              size="$(wc -c < "$artifact" | tr -d '[:space:]')"
+              hash="$(sha256sum "$artifact" | awk '{print $1}')"
+              echo "- bundle \`$(basename "$artifact")\`: $size bytes, SHA-256 \`$hash\`"
+            done
+            if [ -f "$RUNNER_TEMP/sigilnest-flatpak-host-build.log" ]; then
+              echo "- build log tail:"
+              grep -E '^\[(PASS|FAIL|SKIP|WARN)\]|^Summary:' "$RUNNER_TEMP/sigilnest-flatpak-host-build.log" | tail -n 12 | sed 's/^/  - /'
+            fi
+            if [ -f "$RUNNER_TEMP/sigilnest-flatpak-host-test.log" ]; then
+              echo "- test log tail:"
+              grep -E '^\[(PASS|FAIL|SKIP|WARN)\]|^Summary:' "$RUNNER_TEMP/sigilnest-flatpak-host-test.log" | tail -n 20 | sed 's/^/  - /'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  linux-verify-artifacts:
+    name: linux-verify-x86_64
+    needs: linux-package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RUN_FLATPAK: ${{ github.event_name != 'workflow_dispatch' || inputs.run_flatpak == true }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Install verification tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            binutils file zstd p7zip-full rpm cpio flatpak ostree bubblewrap \
+            jq curl python3 python3-yaml desktop-file-utils unzip ca-certificates
+
+      - name: Download this run's Linux artifacts via the artifacts API
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/sigilnest-linux-verify"
+          rm -rf "$work"
+          mkdir -p "$work/payload"
+          bash scripts/linux/ci/download-artifacts.sh \
+            --repository "$GITHUB_REPOSITORY" \
+            --run-id "$GITHUB_RUN_ID" \
+            --dest "$work/payload" \
+            --manifest "$work/download-manifest.tsv"
+
+      - name: Verify artifacts, install .deb and run audit
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/sigilnest-linux-verify"
+          bash scripts/linux/ci/verify-artifacts.sh \
+            --payload "$work/payload" \
+            --work "$work/verify" \
+            --report "$RUNNER_TEMP/sigilnest-linux-verify-report.txt" \
+            --expect-flatpak "${RUN_FLATPAK:-true}"
+
+      - name: Upload verification report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sigilnest-linux-verify-report
+          path: ${{ runner.temp }}/sigilnest-linux-verify-report.txt
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Upload verification diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sigilnest-linux-verify-diagnostics
+          path: |
+            ${{ runner.temp }}/sigilnest-linux-verify/verify/audit-packages.log
+            ${{ runner.temp }}/sigilnest-linux-verify/verify/native-smoke-portable.txt
+            ${{ runner.temp }}/sigilnest-linux-verify/verify/deb-install.log
+            ${{ runner.temp }}/sigilnest-linux-verify/download-manifest.tsv
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Job summary
+        if: always()
+        shell: bash
+        run: |
+          set -uo pipefail
+          report="$RUNNER_TEMP/sigilnest-linux-verify-report.txt"
+          {
+            echo "### linux-verify-x86_64"
+            echo "- runner: \`ubuntu-24.04\` (native $(uname -m))"
+            echo "- commit: \`${GITHUB_SHA}\`"
+            if [ -f "$report" ]; then
+              echo "- verification results:"
+              grep -E '^\[(PASS|FAIL|SKIP|WARN)\]|^Summary:' "$report" | tail -n 60 | sed 's/^/  - /'
+              if grep -q '^\[FAIL\]' "$report"; then
+                echo "- failures:"
+                grep '^\[FAIL\]' "$report" | sed 's/^/  - /'
+              fi
+            else
+              echo "- verification report missing"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Clean up
+        if: always()
+        shell: bash
+        run: |
+          set -uo pipefail
+          sudo apt-get purge -y sigilnest >/dev/null 2>&1 || true
+          rm -rf "$RUNNER_TEMP/sigilnest-linux-verify"
