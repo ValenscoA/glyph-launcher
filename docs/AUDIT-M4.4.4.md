@@ -53,14 +53,14 @@ Status categories: **Implemented**, **Locally verified**, **Container
 | RPM `.rpm` (x86_64) | Implemented; Locally verified; Container(rootfs) verified | 106 pass/0 fail/2 skip on fedora45/fedora44; rpmlint 0 errors, 2 warnings (no man pages) |
 | Arch `sigilnest-bin` (x86_64) | Implemented; Locally verified; Container(rootfs) verified | 124 pass/0 fail/2 skip; namcap 0 errors; pacman install/upgrade/remove/data preservation; `.BUILDINFO` path sanitized |
 | Arch source `sigilnest` (x86_64) | Implemented; Locally verified (legacy tag); Hosted pending | Pinned `v0.1.0-alpha.3`; source PKGBUILD built in Arch rootfs; namcap 0 errors; outside 0.1.0 release set |
-| Flatpak bundle (x86_64) | Implemented; Locally verified; Container(rootfs) verified | 30 pass/0 fail/3 skip (runtime 26.08; bundle install/run/data preservation; GUI/keyring/managed-Java skipped in rootfs); host-mode job in CI pending |
+| Flatpak bundle (x86_64) | Implemented; Locally verified; Container(rootfs) verified | 30 pass/0 fail/3 skip (runtime 26.08; bundle install/run/data preservation; GUI/keyring/managed-Java skipped in rootfs); hosted CI result in `docs/CI.md` |
 | Desktop/AppStream/icons | Implemented; Locally verified; Container(rootfs) verified | 32 pass/0 fail/1 skip (X11 unavailable); headless Sway sizes 900x620–1920x1080, scaling 100/125/150/200%, dark/light/system themes; `desktop-file-validate` + `appstreamcli validate --no-net` pass |
-| Runtime across 8 distros | Implemented; Locally verified; Container(rootfs) verified | 94 pass/0 fail (Ubuntu 22.04/24.04/26.04, Debian 12/13, Fedora 44/45, Arch); `--help`/`version`/`self-test`/`accounts status` |
+| Runtime across 8 distros | Implemented; Locally verified; Container(rootfs) verified | 96 pass/0 fail (Ubuntu 22.04/24.04/26.04, Debian 12/13, Fedora 44/45, Arch); `--help`/`version`/`self-test`/`accounts status` |
 | Java management | Implemented; Locally verified | 25 pass/0 fail/2 skip (live Temurin 21 install/repair/remove, fake JDK 17, host Java 25; Java 8/17 discovery not installed) |
 | Keyring / Secret Service | Implemented; Locally verified | 10 pass/0 fail (no-DBus/dead-bus graceful errors; disposable dbus-run-session + gnome-keyring roundtrip) |
-| Lifecycle/regression suite | Implemented; Locally verified; Container(rootfs) verified | portable 102/0/4; appimage 89/0/6; deb ubuntu2204 121/0/0; debian12 118/0/5; rpm fedora45 117/0/3; arch 117/0/1; flatpak 9/0/1 |
-| Orchestrator (`test-linux-local.sh`) | Implemented; Locally verified | `--quick` 64 pass/0 fail/2 skip; 5-format rootfs run 305 pass/0 fail/5 skip |
-| Security/content audit (`audit-packages.sh`) | Implemented; Locally run (pre-remap); final rerun pending | Pre-remap snapshot 289 PASS/9 FAIL/1 SKIP/2 WARN/31 INFO; FAILs were `/work/` paths, stale Arch source checksum, Arch source glibc mismatch; fixes landed; final rerun by lead after rebuild |
+| Lifecycle/regression suite | Implemented; Locally verified; Container(rootfs) verified | 673 pass/0 fail/20 skip across portable/AppImage/deb/rpm/Arch/Flatpak |
+| Orchestrator (`test-linux-local.sh`) | Implemented; Locally verified | `--all --backend rootfs` passed all 7 formats (portable 32, AppImage 32/2, deb 298/6, rpm 108/2, Arch 126/2, Flatpak 30/3, desktop 32/1 after short-TMPDIR fix) |
+| Security/content audit (`audit-packages.sh`) | Implemented; Locally run (post-remap) | Final rerun: 264 pass/0 fail/0 skip against rebuilt artifacts (commit `34cc092`) |
 | Release dry-run (`prepare-release.sh`) | Implemented; Locally verified | Fixture dry-run passes 20/20; real-artifact dry-run fails closed with accurate missing list; negative tests reject mixed/corrupt/duplicate/unknown/missing; reproducibility check passes for two portable rebuilds |
 | Linux Distribution workflow (`.github/workflows/linux.yml`) | Implemented; Hosted native verified **pending** | 3 jobs (`linux-package` x86_64 + native aarch64, `linux-flatpak`, `linux-verify-artifacts`); triggers/inputs/pinned SHAs/read-only permissions; no hosted run observed |
 | Release dry-run workflow (`.github/workflows/release.yml`) | Implemented; Hosted native verified **pending** | `workflow_dispatch` only, dry-run only, `contents: read`, no secrets/publishing |
@@ -89,13 +89,12 @@ matrix; the binary `sigilnest-bin` package is the 0.1.0 Arch artifact.
 
 ## 4. Verification results
 
-> **Pre-remap evidence vs final rerun.** All counts in this section were
-> observed locally on the pre-remap artifact set (before the lead's
-> `--remap-path-prefix` rebuild and full artifact rebuild). The final rerun
-> and final artifact SHA-256 values are recorded by the lead after the rebuild
-> (in the release dry-run manifest/checksum files and CI logs). Do not treat
-> the pre-remap hashes in older snapshots (for example
-> `docs/AUDIT-M4.4.4-SECURITY.md` §3) as final release hashes.
+> **Final local evidence (commit `34cc092`).** The counts below were observed
+> after the `--remap-path-prefix` rebuild and full artifact rebuild at commit
+> `34cc092f44aff737c6f77e7b156118e0d521593a` (baseline Ubuntu 22.04, glibc
+> 2.35, Rust 1.101.0, zero embedded `/work/` or `/home/` build paths). Older
+> pre-remap snapshots (for example `docs/AUDIT-M4.4.4-SECURITY.md` §3) are
+> historical only. Hosted CI results are recorded in `docs/CI.md`.
 
 Local environment: x86_64 workstation, `bwrap` 0.13.1 rootfs backend
 (`docker`/`podman` unavailable), artifacts under `dist/linux/out`, reports
@@ -105,28 +104,28 @@ under `dist/linux/reports/`.
 | --- | --- | --- |
 | `test-portable.sh` | 32 passed, 0 failed, 0 skipped | host-isolated; read-only/Unicode/portable marker/data preservation |
 | `test-appimage.sh` | 33 passed, 0 failed, 1 skipped | FUSE direct run skipped (mount denied); extract-and-run + headless Sway GUI passed |
-| `test-deb.sh` (4 distros) | 239 passed, 0 failed, 5 skipped | debian12/ubuntu2204/ubuntu2404/ubuntu2604; lintian clean; upgrades alpha.3→alpha.4→0.1.0 |
-| `test-rpm.sh` (2 distros) | 106 passed, 0 failed, 2 skipped | fedora45/fedora44; rpmlint 0 errors, 2 warnings (no man pages) |
-| `test-arch.sh` | 124 passed, 0 failed, 2 skipped | binary package; source PKGBUILD `v0.1.0-alpha.3` built; namcap 0 errors |
+| `test-deb.sh` (4 distros) | 238 passed, 0 failed, 6 skipped | debian12/ubuntu2204/ubuntu2404/ubuntu2604; lintian clean; upgrades alpha.3→alpha.4→0.1.0 |
+| `test-rpm.sh` (2 distros) | 108 passed, 0 failed, 2 skipped | fedora45/fedora44; rpmlint 0 errors, 2 warnings (no man pages) |
+| `test-arch.sh` | 126 passed, 0 failed, 2 skipped | binary package; source PKGBUILD `v0.1.0-alpha.3` built; namcap 0 errors |
 | `test-flatpak.sh` | 30 passed, 0 failed, 3 skipped | runtime 26.08; install/run/data preservation; GUI/keyring/managed-Java skips in rootfs |
 | `test-desktop.sh` | 32 passed, 0 failed, 1 skipped | X11 unavailable; headless Sway sizes/scaling/themes |
-| `test-runtime.sh` | 94 passed, 0 failed, 0 skipped | 8 distros; glibc 2.35 floor; ELF audit |
+| `test-runtime.sh` | 96 passed, 0 failed, 0 skipped | 8 distros; glibc 2.35 floor; ELF audit; zero `/work/` paths |
 | `test-java.sh` | 25 passed, 0 failed, 2 skipped | live Temurin 21; fake JDK 17; host Java 25; Java 8/17 discovery absent |
 | `test-keyring.sh` | 10 passed, 0 failed, 0 skipped | no-DBus/dead-bus; disposable keyring roundtrip |
-| `test-lifecycle.sh` | portable 102/0/4; appimage 89/0/6; deb ubuntu2204 121/0/0; debian12 118/0/5; rpm fedora45 117/0/3; arch 117/0/1; flatpak 9/0/1 | synthetic fixtures; install/upgrade/remove/data preservation/legacy migration |
-| `test-linux-local.sh --quick` | 64 passed, 0 failed, 2 skipped | portable + appimage (observed summary) |
-| `test-linux-local.sh` 5-format rootfs run | 305 passed, 0 failed, 5 skipped | portable/appimage/deb/rpm/arch (observed `verify-formats` summary) |
-| `audit-packages.sh` (pre-remap) | 289 PASS, 9 FAIL, 1 SKIP, 2 WARN, 31 INFO | FAILs: `/work/` paths in binaries/`.BUILDINFO`, stale Arch source checksum, Arch source `GLIBC_2.43` vs declared floor; fixes landed; final rerun pending |
-| `prepare-release.sh --fixture` | passed (20/20 synthetic artifacts, 0 errors/warnings) | output at `dist/release/0.1.0-6d64106e5dac-dry-run/` |
+| `test-lifecycle.sh` | 673 passed, 0 failed, 20 skipped | synthetic fixtures; install/upgrade/remove/data preservation/legacy migration across all formats |
+| `test-linux-local.sh --all` | 7/7 formats passed | portable 32/0/0; AppImage 32/0/2; deb 298/0/6; rpm 108/0/2; Arch 126/0/2; Flatpak 30/0/3; desktop 32/0/1 (after short-TMPDIR fix) |
+| `audit-packages.sh` | 264 PASS, 0 FAIL, 0 SKIP | rebuilt artifacts; no credentials/build paths/setuid/symlinks/scripts |
+| `prepare-release.sh --fixture` | passed (20/20 synthetic artifacts, 0 errors/warnings) | output under `dist/release/final-fixture/` |
 | `prepare-release.sh` real-artifact dry-run | failed closed as expected | missing: Linux aarch64 6, Windows 4, macOS arm64 2, optional Intel macOS 2 |
 | `test-prepare-release.sh` | passed | fixtures, determinism, negative cases, real-artifact gap |
 | `check-reproducibility.sh` | passed | two portable rebuilds from the staged tree with fixed `SOURCE_DATE_EPOCH` match |
-| `build-linux.sh` rootfs baseline | passed | Ubuntu 22.04, Rust 1.101.0; `--remap-path-prefix` added; final rebuild pending at doc time |
+| `build-linux.sh` rootfs baseline | passed | Ubuntu 22.04, Rust 1.101.0; `--remap-path-prefix` active; zero embedded build paths |
+| Rust gates (local) | passed | `cargo fmt --check`, Clippy `-D warnings`, `cargo test --locked`, `check`/`build --release --bins`, `cargo +1.95.0 check --locked --all-targets`, Rune self-test 296, native smoke 26/0/1, `git diff --check`, actionlint clean |
 
-Final verification (lead, after rebuild): rerun `build-linux.sh --force`,
-rebuild all artifacts, run `audit-packages.sh` (expect 0 FAIL),
-`test-linux-local.sh --all`, and the release dry-run; record final hashes and
-counts in the release manifest and CI results. These are not claimed here.
+Final local artifact SHA-256 values (commit `34cc092`, rebuilt after the remap
+and docs snapshot): see `dist/linux/out/SigilNest-0.1.0-linux-x86_64-SHA256SUMS.txt`
+and the release dry-run manifest. Hosted artifact verification results are in
+`docs/CI.md`.
 
 ## 5. Security findings status
 
