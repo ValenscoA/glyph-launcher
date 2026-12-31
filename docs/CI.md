@@ -63,7 +63,7 @@ docs; Cargo caching and `fail-fast: false` keep platform results visible.
 
 ## macOS Distribution workflow (M4.4.3)
 
-> **Post-acceptance restructure (commit `d6e823ca`, paused; re-verification pending).** Routine runs target Apple Silicon only: `macos-arm64-distribution`, trusted-only `macos-java-arm64`, and `macos-verify-arm64` (needs only `macos-package`). Intel (`macos-x86_64-distribution`, `macos-java-x86_64`, `macos-verify-x86_64`) runs only on `workflow_dispatch` with `include_intel=true` (default `false`) and never blocks Apple Silicon jobs. Baseline `ci.yml` routine matrix is six jobs (`msrv-1.95`, Linux x86_64/ARM64, Windows x86_64/ARM64, macOS aarch64) plus an optional Intel `macos-x86_64` job via `include_intel`; `windows.yml` (4 jobs) is unchanged. All Linux/Windows gates and macOS checksum/bundle/signature/DMG checks are preserved. The paragraphs, job lists, and observed results below describe the pre-restructure runs; historical Intel verification is preserved as historical, and the restructured routine runs (`macOS Distribution` `52768006374`, `CI` `52768006290`, `Windows Distribution` `52768006288` on `d6e823ca`) were in progress at pause — see `ROADMAP.md` M4.4.3 remaining verification tasks.
+> **Post-acceptance restructure (commits `8d908c2`, `d6e823c`; verified).** Routine runs target Apple Silicon only: `macos-arm64-distribution`, trusted-only `macos-java-arm64`, and `macos-verify-arm64` (needs only `macos-package`). Intel (`macos-x86_64-distribution`, `macos-java-x86_64`, `macos-verify-x86_64`) runs only on `workflow_dispatch` with `include_intel=true` (default `false`) and never blocks Apple Silicon jobs. Baseline `ci.yml` routine matrix is six jobs (`msrv-1.95`, Linux x86_64/ARM64, Windows x86_64/ARM64, macOS aarch64) plus an optional Intel `macos-x86_64` job via `include_intel`; `windows.yml` (4 jobs) is unchanged. All Linux/Windows gates and macOS checksum/bundle/signature/DMG checks are preserved. The restructured routine runs on `d6e823ca` completed green: `macOS Distribution` `52768006374` (`macos-arm64-distribution`, `macos-java-arm64`, `macos-verify-arm64` success; all optional Intel jobs skipped), `CI` `52768006290` (all six required jobs success; `macos-x86_64` skipped), and `Windows Distribution` `52768006288` (4/4 success). Historical Intel verification is preserved below as historical. See [M4.4.3 CI results](#m443-ci-results).
 
 `.github/workflows/macos.yml` triggers on `push` to `main`, `pull_request`
 targeting `main`, and `workflow_dispatch` with an optional boolean
@@ -161,14 +161,20 @@ diagnosis) is [docs/MACOS-PACKAGING.md](MACOS-PACKAGING.md); user/install
 guide is [docs/MACOS.md](MACOS.md).
 
 **Observed M4.4.3 CI results:** recorded in
-[M4.4.3 CI results](#m443-ci-results) below. Summary: baseline CI all seven
-jobs and Windows Distribution all four jobs green on `3f7fa817` and `fcc92c55`
-(code identical to the final functional commit); macOS `arm64` distribution
-and both live Adoptium Java jobs green on the final commit `30a39919`; Intel
-`macos-x86_64-distribution` green on `3f7fa817` (run `52746004085`, artifacts
-independently downloaded and checksum-verified) and skipped on `30a39919` per
-owner instruction ("skip the Intel macOS job"). See the results section for
-exact run IDs, job outcomes, artifact IDs, byte sizes, and SHA-256 values.
+[M4.4.3 CI results](#m443-ci-results) below. Summary: after the post-acceptance
+restructure (commit `d6e823ca`), routine runs target Apple Silicon only and all
+mandatory jobs are green — `macOS Distribution` run `52768006374`
+(`macos-arm64-distribution`, `macos-java-arm64`, `macos-verify-arm64`
+success; all optional Intel jobs skipped), baseline CI run `52768006290`
+(6/6 required jobs success, optional `macos-x86_64` skipped), and Windows
+Distribution run `52768006288` (4/4 success). The downstream
+`macos-verify-arm64` job downloaded the arm64 artifacts through the read-only
+artifacts API and passed strict SHA-256, bundle, signature, and DMG
+verification. Intel remains optional via `workflow_dispatch`
+`include_intel=true`; historical Intel verification (macOS Distribution
+`52746004085` at `3f7fa817`) is preserved in the results section. See that
+section for exact run IDs, job outcomes, artifact IDs, byte sizes, and
+SHA-256 values.
 
 ## Jobs and runner mapping
 
@@ -567,7 +573,14 @@ Artifact IDs for run `52686255145`:
 ## M4.4.3 CI results
 
 **Final functional commits**
-- `30a399192d5b7220b3b3955e896aa53097de6c64` — final commit; changes only
+- `d6e823ca3a03fb0aeab99ce8c3183850dcb3d4e5` — final functional commit after
+  the post-acceptance CI restructure (commits `8d908c2` and `d6e823c`):
+  Apple Silicon is the mandatory routine target; Intel jobs are optional
+  behind `workflow_dispatch` `include_intel=true` and never block Apple
+  Silicon; `macos-verify-arm64` needs only `macos-package`. All Linux/Windows
+  gates and strict macOS checksum/bundle/signature/DMG checks are preserved.
+  Verified by routine runs `52768006374`, `52768006290`, and `52768006288`.
+- `30a399192d5b7220b3b3955e896aa53097de6c64` — pre-restructure commit; changes only
   `.github/workflows/macos.yml` (downstream verification job downloads
   file-backed artifacts through the read-only artifacts API and gains
   `actions: read`) relative to `3f7fa817`. Application code, scripts, tests
@@ -591,19 +604,60 @@ Artifact IDs for run `52686255145`:
 | `52746004085` (`3f7fa817`) | `macos-x86_64-distribution` | success (`macos-26-intel`, ~73 min) |
 | `52746004085` (`3f7fa817`) | `macos-java-arm64` | success |
 | `52746004085` (`3f7fa817`) | `macos-java-x86_64` | success |
-| `52746004085` (`3f7fa817`) | `macos-verify-arm64` / `macos-verify-x86_64` | failure at `actions/download-artifact` raw file-backed download (fixed in `30a39919`; the fixed job was not observed completing because the Intel packaging leg was skipped) |
+| `52746004085` (`3f7fa817`) | `macos-verify-arm64` / `macos-verify-x86_64` | failure at `actions/download-artifact` raw file-backed download (fixed in `30a39919`; skipped on `30a39919` after the Intel packaging leg was cancelled; later observed completing on arm64 in run `52768006374` at `d6e823ca`) |
 | `52736876498` (`fcc92c55`) | `macos-arm64-distribution`, `macos-java-arm64`, `macos-java-x86_64` | success |
 | `52736876498` (`fcc92c55`) | `macos-x86_64-distribution` | cancelled by subsequent push |
 
-The fixed `Download macOS artifacts` step from `macos.yml` was exercised
-locally on Linux against run `52746004085` for both architectures: it listed
-the run's file-backed artifacts and downloaded the `.dmg`, `.zip` and
-`-SHA256SUMS.txt` for each arch through the artifacts API (3 files per arch);
-`shasum -a 256 -c` passed for both. The full hosted `macos-verify-*` job
-remains **implemented, not observed completing in hosted CI** on the final
-commit.
+The `Download macOS artifacts` step from `macos.yml` (artifacts API download)
+was first exercised locally on Linux against run `52746004085` for both
+architectures, and then **observed completing on hosted macOS** in
+`macos-verify-arm64` (run `52768006374`, commit `d6e823ca`): it listed the
+run's file-backed artifacts, downloaded the `.dmg`, `.zip` and
+`-SHA256SUMS.txt` through the artifacts API, verified `SHA-256SUMS`,
+extracted the ZIP and ran `verify-bundle.sh`/`verify-signature.sh`, and ran
+`verify-dmg.sh` on the downloaded DMG. The optional Intel `macos-verify-x86_64`
+job shares identical steps and has not been dispatched since the restructure.
 
-**Baseline CI and Windows Distribution on the final commit**
+**Post-restructure routine runs (final functional commit `d6e823ca`)**
+
+| Workflow (run) | Result |
+| --- | --- |
+| `macOS Distribution` `52768006374` | success — `macos-arm64-distribution` (38 steps), `macos-java-arm64` (11 steps), `macos-verify-arm64` (8 steps) success; `macos-x86_64-distribution`, `macos-java-x86_64`, `macos-verify-x86_64` skipped (optional Intel not requested) |
+| `ci.yml` `52768006290` | success — 6 jobs success (`msrv-1.95`, Linux x86_64/ARM64, Windows x86_64/ARM64, macOS aarch64); `macos-x86_64` skipped (optional Intel) |
+| `windows.yml` `52768006288` | success — all 4 jobs (`windows-x86_64-distribution`, `windows-arm64-distribution`, `windows-java-x86_64`, `windows-java-arm64`) |
+
+`macos-verify-arm64` artifact-verification report (downloaded as artifact
+`sigilnest-macos-arm64-artifact-verify`, ID `18249848395`): `SHA-256 checksums
+verified for 0.1.0 (arm64)`, ZIP extracted with `ditto`, `verify-bundle.sh`
+accepted the extracted app (45 PASS / 0 FAIL), `verify-signature.sh` accepted
+it (8 PASS / 0 FAIL / 3 INFO; `Identifier=com.sigilnest.launcher`,
+`Signature=adhoc`, `spctl=rejected` informational), and `verify-dmg.sh`
+accepted the downloaded DMG (13 PASS / 0 FAIL / 1 SKIP).
+
+**Post-restructure arm64 artifacts (run `52768006374`, commit `d6e823ca`)**
+
+| Artifact | Artifact ID | Bytes | SHA-256 |
+| --- | ---: | ---: | --- |
+| `SigilNest-0.1.0-macos-arm64.dmg` | `18249828821` | 15,892,752 | `7fad8a05bdaaf8e568e14b1623b10bd0e54a24a3914280d6daad144d8bab52d5` |
+| `SigilNest-0.1.0-macos-arm64.zip` | `18249783857` | 13,816,837 | `8f92ad9d67e81619563dfced49bee84dabb5928be183089285007f74bbeb9714` |
+| `SigilNest-0.1.0-macos-arm64-SHA256SUMS.txt` | `18250084781` | 196 | `48793ab61197d7305675e6c7cef99b70cea992d566dfbbdb48d919e3979ca8db` |
+| `sigilnest-macos-arm64-artifact-verify` | `18249848395` | 2,547 | (verification report zip) |
+| `sigilnest-macos-arm64-diagnostics` | `18250627223` | 5,368,302 | (runner diagnostics) |
+| `sigilnest-macos-java-arm64-diagnostics` | `18247579596` | 584 | (Java diagnostics) |
+
+All three raw distribution artifacts were downloaded independently via the
+artifacts API, matched the API byte sizes, `sha256sum -c
+SigilNest-0.1.0-macos-arm64-SHA256SUMS.txt` passed, and the ZIP extracted to a
+complete `SigilNest.app` (11 entries: Mach-O arm64 executable `0755`,
+Info.plist `com.sigilnest.launcher` / `sigilnest` / `0.1.0` /
+`LSMinimumSystemVersion=11.0`, `SigilNest.icns` 150,403 bytes, LICENSE,
+THIRD-PARTY.md, `_CodeSignature/CodeResources`). DMG integrity/signature
+verification ran natively on the hosted runner (`verify-dmg.sh`,
+`verify-signature.sh`).
+
+**Historical Intel verification (preserved; Intel is now optional)**
+
+**Baseline CI and Windows Distribution on historical pre-restructure commits**
 
 | Workflow (run) | Result |
 | --- | --- |
@@ -614,7 +668,8 @@ commit.
 | `ci.yml` `52758822933` (`30a39919`) | 6/7 success at report time (`msrv-1.95`, Linux x86_64/ARM64, Windows x86_64/ARM64, macOS aarch64); the Intel `macos-x86_64` job was still running and was not waited for per owner instruction ("skip the Intel macOS job"); `ci.yml` and application code are identical to `3f7fa817`, where all 7 passed |
 | `windows.yml` `52758822965` (`30a39919`) | success — all 4 jobs |
 
-**macOS runner test/report summary (both architectures, identical counts)**
+**macOS runner test/report summary (post-restructure run `52768006374`,
+arm64; historical x86_64 runs produced identical counts)**
 - `cargo test --locked`: 80 Rust unit tests, 20 authentication integration
   tests, 30 CLI integration tests (one test is Linux-only), 10
   `tests/macos_arch.rs`, 3 `tests/macos_launch.rs` — 143 passed, 0 failed.
@@ -639,7 +694,8 @@ commit.
   `--gui` not requested). Headless visual regression (`test-visual.sh`):
   53 PASS / 0 FAIL.
 
-**Independently downloaded artifacts (artifact API, raw file-backed)**
+**Historical independently downloaded artifacts (pre-restructure runs
+`52758822967` / `52746004085`, artifact API, raw file-backed)**
 
 | Artifact | Arch | Artifact ID | Bytes | SHA-256 |
 | --- | --- | ---: | ---: | --- |

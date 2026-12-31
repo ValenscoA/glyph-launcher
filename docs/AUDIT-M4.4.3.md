@@ -103,7 +103,7 @@ gap) > Info (accepted behavior/observation).
 | F-08 | Info | Child environment filter | `src/native/process.rs:78-84` | `is_sensitive_env` strips all `SIGILNEST_*`/`GLYPH_*` variables except the explicit `SIGILNEST_TEST_*` prefix needed by the portable test helper; that exemption is unconditional in release builds. No production secret uses that prefix, and the lifecycle test confirms `SIGILNEST_MINECRAFT_*`, `GLYPH_*` auth/data/keyring overrides do not reach a `process-test` child. | Accepted/test-only convention; consider narrowing the exemption to the exact helper variables if release hardening is desired later. |
 | F-09 | Info | Bundle launch classification | `src/host.rs:117-133`; `src/host.rs:159-195` | A macOS `.app` executable with no arguments and non-TTY stdin now launches the GUI (Finder/LaunchServices or scripted bundle launch), while explicit CLI subcommands and `--help` remain CLI. Automation invoking the bundle executable with no arguments and redirected stdin will get the GUI rather than a usage message; this is intentional for packaged GUI launch and is exercised by `test-gui-startup.sh`. | Accepted; ensure documentation states bundle no-arg launch is GUI. |
 | F-10 | Info | Ad-hoc distribution trust | `scripts/macos/sign-app.sh`; `scripts/macos/verify-signature.sh`; `docs/MACOS-SIGNING.md` | Artifacts are ad-hoc signed development builds only: no Developer ID, no hardened runtime, no notarization, no entitlements, no secure timestamp; `spctl --assess` rejects them by design and is informational only. Scripts do not disable Gatekeeper/SIP, clear quarantine, or alter security settings. | Accepted M4.4.3 scope; user guidance must not tell users to bypass Gatekeeper. |
-| F-11 | Resolved (Info) | Hosted runner labels / artifact layout | `.github/workflows/macos.yml`; `docs/CI.md#m443-ci-results` | Hosted runs confirmed both runner labels (`macos-26`/`macos-26-intel` ran natively; `actionlint` 1.7.7's label list is stale). `actions/download-artifact@v7.0.0` failed on `3f7fa817` for raw `archive: false` file-backed artifacts (`Unable to download and extract artifact: Artifact download failed after 5 retries`); commit `30a39919` switched the verification job to the read-only artifacts API (`actions: read`; `/artifacts/<id>/zip` returns the raw file for file-backed artifacts). The fixed `macos-verify-*` job was not observed completing because the Intel packaging leg was cancelled per owner instruction; the download step was exercised locally for both arches. | Fixed in `30a39919`; hosted verify completion not observed. |
+| F-11 | Resolved (Info) | Hosted runner labels / artifact layout | `.github/workflows/macos.yml`; `docs/CI.md#m443-ci-results` | Hosted runs confirmed both runner labels (`macos-26`/`macos-26-intel` ran natively; `actionlint` 1.7.7's label list is stale). `actions/download-artifact@v7.0.0` failed on `3f7fa817` for raw `archive: false` file-backed artifacts (`Unable to download and extract artifact: Artifact download failed after 5 retries`); commit `30a39919` switched the verification job to the read-only artifacts API (`actions: read`; `/artifacts/<id>/zip` returns the raw file for file-backed artifacts). After the CI restructure (`8d908c2`, `d6e823c`), `macos-verify-arm64` was observed completing on hosted macOS in run `52768006374` (commit `d6e823ca`): artifacts-API download, SHA-256 verification, ZIP extraction, `verify-bundle.sh` 45/45, `verify-signature.sh` 8 PASS / 3 INFO, `verify-dmg.sh` 13 PASS / 1 SKIP. | Fixed and verified hosted (`macos-verify-arm64`); optional Intel verify job not dispatched after the restructure. |
 
 No finding was raised for the following reviewed controls, which were
 examined and found consistent with the contract (details in the checklist):
@@ -241,12 +241,14 @@ documented SKIP only when explicit environment text is emitted).
 
 ## Unverified locally (resolved by hosted CI where noted) / physical device
 
-Update after the hosted run: items marked **resolved** below were confirmed by
-hosted macOS CI on both architectures — arm64 on `30a39919` (run
-`52758822967`) and x86_64 on code-identical `3f7fa817` (run `52746004085`);
-see "Observed hosted results relevant to audit items" below. Remaining items
-are physical-device checks deferred to M4.4.5 or explicitly not executed
-(`macos-verify-*` hosted completion, `--extended` Java majors).
+Update after the hosted runs: items marked **resolved** below were confirmed
+by hosted macOS CI — arm64 on `d6e823ca` (run `52768006374`, post-restructure
+routine run) and historically on `30a39919` (run `52758822967`); x86_64
+historically on code-identical `3f7fa817` (run `52746004085`). Intel jobs are
+now optional behind `workflow_dispatch` `include_intel=true`. See "Observed
+hosted results relevant to audit items" below. Remaining items are
+physical-device checks deferred to M4.4.5 or explicitly not executed
+(`--extended` Java majors, optional Intel verify dispatch).
 
 - **Resolved** — Hosted macOS arm64 and x86_64 builds/tests: `cargo fmt`,
   Clippy, Rust/CLI tests (including `tests/macos_arch.rs`,
@@ -265,12 +267,15 @@ are physical-device checks deferred to M4.4.5 or explicitly not executed
   `30a39919`) and `test-keychain.sh` disposable Keychain roundtrip/restore
   (42 PASS / 0 FAIL on both arch). Not executed: `--extended` majors
   8/17/21/25 on x86_64 and 17/21/25 on arm64.
-- **Not observed hosted** — `macos-verify-artifacts` download/verify job: the
-  job failed on `3f7fa817` at `actions/download-artifact` for raw file-backed
-  artifacts; `30a39919` switched to the artifacts API download (step
-  exercised locally for both arch, artifacts independently
-  checksum/bundle-verified by the lead), but the fixed job was skipped after
-  the Intel packaging leg was cancelled per owner instruction.
+- **Resolved** — `macos-verify-artifacts` download/verify job: after the
+  failure on `3f7fa817` at `actions/download-artifact` for raw file-backed
+  artifacts, `30a39919` switched to the artifacts-API download. The
+  restructured `macos-verify-arm64` job completed hosted on `d6e823ca` (run
+  `52768006374`) with artifacts-API download, SHA-256 verification, ZIP
+  extraction, `verify-bundle.sh` (45/45), `verify-signature.sh` (8 PASS /
+  3 INFO), and `verify-dmg.sh` (13 PASS / 1 SKIP). The optional Intel
+  `macos-verify-x86_64` job was not dispatched after the restructure (it
+  shares the same verified steps).
 - **Resolved** — Availability of hosted runner labels `macos-26` and
   `macos-26-intel`, and actual runner architecture/sysctl/Rosetta reporting
   (both runners ran natively; Rosetta execution remained `[SKIP]` on native
@@ -387,11 +392,14 @@ a clean user account and no Gatekeeper/SIP/security-setting changes:
    (`Unable to download and extract artifact: Artifact download failed after
    5 retries`); commit `30a39919` downloads them through the read-only
    artifacts API (`actions: read`; `/artifacts/<id>/zip` returns the raw file
-   for file-backed artifacts). The fixed `macos-verify-*` job was not observed
-   completing in hosted CI because the Intel packaging leg was cancelled per
-   owner instruction ("skip the Intel macOS job"); the download step was
-   executed locally for both architectures and both artifact sets were
-   downloaded and checksum/bundle-verified independently.
+   for file-backed artifacts). After the CI restructure (`8d908c2`,
+   `d6e823c`), `macos-verify-arm64` completed hosted on `d6e823ca` (run
+   `52768006374`) with the artifacts-API download and strict checksum,
+   bundle, signature, and DMG verification; the optional Intel verify job was
+   not dispatched. The historical Intel packaging leg was cancelled on
+   `30a39919` per owner instruction ("skip the Intel macOS job"), and both
+   pre-restructure artifact sets were downloaded and checksum/bundle-verified
+   independently.
 3. **Done:** stale "when it has landed" wording was removed in the final
    documentation update; the Keychain `test-keychain.sh` native Keyring
    phases now keep the real `HOME` (a synthetic `HOME` produced
@@ -407,6 +415,14 @@ a clean user account and no Gatekeeper/SIP/security-setting changes:
 
 ### Observed hosted results relevant to audit items
 
+- macOS arm64 post-restructure routine run `52768006374` (commit `d6e823ca`):
+  `macos-arm64-distribution` (38 steps), `macos-java-arm64` (Java 21), and
+  `macos-verify-arm64` (artifacts-API download, SHA-256, ZIP extraction,
+  `verify-bundle.sh` 45/45, `verify-signature.sh` 8 PASS / 3 INFO,
+  `verify-dmg.sh` 13 PASS / 1 SKIP) all success; all optional Intel jobs
+  skipped. Baseline CI run `52768006290` (6/6 required jobs, optional Intel
+  `macos-x86_64` skipped) and Windows Distribution run `52768006288` (4/4)
+  success.
 - macOS arm64 (run `52758822967`, commit `30a39919`) and macOS x86_64 (run
   `52746004085`, commit `3f7fa817`, identical code/scripts): 143 tests
   (80 unit, 20 authentication, 30 CLI, 10 `macos_arch`, 3 `macos_launch`),
@@ -422,8 +438,9 @@ a clean user account and no Gatekeeper/SIP/security-setting changes:
   11.0`, icon, LICENSE, THIRD-PARTY.md, `_CodeSignature`) with no user data
   or secrets. Exact artifact IDs/sizes/hashes are in
   `docs/CI.md#m443-ci-results`.
-- Intel `macos-x86_64-distribution` was cancelled/skipped on the final
-  workflow-only commit `30a39919` per owner instruction; the downstream
-  `macos-verify-*` job was therefore not observed completing (see item 2).
-  Physical Retina/window/menu/Gatekeeper/Keychain ACL/live sign-in/real
+- Intel `macos-x86_64-distribution` was cancelled/skipped on `30a39919` per
+  owner instruction; that motivated the CI restructure making Intel optional
+  while Apple Silicon verification is independent. Historical Intel
+  verification on `52746004085`/`3f7fa817` remains recorded. Physical
+  Retina/window/menu/Gatekeeper/Keychain ACL/live sign-in/real
   Adoptium/Minecraft-gameplay/Rosetta checks remain deferred to M4.4.5.

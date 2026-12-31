@@ -1,22 +1,22 @@
 # SigilNest on macOS
 
-Status: **M4.4.3 implementation accepted; hosted CI verified historically, with
-the post-acceptance CI restructure (`d6e823c`) under re-verification (paused)**.
-SigilNest builds and validates native Apple Silicon (`arm64`) and Intel
-(`x86_64`) macOS distribution artifacts through the dedicated macOS
-Distribution workflow. Hosted macOS CI verified the arm64 pipeline on
-`30a39919` (run `52758822967`) and the x86_64 pipeline on code-identical
-`3f7fa817` (run `52746004085`); the Intel packaging job was cancelled/skipped
-on `30a39919` per owner instruction and the downstream `macos-verify-*` job
-was not observed completing there (both artifact sets independently
-checksum/bundle-verified; see [docs/CI.md](CI.md#m443-ci-results)). Current
-routine CI targets Apple Silicon only: Intel jobs are optional behind
-`workflow_dispatch` with `include_intel=true` and never block Apple Silicon
-jobs, and `macos-verify-arm64` needs only `macos-package`; the restructured
-routine runs are pending observation (`ROADMAP.md` M4.4.3 remaining
-verification tasks). Historical Intel verification remains recorded above.
-Physical Mac verification is deferred to M4.4.5. Do not read "automated
-fixture", "headless", or "Native CI verified" as physically tested on a Mac.
+Status: **M4.4.3 complete (automated hosted CI verified; physical Mac
+verification deferred to M4.4.5)**. Apple Silicon is the mandatory routine CI
+target; Intel is optional behind `workflow_dispatch` with
+`include_intel=true` and never blocks Apple Silicon jobs. The post-restructure
+routine runs on `d6e823ca` completed green: `macOS Distribution` run
+`52768006374` — `macos-arm64-distribution`, `macos-java-arm64`, and
+`macos-verify-arm64` success, all Intel jobs skipped; baseline `CI` run
+`52768006290` — 6/6 required jobs success with optional `macos-x86_64`
+skipped; `Windows Distribution` run `52768006288` — 4/4 success. The
+downstream `macos-verify-arm64` job downloaded the arm64 artifacts through
+the read-only artifacts API and passed strict SHA-256, bundle, signature, and
+DMG verification (see [docs/CI.md](CI.md#m443-ci-results)). Historical Intel
+verification remains recorded (macOS Distribution run `52746004085` at
+`3f7fa817`, plus baseline CI `52746004086` and Windows Distribution
+`52746004173`); Intel jobs now run only on explicit dispatch. Physical Mac
+verification is deferred to M4.4.5. Do not read "automated fixture",
+"headless", or "Native CI verified" as physically tested on a Mac.
 
 Status vocabulary used in this document and in
 [docs/CROSS_PLATFORM.md](CROSS_PLATFORM.md):
@@ -325,8 +325,9 @@ Minecraft gameplay verification on device is deferred to M4.4.5.
   [docs/OFFLINE.md](OFFLINE.md)). Their behavior on macOS is the same
   cross-platform path; physical verification is deferred to M4.4.5.
 - **Status**: gameplay (vanilla or modded) on macOS is **Deferred to
-  M4.4.5**; automated fixture tests exist (`tests/macos_launch.rs`), hosted CI
-  pending.
+  M4.4.5**; automated fixture tests exist (`tests/macos_launch.rs`) and run
+  on hosted macOS CI (3 passing in `cargo test`); physical gameplay is
+  deferred.
 
 ## Building from source
 
@@ -359,17 +360,19 @@ pipeline, checksums, DMG/ZIP construction, and local test commands.
 Observed hosted results are recorded in
 [docs/CI.md](CI.md#m443-ci-results) and
 [docs/MACOS-PACKAGING.md](MACOS-PACKAGING.md#observed-ci-results). Final
-functional commit `30a39919` runs `macos-arm64-distribution`,
-`macos-java-arm64` and `macos-java-x86_64` green; the Intel
-`macos-x86_64-distribution` job passed on the code-identical commit
-`3f7fa817` (run `52746004085`, ~73 min) and was cancelled/skipped on
-`30a39919` per owner instruction ("skip the Intel macOS job"). The downstream
-`macos-verify-*` job was not observed completing (skipped after the Intel
-packaging leg was cancelled); both artifact sets were downloaded and
-checksum/contents-verified independently instead. Physical Retina, native
-menu, Gatekeeper UI, Keychain ACL prompts, live Microsoft sign-in, real
-Adoptium installs on user hardware, and Minecraft/loader gameplay remain
-deferred to M4.4.5.
+functional commit `d6e823ca` (post-restructure) runs
+`macos-arm64-distribution`, `macos-java-arm64` and `macos-verify-arm64` green
+(run `52768006374`); the downstream verification job downloaded the arm64
+artifacts through the read-only artifacts API and passed strict SHA-256,
+bundle, signature and DMG checks. Optional Intel jobs were skipped (Intel is
+optional behind `workflow_dispatch` `include_intel=true`). Historically, the
+Intel `macos-x86_64-distribution` job passed on code-identical `3f7fa817`
+(run `52746004085`, ~73 min) and was cancelled/skipped on `30a39919` per
+owner instruction ("skip the Intel macOS job"); both pre-restructure artifact
+sets were also downloaded and checksum/contents-verified independently.
+Physical Retina, native menu, Gatekeeper UI, Keychain ACL prompts, live
+Microsoft sign-in, real Adoptium installs on user hardware, and
+Minecraft/loader gameplay remain deferred to M4.4.5.
 
 ### Automated verification (hosted CI)
 
@@ -385,7 +388,7 @@ deferred to M4.4.5.
 | Architecture compatibility matrix (fake JDKs, Rosetta detection) | Native CI verified: 18 PASS / 0 FAIL / 2 SKIP (no Rosetta host; explicit `--java` mismatch only reported as a token) | Native CI verified: same counts |
 | Live Adoptium Java lifecycle (21 default; extended 17/21/25 on arm64 with Java 8 absent/SKIP, 8/17/21/25 on x86_64) | Native CI verified for default Java 21 (`30a39919`); `--extended` majors not executed in CI | Native CI verified for default Java 21 (`30a39919`); `--extended` majors not executed in CI |
 | Disposable Keychain roundtrip (`sigilnest-ci-<nonce>`) | Native CI verified: 42 PASS / 0 FAIL (`30a39919`, trusted push) | Native CI verified: 42 PASS / 0 FAIL (`3f7fa817`, identical script) |
-| Independent artifact download/verification job | Implemented, not observed completing in hosted CI: skipped after the Intel packaging leg was cancelled; download step exercised locally for both arches, artifacts independently checksum/bundle-verified | Implemented, not observed completing in hosted CI (same); x86_64 artifacts from `52746004085` independently verified |
+| Independent artifact download/verification job | Native CI verified (`macos-verify-arm64`, run `52768006374`, commit `d6e823ca`): artifacts-API download, SHA-256, ZIP extraction, `verify-bundle.sh` 45/45, `verify-signature.sh` 8 PASS / 3 INFO, `verify-dmg.sh` 13 PASS / 1 SKIP | Optional only (`include_intel=true`); shared steps identical to verified arm64 job; pre-restructure x86_64 artifacts from `52746004085` independently checksum/bundle-verified |
 
 ### Automated fixture coverage (local/CI, not physical-device proof)
 

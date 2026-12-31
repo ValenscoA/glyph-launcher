@@ -6,18 +6,18 @@ the Windows Distribution workflow; M4.4.3 adds macOS-native integration,
 application bundle/DMG/ZIP distribution (ad-hoc signed), and the macOS
 Distribution workflow. The development machine used for implementation is
 Linux x86_64; hosted CI results and physical Windows/macOS verification are
-tracked separately and must not be claimed until observed. Historical M4.4.3
-hosted CI results are recorded in [docs/CI.md](CI.md#m443-ci-results): arm64
-verified on `30a39919` (run `52758822967`); x86_64 verified on code-identical
-`3f7fa817` (run `52746004085`); the Intel packaging job was skipped on
-`30a39919` per owner instruction and the downstream `macos-verify-*` job was
-not observed completing there (both artifact sets independently
-checksum/bundle-verified). After the post-acceptance restructure (`d6e823c`,
-paused), **mandatory routine CI covers Apple Silicon only**; Intel
-distribution/Java/verification jobs are optional behind `workflow_dispatch`
-with `include_intel=true` and never block Apple Silicon jobs, and the
-restructured routine runs are pending observation (see `ROADMAP.md` M4.4.3
-remaining verification tasks).
+tracked separately and must not be claimed until observed. M4.4.3 hosted CI
+results are recorded in [docs/CI.md](CI.md#m443-ci-results). After the
+post-acceptance restructure (`d6e823ca`), **mandatory routine CI covers Apple
+Silicon only**: `macOS Distribution` run `52768006374` passed
+`macos-arm64-distribution`, `macos-java-arm64`, and `macos-verify-arm64`
+(artifacts-API download, SHA-256, bundle, signature, and DMG verification),
+baseline `CI` run `52768006290` passed all six required jobs, and `Windows
+Distribution` run `52768006288` passed 4/4; all optional Intel jobs were
+skipped. Intel distribution/Java/verification jobs are optional behind
+`workflow_dispatch` with `include_intel=true` and never block Apple Silicon
+jobs. Historical Intel verification (run `52746004085` at `3f7fa817`) is
+preserved.
 
 ## Supported and intended targets
 
@@ -25,8 +25,8 @@ remaining verification tasks).
 | --- | --- | --- |
 | Linux x86_64 | `x86_64-unknown-linux-gnu` | Primary; locally native verified and CI verified |
 | Windows x86_64 | `x86_64-pc-windows-msvc` | Primary; baseline and Windows Distribution CI verified |
-| macOS Apple Silicon | `aarch64-apple-darwin` | Primary; baseline CI verified; M4.4.3 arm64 distribution + Java + Keychain CI verified (`30a39919`); physical execution pending (M4.4.5) |
-| macOS Intel | `x86_64-apple-darwin` | Primary; baseline CI verified; M4.4.3 x86_64 distribution + Java + Keychain CI verified on code-identical `3f7fa817` (Intel packaging job skipped on final workflow-only commit `30a39919` per owner instruction); physical execution pending (M4.4.5) |
+| macOS Apple Silicon | `aarch64-apple-darwin` | Primary; baseline CI verified; mandatory M4.4.3 arm64 distribution + Java + artifact-verification CI verified (`d6e823ca`, run `52768006374`); physical execution pending (M4.4.5) |
+| macOS Intel | `x86_64-apple-darwin` | Secondary/optional CI; baseline CI verified; M4.4.3 x86_64 distribution + Java + Keychain CI verified historically on `3f7fa817` (run `52746004085`); optional behind `workflow_dispatch` `include_intel=true`; physical execution pending (M4.4.5) |
 | Linux ARM64 | `aarch64-unknown-linux-gnu` | Secondary; CI verified |
 | Windows ARM64 | `aarch64-pc-windows-msvc` | Secondary; baseline and Windows Distribution CI verified |
 
@@ -444,15 +444,16 @@ signing details: [docs/MACOS-SIGNING.md](MACOS-SIGNING.md).
 
 Statuses use the vocabulary defined in [docs/MACOS.md](MACOS.md).
 Observed hosted results are recorded in
-[docs/CI.md](CI.md#m443-ci-results). Final functional commit `30a39919`
-(changes only the macOS workflow's downstream verification download step
-relative to `3f7fa817`); arm64 jobs were observed on `30a39919`, x86_64
-distribution/jobs on the code-identical `3f7fa817` (run `52746004085`).
-On `30a39919` the Intel `macos-x86_64-distribution` job was cancelled/skipped
-per owner instruction ("skip the Intel macOS job"), so the downstream
-`macos-verify-*` job was not observed completing; both artifact sets were
-downloaded and checksum/contents-verified independently. Physical items
-remain deferred to M4.4.5.
+[docs/CI.md](CI.md#m443-ci-results). Final functional commit `d6e823ca`
+(post-restructure): mandatory routine runs (`macOS Distribution` `52768006374`,
+`CI` `52768006290`, `Windows Distribution` `52768006288`) are green for Apple
+Silicon, Linux, and Windows, including the hosted `macos-verify-arm64`
+artifacts-API download and strict checksum/bundle/signature/DMG verification;
+all optional Intel jobs were skipped. Intel remains supported in source and
+scripts and is optional via `workflow_dispatch` `include_intel=true`;
+historical x86_64 distribution/Java verification on `3f7fa817` (run
+`52746004085`) is preserved and was independently checksum/bundle-verified.
+Physical items remain deferred to M4.4.5.
 
 | Area | macOS ARM64 (`aarch64-apple-darwin`) | macOS x86_64 (`x86_64-apple-darwin`) |
 | --- | --- | --- |
@@ -468,7 +469,7 @@ remain deferred to M4.4.5.
 | `test-arch-compat.sh` + `tests/macos_arch.rs` fake-JDK matrix | Native CI verified (18 PASS / 2 SKIP: no Rosetta host; explicit `--java` mismatch only reported as a token) | Native CI verified (18 PASS / 2 SKIP) |
 | Live Adoptium Java lifecycle (`macos-java`, trusted push/dispatch) | Native CI verified for Java 21 (`30a39919`); `--extended` majors not executed in CI | Native CI verified for Java 21 (`30a39919`); `--extended` majors not executed in CI |
 | Disposable Keychain test (`test-keychain.sh`, trusted push/dispatch) | Native CI verified (42 PASS / 0 FAIL, `30a39919`) | Native CI verified (42 PASS / 0 FAIL, `3f7fa817`, identical script) |
-| Independent artifact verification (`macos-verify-artifacts`) | Implemented, not observed completing (skipped after owner-directed Intel cancel); download step exercised locally and artifacts independently verified | Implemented, not observed completing (same); x86_64 artifacts from `52746004085` independently verified |
+| Independent artifact verification (`macos-verify-artifacts`) | Native CI verified (`macos-verify-arm64`, run `52768006374`, commit `d6e823ca`; artifacts-API download, SHA-256, ZIP/bundle/signature, DMG) | Optional only (`include_intel=true`); x86_64 artifacts from `52746004085` independently verified; job identical to verified arm64 job |
 | Java discovery (`/usr/libexec/java_home`, system roots, `Contents/Home`, stub filtering) | Native CI verified (`test-arch-compat.sh` / `test-java-lifecycle.sh`) | Native CI verified |
 | Managed Java process-arch compatibility / Rosetta rules | Native CI verified (`tests/macos_arch.rs` 10 passing on macOS; managed mismatch needs-repair) | Native CI verified (same) |
 | Minecraft classifier selection / `-XstartOnFirstThread` / legacy diagnostic | Native CI verified (fixture tests + Rune self-tests pass on macOS; physical gameplay deferred) | Native CI verified (same; physical gameplay deferred) |
@@ -521,10 +522,12 @@ remain deferred to M4.4.5.
 ### Limitations (M4.4.3)
 
 - Hosted M4.4.3 CI results are observed and recorded in
-  [docs/CI.md](CI.md#m443-ci-results): arm64 verified on `30a39919` (run
-  `52758822967`); x86_64 verified on code-identical `3f7fa817` (run
-  `52746004085`); Intel packaging job cancelled/skipped on `30a39919` per
-  owner instruction; `macos-verify-*` not observed completing.
+  [docs/CI.md](CI.md#m443-ci-results): mandatory routine runs on `d6e823ca`
+  are green (`macOS Distribution` `52768006374`, `CI` `52768006290`, `Windows
+  Distribution` `52768006288`), including hosted `macos-verify-arm64`
+  artifact verification; Intel is optional behind `workflow_dispatch`
+  `include_intel=true`, with historical x86_64 verification on `3f7fa817`
+  (run `52746004085`) preserved.
 - Ad-hoc signed development artifacts only: no Developer ID,
   hardened runtime, entitlements, secure timestamp, notarization, or
   stapling; `spctl` rejection is expected and never bypassed. Physical
@@ -556,7 +559,7 @@ remain deferred to M4.4.5.
   this is not claimed as compile-only success.
 - M4.4.2 implemented the Windows installer/portable distribution; M4.4.3
   implements ad-hoc-signed macOS `.app`/DMG/ZIP distribution (hosted CI
-  pending, physical deferred to M4.4.5). Developer ID signing/notarization
+  verified, physical deferred to M4.4.5). Developer ID signing/notarization
   and Linux distribution packaging remain **Not implemented** (future
   milestones; M4.4.4 for Linux).
 - Legacy Minecraft versions on Apple Silicon/Windows ARM64 may lack native

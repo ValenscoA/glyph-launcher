@@ -15,10 +15,10 @@ Two artifact families exist:
 
 Automated hosted CI runs the packaging/verification scripts on macOS runners;
 observed M4.4.3 results are recorded in [docs/CI.md](CI.md#m443-ci-results)
-(arm64 verified on `30a39919`, run `52758822967`; x86_64 verified on
-code-identical `3f7fa817`, run `52746004085`; the Intel packaging job was
-skipped on the final workflow-only commit per owner instruction and the
-downstream `macos-verify-*` job was not observed completing). Physical-device checks
+(mandatory routine run `52768006374` on `d6e823ca`: `macos-arm64-distribution`,
+`macos-java-arm64`, and `macos-verify-arm64` passed; Intel is optional behind
+`workflow_dispatch` `include_intel=true`, with historical x86_64 verification
+on `3f7fa817`, run `52746004085`, preserved). Physical-device checks
 (Retina rendering, native menu/window behavior, Gatekeeper UI, Keychain ACL
 prompts, live sign-in, real Java installs, Minecraft gameplay) are **deferred
 to M4.4.5** and remain unverified until executed on a physical Mac.

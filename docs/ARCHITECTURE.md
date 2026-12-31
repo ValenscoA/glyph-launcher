@@ -477,14 +477,17 @@ sequenceDiagram
   legacy markers, Rosetta process-vs-hardware rule), Rune self-tests, and
   Rust unit tests for `macos.rs`, platform bundle/Java discovery, host GUI
   classification/native-frame defaults, and GUI macOS shortcuts.
-- **Observed CI:** run `52758822967` on `30a39919` (`macos-arm64-distribution`,
-  `macos-java-arm64`, `macos-java-x86_64` success; Intel packaging job
-  cancelled/skipped per owner instruction; downstream `macos-verify-*` skipped
-  with it) and run `52746004085` on code-identical `3f7fa817` (all four
-  primary macOS jobs success, including `macos-x86_64-distribution`);
-  baseline CI and Windows Distribution green (`52746004086` 7/7,
-  `52746004173` 4/4; `52758822965` 4/4 on `30a39919`). Full tables and
-  artifact checksums are in `docs/CI.md#m443-ci-results`.
+- **Observed CI:** post-restructure routine runs on `d6e823ca`: `macOS
+  Distribution` `52768006374` (`macos-arm64-distribution`, `macos-java-arm64`,
+  and `macos-verify-arm64` success; optional Intel jobs skipped), baseline CI
+  `52768006290` (6/6 required jobs, optional `macos-x86_64` skipped), and
+  `Windows Distribution` `52768006288` (4/4). Historical pre-restructure runs:
+  `52758822967` on `30a39919` (`macos-arm64-distribution`, `macos-java-arm64`,
+  `macos-java-x86_64` success; Intel cancelled/skipped; downstream
+  `macos-verify-*` skipped) and `52746004085` on code-identical `3f7fa817`
+  (all four primary macOS jobs success, including `macos-x86_64-distribution`;
+  baseline CI `52746004086` 7/7 and Windows Distribution `52746004173` 4/4).
+  Full tables and artifact checksums are in `docs/CI.md#m443-ci-results`.
 - **Limitations:** artifacts are
   ad-hoc signed without notarization, hardened runtime, or Gatekeeper trust
   (Developer ID/notarization requirements are documented but not
@@ -511,7 +514,7 @@ sequenceDiagram
 - `SIGILNEST_MINECRAFT_*` session loading is a temporary M1 interface and not secure long-term storage.
 
 - M4.3 offline mode and local accounts are implemented and verified on Linux x86_64 with fixtures/headless Slint; owner-confirmed live Microsoft authentication on Linux x86_64 with the bundled ID; real authenticated Minecraft startup, automatic token rotation, GUI sign-in, Windows/macOS offline paths, and custom local skins remain unverified/deferred. Offline mode blocks launcher-controlled network operations (native transport + Rune guards), not Minecraft/mod/processor network activity; no OS-level isolation is claimed.
-- M4.4.3 macOS integration and distribution is implemented (native bundle/DMG/ZIP, ad-hoc signing, macOS Distribution CI) and hosted-CI verified for arm64 (`30a39919`, run `52758822967`) and x86_64 (code-identical `3f7fa817`, run `52746004085`; Intel packaging job skipped on the final workflow-only commit per owner instruction; downstream `macos-verify-*` not observed completing; both artifact sets independently checksum/bundle-verified). Physical Retina/window/Keychain/sign-in/Java/gameplay verification is deferred to M4.4.5. Developer ID signing/notarization and Gatekeeper trust are not implemented; see ADR-017, `docs/MACOS.md`, `docs/MACOS-PACKAGING.md`, and `docs/MACOS-SIGNING.md`.
+- M4.4.3 macOS integration and distribution is complete (native bundle/DMG/ZIP, ad-hoc signing, macOS Distribution CI) and hosted-CI verified: post-restructure routine runs on `d6e823ca` passed `macOS Distribution` run `52768006374` (`macos-arm64-distribution`, `macos-java-arm64`, `macos-verify-arm64` artifacts-API download/checksum/bundle/signature/DMG verification; optional Intel jobs skipped), baseline CI `52768006290` (6/6), and Windows Distribution `52768006288` (4/4); historical x86_64 verification on `3f7fa817` (run `52746004085`) is preserved and Intel is optional behind `workflow_dispatch` `include_intel=true`. Physical Retina/window/Keychain/sign-in/Java/gameplay verification is deferred to M4.4.5. Developer ID signing/notarization and Gatekeeper trust are not implemented; see ADR-017, `docs/MACOS.md`, `docs/MACOS-PACKAGING.md`, and `docs/MACOS-SIGNING.md`.
 
 ## 4. Verification record (2026-12-28, Linux x86_64)
 
