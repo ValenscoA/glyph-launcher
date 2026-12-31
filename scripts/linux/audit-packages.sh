@@ -1335,15 +1335,47 @@ audit_portable() {
 audit_appimage() {
     local artifact="$1" root="$2" label="$3" expected_arch="$4" expected_version="$5"
     audit_elf "$artifact" "$label:runtime" "$expected_arch" 1 0 0
-    if ! linux_have 7z; then
-        linux_skip "$label:extract" "7z unavailable; cannot inspect AppImage squashfs without executing it"
+    local offset=""
+    if linux_have unsquashfs && linux_have python3; then
+        offset="$(python3 - "$artifact" <<'PY'
+import struct, sys
+data = open(sys.argv[1], "rb").read()
+pos = 0
+while True:
+    i = data.find(b"hsqs", pos)
+    if i < 0 or i + 32 > len(data):
+        break
+    block_size = struct.unpack_from("<I", data, i + 12)[0]
+    comp, block_log, flags, no_ids, major, minor = struct.unpack_from("<HHHHHH", data, i + 20)
+    if (block_size and block_size & (block_size - 1) == 0 and block_size <= 1 << 20
+            and comp in range(1, 7) and major == 4 and minor == 0):
+        print(i)
+        break
+    pos = i + 4
+PY
+)"
+    fi
+    if [[ -n "$offset" ]] && linux_have unsquashfs; then
+        # `unsquashfs -o` is unreliable on regular files; slice from the
+        # validated squashfs superblock offset and extract the slice.
+        tail -c "+$((offset + 1))" "$artifact" > "$item_work/appimage.sqfs"
+        if ! unsquashfs -no-progress -d "$root" "$item_work/appimage.sqfs" > "$item_work/unsquashfs.log" 2>&1; then
+            rm -f -- "$item_work/appimage.sqfs"
+            linux_fail "$label:extract" "unsquashfs extraction failed (see unsquashfs.log)"
+            return 0
+        fi
+        rm -f -- "$item_work/appimage.sqfs"
+        linux_pass "$label:extract" "AppImage squashfs extracted with unsquashfs (offset $offset, no execution)"
+    elif linux_have 7z; then
+        if ! 7z x -y -o"$root" "$artifact" > "$item_work/7z.log" 2>&1; then
+            linux_skip "$label:extract" "unsquashfs unavailable and 7z cannot extract AppImage squashfs; install squashfs-tools"
+            return 0
+        fi
+        linux_pass "$label:extract" "AppImage squashfs extracted with 7z (no execution)"
+    else
+        linux_skip "$label:extract" "unsquashfs/7z unavailable; cannot inspect AppImage squashfs without executing it"
         return 0
     fi
-    if ! 7z x -y -o"$root" "$artifact" > "$item_work/7z.log" 2>&1; then
-        linux_fail "$label:extract" "7z extraction failed (see 7z.log)"
-        return 0
-    fi
-    linux_pass "$label:extract" "AppImage squashfs extracted with 7z (no execution)"
     check_build_info "$root/build-info.txt" "$root/usr/bin/sigilnest" "$label" "$expected_version" "$expected_arch"
     scan_tree "$root" appimage "$expected_arch" "$label"
     check_desktop_exec "$root" "$label"

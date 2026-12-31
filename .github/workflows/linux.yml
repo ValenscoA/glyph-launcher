@@ -673,7 +673,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            binutils file zstd p7zip-full rpm cpio flatpak ostree bubblewrap \
+            binutils file zstd p7zip-full squashfs-tools rpm cpio flatpak ostree bubblewrap \
             jq curl python3 python3-yaml desktop-file-utils unzip ca-certificates
 
       - name: Download this run's Linux artifacts via the artifacts API

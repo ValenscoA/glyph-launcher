@@ -407,7 +407,11 @@ verify_deb() {
     else
         linux_fail "$label:metadata" "got Package=$pkg Architecture=$arch_field Version=$version_field"
     fi
-    if dpkg-deb -c "$file" 2>/dev/null | grep -q '\./usr/bin/sigilnest$'; then
+    # Capture first: `grep -q` in a pipe with pipefail can fail with SIGPIPE
+    # from dpkg-deb when the match is found before the archive is fully listed.
+    local deb_contents=""
+    deb_contents="$(dpkg-deb -c "$file" 2>/dev/null || true)"
+    if grep -E '\./usr/bin/sigilnest$' <<<"$deb_contents" >/dev/null; then
         linux_pass "$label:contents" "contains ./usr/bin/sigilnest"
     else
         linux_fail "$label:contents" "missing ./usr/bin/sigilnest"
