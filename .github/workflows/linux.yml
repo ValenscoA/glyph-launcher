@@ -517,7 +517,12 @@ jobs:
   linux-flatpak:
     name: linux-x86_64-flatpak
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_flatpak == true }}
-    runs-on: ubuntu-24.04
+    # Ubuntu 22.04 allows unprivileged user namespaces; Ubuntu 24.04 runners
+    # restrict them (bwrap: setting up uid map: Permission denied), which blocks
+    # flatpak-builder. This job builds/tests Flatpak inside the pinned Ubuntu
+    # 24.04 rootfs via the unprivileged bwrap harness instead of disabling the
+    # runner's AppArmor userns restriction.
+    runs-on: ubuntu-22.04
     timeout-minutes: 90
     env:
       ARCH: x86_64
@@ -537,7 +542,7 @@ jobs:
           getconf GNU_LIBC_VERSION
           ldd --version | head -n 1
 
-      - name: Install Flatpak tooling and baseline build dependencies
+      - name: Install rootfs Flatpak build tooling and baseline build dependencies
         shell: bash
         run: |
           set -euo pipefail
@@ -546,8 +551,7 @@ jobs:
             pkg-config libfontconfig1-dev libfreetype-dev libxkbcommon-dev \
             libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev \
             libgl1-mesa-dev \
-            flatpak flatpak-builder bubblewrap dbus desktop-file-utils appstream \
-            librsvg2-common jq curl tar zstd gzip xz-utils file binutils \
+            bubblewrap jq curl tar zstd gzip xz-utils file binutils \
             python3 python3-yaml ca-certificates
 
       - name: Install Rust toolchain
@@ -555,19 +559,20 @@ jobs:
         with:
           toolchain: "1.101.0"
 
-      - name: Verify Flatpak host tooling
+      - name: Verify rootfs Flatpak build tooling
         shell: bash
         run: |
           set -euo pipefail
-          flatpak --version
-          flatpak-builder --version
           bwrap --unshare-user --ro-bind / / -- true
+          jq --version
+          curl --version | head -n 1
+          echo "Flatpak build/test runs in the pinned Ubuntu 24.04 rootfs (flatpak 1.14.6, Freedesktop 26.08)"
 
-      - name: Build glibc 2.35 baseline binary in Ubuntu 22.04 rootfs
+      - name: Build glibc 2.35 baseline binary (native Ubuntu 22.04 runner)
         shell: bash
         run: |
           set -euo pipefail
-          bash scripts/linux/build-linux.sh --arch x86_64 --baseline ubuntu2204 --force
+          bash scripts/linux/build-linux.sh --arch x86_64 --baseline host --force
 
       - name: Verify ELF architecture and GLIBC <= 2.35 baseline
         shell: bash
@@ -575,7 +580,7 @@ jobs:
           set -euo pipefail
           bash scripts/linux/ci/verify-binary-baseline.sh --arch x86_64 --max-glibc 2.35
 
-      - name: Build Flatpak bundle (host mode, isolated environment)
+      - name: Build Flatpak bundle (pinned Ubuntu 24.04 rootfs, isolated environment)
         shell: bash
         env:
           FLATPAK_LOG: ${{ runner.temp }}/sigilnest-flatpak-host-build.log
@@ -587,7 +592,7 @@ jobs:
             --log "$FLATPAK_LOG" \
             --attempts 3
 
-      - name: Test Flatpak bundle (host mode, isolated environment)
+      - name: Test Flatpak bundle (pinned Ubuntu 24.04 rootfs, isolated environment)
         shell: bash
         run: |
           set -euo pipefail

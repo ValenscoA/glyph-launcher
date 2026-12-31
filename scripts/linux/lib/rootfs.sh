@@ -29,8 +29,9 @@ rootfs_images_lock() {
     printf '%s\n' "$_ROOTFS_LIB_DIR/images.lock"
 }
 
-# Build the rootfs-only chown shim once (inside the Ubuntu 22.04 baseline
-# rootfs so it links against glibc 2.35). Returns the .so path.
+# Build the rootfs-only chown shim once on the host. The shim calls no libc
+# functions and is linked with -nostdlib, so it has no glibc dependency and
+# loads in every rootfs (Debian/Ubuntu/Fedora/Arch). Returns the .so path.
 rootfs_ensure_shim() {
     local shim_dir
     shim_dir="$(linux_repo_root)/dist/linux/cache/rootfs-shim"
@@ -41,15 +42,19 @@ rootfs_ensure_shim() {
     fi
     mkdir -p "$shim_dir"
     local src="$_ROOTFS_LIB_DIR/rootfs-chown-shim.c"
-    local work
-    work="$(mktemp -d "${TMPDIR:-/tmp}/sigilnest-shim.XXXXXX")"
-    cp "$src" "$work/rootfs-chown-shim.c"
-    rootfs_fetch ubuntu2204 >/dev/null
-    SIGILNEST_ROOTFS_NO_CHOWN_SHIM=1 rootfs_run ubuntu2204 --work "$work" --no-repo -- \
-        sh -c 'gcc -shared -fPIC -O2 -o /work/libchown-shim.so /work/rootfs-chown-shim.c' >/dev/null 2>&1 \
-        || linux_die "rootfs shim build failed" "gcc failed in ubuntu2204 rootfs"
-    mv "$work/libchown-shim.so" "$so"
-    rm -rf "$work"
+    local cc=""
+    if linux_have gcc; then
+        cc="$(command -v gcc)"
+    elif linux_have cc; then
+        cc="$(command -v cc)"
+    fi
+    if [[ -z "$cc" ]]; then
+        linux_die "rootfs shim build failed" "no host C compiler (gcc/cc) available to build $src"
+    fi
+    local tmp_so="$so.tmp.$$"
+    "$cc" -shared -fPIC -nostdlib -O2 -o "$tmp_so" "$src" >/dev/null 2>&1 \
+        || linux_die "rootfs shim build failed" "host compiler failed for $src"
+    mv "$tmp_so" "$so"
     printf '%s\n' "$so"
 }
 
