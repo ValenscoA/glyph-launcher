@@ -1,0 +1,33 @@
+app-id: com.sigilnest.launcher
+runtime: org.freedesktop.Platform
+runtime-version: "@RUNTIME_VERSION@"
+sdk: org.freedesktop.Sdk
+command: sigilnest
+build-options:
+  strip: false
+  no-debuginfo: true
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --socket=pulseaudio
+  - --talk-name=org.freedesktop.secrets
+modules:
+  - name: sigilnest
+    buildsystem: simple
+    build-commands:
+      - install -Dm0755 usr/bin/sigilnest /app/bin/sigilnest
+      - install -Dm0755 usr/bin/sigilnest-gui /app/bin/sigilnest-gui
+      - install -Dm0644 usr/share/applications/com.sigilnest.launcher.desktop /app/share/applications/com.sigilnest.launcher.desktop
+      - install -Dm0644 usr/share/metainfo/com.sigilnest.launcher.metainfo.xml /app/share/metainfo/com.sigilnest.launcher.metainfo.xml
+      - install -Dm0644 usr/share/icons/hicolor/scalable/apps/com.sigilnest.launcher.svg /app/share/icons/hicolor/scalable/apps/com.sigilnest.launcher.svg
+      - for size in 16 24 32 48 64 128 256 512; do install -Dm0644 "usr/share/icons/hicolor/${size}x${size}/apps/com.sigilnest.launcher.png" "/app/share/icons/hicolor/${size}x${size}/apps/com.sigilnest.launcher.png"; done
+      - install -Dm0644 usr/share/doc/sigilnest/LICENSE /app/share/licenses/com.sigilnest.launcher/LICENSE
+      - install -Dm0644 usr/share/doc/sigilnest/THIRD-PARTY.md /app/share/licenses/com.sigilnest.launcher/THIRD-PARTY.md
+      - install -Dm0644 usr/share/doc/sigilnest/README.md /app/share/doc/sigilnest/README.md
+      - install -Dm0644 usr/share/doc/sigilnest/LINUX.md /app/share/doc/sigilnest/LINUX.md
+    sources:
+      - type: dir
+        path: "@STAGE_DIR@"

@@ -1,0 +1,88 @@
+# Maintainer: SigilNest Contributors <sigilnest@users.noreply.github.com>
+#
+# Source package for SigilNest (AUR-ready).
+# Pinned to the latest upstream release tag (v0.1.0-alpha.3).
+# Arch pkgver ordering: 0.1.0-alpha.3 -> 0.1.0alpha.3 (sorts before 0.1.0).
+# See packaging/linux/arch/README.md for AUR notes and known gaps.
+
+pkgname=sigilnest
+pkgver=0.1.0alpha.3
+pkgrel=1
+pkgdesc="Open-source, cross-platform Minecraft launcher built with Rune and Rust"
+arch=('x86_64')
+url="https://sigilnest.com"
+license=('GPL-3.0-only')
+# Source builds link against Arch's own glibc (currently 2.44; observed
+# GLIBC_2.43 symbol floor), so no artificial glibc>=2.35 floor is declared
+# here. The binary package keeps glibc>=2.35 from the Ubuntu 22.04 baseline.
+depends=('glibc' 'fontconfig' 'hicolor-icon-theme')
+makedepends=(
+    'cargo'        # virtual provide of rust; listed explicitly per build requirements
+    'rust'         # rustc and cargo
+    'pkgconf'
+    'freetype2'
+    'libxkbcommon'
+    'wayland'
+    'libx11'
+    'libxcursor'
+    'libxrandr'
+    'libxi'
+    'mesa'
+)
+conflicts=('sigilnest-bin')
+options=('!debug' '!lto')
+
+_tag="v0.1.0-alpha.3"
+source=(
+    "${pkgname}-${pkgver}.tar.gz::https://github.com/ValenscoA/sigilnest/archive/${_tag}.tar.gz"
+    "com.sigilnest.launcher.desktop"
+    "com.sigilnest.launcher.metainfo.xml"
+)
+sha256sums=(
+    '38adcb7cc59f08ab0d222b1ea7a50e950dd20592810c9fc69d5a3a60b4bc4151'
+    'f94509f7f521b153194ede082c70b986f34e62a09c211005bf6c8db434f15c96'
+    'b46804a57317e89d553c2a6bfab84cd63cf1ce5de0649d5f1a882881a8265f11'
+)
+
+build() {
+    cd "${srcdir}/${pkgname}-${_tag#v}"
+    export SIGILNEST_PACKAGE_VERSION="$pkgver"
+    export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=${srcdir}=/sigilnest --remap-path-prefix=${HOME}/.cargo=/cargo"
+    cargo build --locked --release --bins
+}
+
+package() {
+    cd "${srcdir}/${pkgname}-${_tag#v}"
+
+    install -Dm755 target/release/sigilnest "${pkgdir}/usr/bin/sigilnest"
+    if [[ -f target/release/sigilnest-gui ]]; then
+        install -Dm755 target/release/sigilnest-gui "${pkgdir}/usr/bin/sigilnest-gui"
+    fi
+
+    install -Dm644 "${srcdir}/com.sigilnest.launcher.desktop" \
+        "${pkgdir}/usr/share/applications/com.sigilnest.launcher.desktop"
+    install -Dm644 "${srcdir}/com.sigilnest.launcher.metainfo.xml" \
+        "${pkgdir}/usr/share/metainfo/com.sigilnest.launcher.metainfo.xml"
+    install -Dm644 ui/assets/sigilnest-app-icon.svg \
+        "${pkgdir}/usr/share/icons/hicolor/scalable/apps/com.sigilnest.launcher.svg"
+
+    local size
+    for size in 16 24 32 48 64 128 256 512; do
+        install -Dm644 "assets/branding/png/sigilnest-${size}.png" \
+            "${pkgdir}/usr/share/icons/hicolor/${size}x${size}/apps/com.sigilnest.launcher.png"
+    done
+
+    # The v0.1.0-alpha.3 release tag loads Rune sources from
+    # /usr/share/sigilnest/rune (executable-relative search path); newer tags
+    # embed them in the binary, so installing the directory is harmless.
+    local rune_file
+    while IFS= read -r rune_file; do
+        install -Dm644 "$rune_file" "${pkgdir}/usr/share/sigilnest/${rune_file}"
+    done < <(find rune -type f | LC_ALL=C sort)
+
+    install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+    install -Dm644 README.md "${pkgdir}/usr/share/doc/${pkgname}/README.md"
+    if [[ -f THIRD-PARTY.md ]]; then
+        install -Dm644 THIRD-PARTY.md "${pkgdir}/usr/share/doc/${pkgname}/THIRD-PARTY.md"
+    fi
+}

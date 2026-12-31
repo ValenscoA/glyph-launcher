@@ -1,0 +1,16 @@
+pkgbase = sigilnest-bin
+	pkgdesc = Open-source, cross-platform Minecraft launcher built with Rune and Rust
+	pkgver = 0.1.0
+	pkgrel = 1
+	url = https://sigilnest.com
+	arch = x86_64
+	license = GPL-3.0-only
+	depends = glibc>=2.35
+	depends = fontconfig
+	depends = hicolor-icon-theme
+	provides = sigilnest
+	conflicts = sigilnest
+	options = !strip
+	options = !debug
+
+pkgname = sigilnest-bin

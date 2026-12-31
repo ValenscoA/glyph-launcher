@@ -1,0 +1,43 @@
+# Maintainer: SigilNest Contributors <sigilnest@users.noreply.github.com>
+#
+# Prebuilt binary package for SigilNest.
+# Installs the shared staged release tree produced by scripts/linux/build-linux.sh
+# (copied by linux_stage_tree in scripts/linux/common.sh). Point SIGILNEST_STAGE
+# at that staged tree when running makepkg; scripts/linux/build-arch.sh does
+# this automatically.
+#
+# Mutually exclusive with the source package (sigilnest): provides/conflicts
+# mirror it so pacman refuses to install both.
+
+pkgname=sigilnest-bin
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Open-source, cross-platform Minecraft launcher built with Rune and Rust"
+arch=('x86_64')
+url="https://sigilnest.com"
+license=('GPL-3.0-only')
+depends=('glibc>=2.35' 'fontconfig' 'hicolor-icon-theme')
+provides=('sigilnest')
+conflicts=('sigilnest')
+options=('!strip' '!debug')
+source=()
+sha256sums=()
+
+package() {
+    local stage="${SIGILNEST_STAGE:-}"
+    if [[ -z "$stage" || ! -x "$stage/usr/bin/sigilnest" ]]; then
+        echo "sigilnest-bin: staged tree not found; set SIGILNEST_STAGE to the staged release tree" >&2
+        exit 1
+    fi
+    if [[ ! -x "$stage/usr/bin/sigilnest-gui" ]]; then
+        echo "sigilnest-bin: staged tree is missing usr/bin/sigilnest-gui" >&2
+        exit 1
+    fi
+
+    # --no-preserve=ownership: inside the unprivileged rootfs/fakeroot
+    # namespace chown to unmapped ids fails with EINVAL; makepkg records
+    # package files as root:root.
+    cp -a --no-preserve=ownership "${stage}/." "${pkgdir}/"
+    chmod 0755 "${pkgdir}/usr/bin/sigilnest" "${pkgdir}/usr/bin/sigilnest-gui"
+    find "${pkgdir}/usr/share" -type f -exec chmod 0644 {} +
+}

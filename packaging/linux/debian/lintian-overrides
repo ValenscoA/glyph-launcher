@@ -1,0 +1,4 @@
+# SigilNest is a Minecraft game launcher shipped in Section: games per the
+# Linux packaging contract, but its executables live in /usr/bin rather than
+# /usr/games. The tag is a false positive for desktop launchers.
+sigilnest: package-section-games-but-contains-no-game
