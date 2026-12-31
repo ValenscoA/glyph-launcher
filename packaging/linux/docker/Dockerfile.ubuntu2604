@@ -1,0 +1,53 @@
+# SigilNest M4.4.4 clean test/build image for Ubuntu 26.04.
+# Base image pinned by index digest from scripts/linux/lib/images.lock.
+FROM ubuntu@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS base
+
+LABEL org.opencontainers.image.title="sigilnest-m444-ubuntu2604" \
+      org.opencontainers.image.description="SigilNest M4.4.4 Ubuntu 26.04 test and build environment" \
+      sigilnest.m444.distro="ubuntu2604" \
+      sigilnest.m444.base_digest="sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd"
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8
+
+# Runtime libraries for the SigilNest binaries plus clean-distro package
+# validation tooling. No privileged setup, host mounts or sockets.
+RUN apt-get -o APT::Sandbox::User=root update -qq \
+ && apt-get -o APT::Sandbox::User=root install -y -qq --no-install-recommends \
+      ca-certificates \
+      fontconfig libfreetype6 libx11-6 libxkbcommon0 libwayland-client0 \
+      binutils file \
+      dpkg-dev desktop-file-utils appstream lintian \
+      passwd coreutils findutils gzip xz-utils zstd tar \
+ && rm -rf /var/lib/apt/lists/* \
+ && useradd --create-home --uid 1000 --shell /bin/bash tester \
+ && mkdir -p /work \
+ && chown tester:tester /work
+
+WORKDIR /work
+# Unprivileged by default; package installation is run explicitly as uid 0
+# inside a disposable container by scripts/linux/docker/run-clean.sh.
+USER 1000:1000
+CMD ["/bin/bash"]
+
+FROM base AS build
+LABEL sigilnest.m444.role="build"
+USER 0:0
+RUN apt-get -o APT::Sandbox::User=root update -qq \
+ && apt-get -o APT::Sandbox::User=root install -y -qq --no-install-recommends \
+      build-essential pkg-config curl git \
+      libfontconfig1-dev libfreetype-dev libxkbcommon-dev libwayland-dev \
+      libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev \
+ && rm -rf /var/lib/apt/lists/*
+COPY install-rust.sh /tmp/install-rust.sh
+RUN chmod 0755 /tmp/install-rust.sh
+USER 1000:1000
+ENV RUSTUP_HOME=/home/tester/.rustup \
+    CARGO_HOME=/home/tester/.cargo \
+    PATH=/home/tester/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# rustup-init 1.29.4 is pinned and SHA-256 verified inside install-rust.sh.
+RUN /tmp/install-rust.sh 1.101.0
+
+FROM base AS test
+LABEL sigilnest.m444.role="test"
