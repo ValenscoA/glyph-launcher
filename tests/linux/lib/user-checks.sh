@@ -174,10 +174,10 @@ file_hash() {
 # ---------------------------------------------------------------------------
 # 0. Environment and fixture generation
 # ---------------------------------------------------------------------------
-if [[ "$(id -u)" == "1000" ]]; then
-    emit PASS "unprivileged-uid" "running as uid 1000"
+if [[ "$(id -u)" != "0" ]]; then
+    emit PASS "unprivileged-uid" "running as unprivileged uid $(id -u)"
 else
-    emit FAIL "unprivileged-uid" "expected uid 1000, got $(id -u)"
+    emit FAIL "unprivileged-uid" "refusing to run host checks as root (uid 0)"
 fi
 
 if [[ -n "$EXPECTED_CWD" ]]; then

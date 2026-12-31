@@ -83,10 +83,11 @@ build_host_baseline() {
     fi
     linux_require_cmd cargo
     linux_info "build" "host baseline (development only) arch=$arch version=$version"
+    local cargo_home_path="${CARGO_HOME:-$HOME/.cargo}"
     (
         cd "$repo"
         SIGILNEST_PACKAGE_VERSION="$version" \
-        RUSTFLAGS="--remap-path-prefix=$HOME/.rustup=/rust --remap-path-prefix=$repo=/sigilnest" \
+        RUSTFLAGS="--remap-path-prefix=$HOME/.rustup=/rust --remap-path-prefix=$cargo_home_path=/cargo --remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$repo=/sigilnest" \
         CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$repo/target}" \
             "${cargo_cmd[@]}" build --locked --release --bins
     )

@@ -478,7 +478,6 @@ jobs:
             ${{ runner.temp }}/sigilnest-flatpak-build-${{ matrix.arch }}.log
             dist/linux/reports/**
             dist/linux/build-info/**
-            dist/linux/build/**/*.log
           if-no-files-found: warn
           retention-days: 7
 
