@@ -576,7 +576,7 @@ sequenceDiagram
   synthetic artifacts in real mode, and never creates tags/releases or
   publishes. Publishing is not implemented or activated.
 - **Observed verification (rebuilt artifacts at commit `34cc092`; hosted CI
-  verified by run `53027462108`):** local x86_64 rootfs/host results: portable 32/0/0; AppImage
+  verified by run `53033419685`):** local x86_64 rootfs/host results: portable 32/0/0; AppImage
   33/0/1; Debian 238/0/6 (4 distros); RPM 108/0/2 (2 distros); Arch 126/0/2;
   Flatpak 30/0/3; desktop 32/0/1; runtime 96/0 (8 distros); Java 25/0/2;
   keyring 10/0; lifecycle 673/0/20; orchestrator `--all` passed all 7 formats;
@@ -586,7 +586,7 @@ sequenceDiagram
   real-artifact dry-run with hosted Linux artifacts verifies 11/11 and fails
   closed on missing Windows/macOS; negative self-tests pass; portable
   reproducibility check passes. Hosted `Linux Distribution` run
-  `53027462108` (commit `b5afe93`) passed all four jobs (x86_64, native
+  `53033419685` (commit `264dd92`) passed all four jobs (x86_64, native
   aarch64, Flatpak, artifact verification; verify report 485/0/0). Physical
   Linux verification is deferred to M4.4.5. Full details: [docs/LINUX.md](LINUX.md),
   [docs/LINUX-PACKAGING.md](LINUX-PACKAGING.md),
@@ -611,7 +611,7 @@ sequenceDiagram
 
 - M4.3 offline mode and local accounts are implemented and verified on Linux x86_64 with fixtures/headless Slint; owner-confirmed live Microsoft authentication on Linux x86_64 with the bundled ID; real authenticated Minecraft startup, automatic token rotation, GUI sign-in, Windows/macOS offline paths, and custom local skins remain unverified/deferred. Offline mode blocks launcher-controlled network operations (native transport + Rune guards), not Minecraft/mod/processor network activity; no OS-level isolation is claimed.
 - M4.4.3 macOS integration and distribution is complete (native bundle/DMG/ZIP, ad-hoc signing, macOS Distribution CI) and hosted-CI verified: post-restructure routine runs on `d6e823ca` passed `macOS Distribution` run `52768006374` (`macos-arm64-distribution`, `macos-java-arm64`, `macos-verify-arm64` artifacts-API download/checksum/bundle/signature/DMG verification; optional Intel jobs skipped), baseline CI `52768006290` (6/6), and Windows Distribution `52768006288` (4/4); historical x86_64 verification on `3f7fa817` (run `52746004085`) is preserved and Intel is optional behind `workflow_dispatch` `include_intel=true`. Physical Retina/window/Keychain/sign-in/Java/gameplay verification is deferred to M4.4.5. Developer ID signing/notarization and Gatekeeper trust are not implemented; see ADR-017, `docs/MACOS.md`, `docs/MACOS-PACKAGING.md`, and `docs/MACOS-SIGNING.md`.
-- M4.4.4 Linux distribution packaging and dry-run release preparation are implemented; local x86_64 rootfs/host verification passed on the rebuilt artifact set (portable, AppImage, Debian, RPM, Arch binary, Flatpak, desktop, runtime, Java, keyring, lifecycle; see ADR-018 and `docs/AUDIT-M4.4.4.md`). Hosted `Linux Distribution` run `53027462108` (commit `b5afe93519c9e2c099e2b3cca1a57a0da24006f4`) passed all four jobs including native aarch64 and artifact verification (485/0/0; 11 artifacts independently downloaded and checksum-verified); `audit-packages.sh` 264/0/0 locally. Pending/deferred: Docker/Podman runtime verification (daemon inaccessible/rootless Podman broken on this host), aarch64 local execution (no host; hosted native verified), Flathub-eligible source build (not implemented; current bundle is binary-source only), package signing, and physical Linux verification (M4.4.5). Residual security findings L-1..L-11 remain documented; no Critical/High findings are open. Production Rune/Rust measurements are unchanged from M4.4.3 (no `src/`/`rune/` changes): raw 13,928 Rune / 8,273 Rust (1.68:1; Rune 62.7%); nonblank/noncomment 13,251 / 7,675 (1.73:1; Rune 63.3%); packaging/test/release additions are reported separately.
+- M4.4.4 Linux distribution packaging and dry-run release preparation are implemented; local x86_64 rootfs/host verification passed on the rebuilt artifact set (portable, AppImage, Debian, RPM, Arch binary, Flatpak, desktop, runtime, Java, keyring, lifecycle; see ADR-018 and `docs/AUDIT-M4.4.4.md`). Hosted `Linux Distribution` run `53033419685` (commit `264dd92ccd14bf3107f5dcdae834925a258154b4`) passed all four jobs including native aarch64 and artifact verification (485/0/0; 11 artifacts independently downloaded and checksum-verified); `audit-packages.sh` 264/0/0 locally. Pending/deferred: Docker/Podman runtime verification (daemon inaccessible/rootless Podman broken on this host), aarch64 local execution (no host; hosted native verified), Flathub-eligible source build (not implemented; current bundle is binary-source only), package signing, and physical Linux verification (M4.4.5). Residual security findings L-1..L-11 remain documented; no Critical/High findings are open. Production Rune/Rust measurements are unchanged from M4.4.3 (no `src/`/`rune/` changes): raw 13,928 Rune / 8,273 Rust (1.68:1; Rune 62.7%); nonblank/noncomment 13,251 / 7,675 (1.73:1; Rune 63.3%); packaging/test/release additions are reported separately.
 
 ## 4. Verification record (2026-12-28, Linux x86_64)
 

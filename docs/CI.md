@@ -184,8 +184,8 @@ SHA-256 values.
 
 `.github/workflows/linux.yml` (`name: Linux Distribution`) builds and verifies
 the Linux distribution artifacts. It was added in M4.4.4 and is **hosted
-verified** by run `53027462108` on commit
-`b5afe93519c9e2c099e2b3cca1a57a0da24006f4` (all four jobs succeeded; see
+verified** by run `53033419685` on commit
+`264dd92ccd14bf3107f5dcdae834925a258154b4` (all four jobs succeeded; see
 "Observed hosted results" below).
 
 Triggers:
@@ -253,17 +253,17 @@ packaging details are in [docs/LINUX-PACKAGING.md](LINUX-PACKAGING.md).
 
 ### Observed hosted results (M4.4.4)
 
-**Final run:** `Linux Distribution` run `53027462108` —
-https://github.com/ValenscoA/sigilnest/actions/runs/53027462108 — **success**
-on commit `b5afe93519c9e2c099e2b3cca1a57a0da24006f4`, branch
-`feature/m4.4.4-linux-distribution`, total 36m02s.
+**Final run:** `Linux Distribution` run `53033419685` —
+https://github.com/ValenscoA/sigilnest/actions/runs/53033419685 — **success**
+on commit `264dd92ccd14bf3107f5dcdae834925a258154b4`, branch
+`feature/m4.4.4-linux-distribution`, total 44m21s.
 
 | Job | Runner | Result | Duration | Notes |
 | --- | --- | --- | --- | --- |
-| `linux-x86_64-package` | `ubuntu-22.04` (native x86_64) | success | 33m10s | fmt/clippy/tests, glibc 2.35 baseline, portable/AppImage/deb/rpm/Arch/Flatpak builds and format tests, lifecycle suite, checksums, uploads |
-| `linux-aarch64-package` | `ubuntu-22.04-arm` (native aarch64) | success | 32m21s | same matrix; Arch explicitly `[SKIP]` (no official arm64 image); Flatpak arm64 bundle built and tested |
-| `linux-x86_64-flatpak` | `ubuntu-22.04` + pinned Ubuntu 24.04 rootfs | success | 11m50s | isolated Flatpak build + full `test-flatpak.sh` |
-| `linux-verify-x86_64` | `ubuntu-24.04` | success | 2m41s | artifacts-API download of all raw artifacts, magic/checksum/ELF/smoke checks, `.deb` install, `audit-packages.sh` |
+| `linux-x86_64-package` | `ubuntu-22.04` (native x86_64) | success | 41m52s | fmt/clippy/tests, glibc 2.35 baseline, portable/AppImage/deb/rpm/Arch/Flatpak builds and format tests, lifecycle suite, checksums, uploads |
+| `linux-aarch64-package` | `ubuntu-22.04-arm` (native aarch64) | success | 32m13s | same matrix; Arch explicitly `[SKIP]` (no official arm64 image); Flatpak arm64 bundle built and tested |
+| `linux-x86_64-flatpak` | `ubuntu-22.04` + pinned Ubuntu 24.04 rootfs | success | 10m57s | isolated Flatpak build + full `test-flatpak.sh` |
+| `linux-verify-x86_64` | `ubuntu-24.04` | success | 2m17s | artifacts-API download of all raw artifacts, magic/checksum/ELF/smoke checks, `.deb` install, `audit-packages.sh` |
 
 Artifact verification report: **485 passed, 0 failed, 0 skipped**; the
 verify job's `audit-packages.sh` run: **53 passed, 0 failed, 6 skipped**
@@ -279,36 +279,37 @@ verified after the run.
 | `53011299174` | `e15bff3` | cancelled | Flatpak job embedded `$HOME/.cargo` paths (host baseline lacked CARGO_HOME remap); aarch64 lifecycle assumed uid 1000 (runner uses 1001); diagnostics upload traversed an unreadable Flatpak build tree. Fixed in `build-linux.sh`, `tests/linux/lib/user-checks.sh` and the workflow. |
 | `53016594623` | `33cf86b` | failure | `linux-x86_64-flatpak` and `linux-aarch64-package` succeeded; x86_64 Arch test failed because the Arch base image lacks `diff`; verify skipped. Fixed by installing `diffutils` in the Arch test rootfs. |
 | `53021093551` | `ee5c9ed` | failure | All three build jobs succeeded; verify job failed on `dpkg-deb -c | grep -q` SIGPIPE under pipefail and AppImage audit using 7z (no squashfs support). Fixed by capturing `dpkg-deb -c` output and using `unsquashfs` on a validated squashfs slice; added `squashfs-tools` to the verify job. |
-| `53027462108` | `b5afe93` | **success** | Final run; all four jobs passed. |
+| `53027462108` | `b5afe93` | **success** | All four jobs passed; verified the Linux build/verify fixes before the release-matrix/docs follow-up. |
+| `53033419685` | `264dd92` | **success** | Final run (release matrix + final documentation commit); all four jobs passed. |
 
-**Hosted artifacts (run `53027462108`, commit `b5afe93`):**
+**Hosted artifacts (run `53033419685`, commit `264dd92`):**
 
 | Artifact | Arch | Size (bytes) | SHA-256 | Artifact ID |
 | --- | --- | ---: | --- | --- |
-| `SigilNest-0.1.0-linux-x86_64.tar.gz` | x86_64 | 34,236,266 | `48cc0fcae06ddc58ebe90c39b7d55a42a2f139dc12a26a309ec47ab655026df6` | `18355898883` |
-| `SigilNest-0.1.0-linux-x86_64.AppImage` | x86_64 | 31,844,856 | `e3bd6907aa8261acd285a8f0fa1d002c73b006fd6a10bebf03d4759834f3d926` | `18356028632` |
-| `sigilnest_0.1.0_amd64.deb` | x86_64 | 26,661,400 | `399b18f566c417263b74963cc72a0e6d240c50a7b7391f385352df29ce694fbe` | `18357022214` |
-| `sigilnest-0.1.0-1.x86_64.rpm` | x86_64 | 26,403,259 | `e47608160d7b3db3e409680c70b602d0dba869f71b84c007a9907446659a27b7` | `18357216790` |
-| `sigilnest-bin-0.1.0-1-x86_64.pkg.tar.zst` | x86_64 | 32,435,636 | `ed6906635de5e6dfe20be6753407c6d8030ab73827606281915c5f16d8838c09` | `18356093656` |
-| `com.sigilnest.launcher-0.1.0-x86_64.flatpak` | x86_64 | 23,638,552 | `e5ed1d9cfff62137f35479c3e591e0ead2150d216df3feb36e517f4bfda1b683` | `18357845325` |
-| `SigilNest-0.1.0-linux-aarch64.tar.gz` | aarch64 | 32,916,305 | `443777ed04879b78f1c86c9066d7899e9249258cae9fc913c976d5806c3e7406` | `18356333919` |
-| `SigilNest-0.1.0-linux-aarch64.AppImage` | aarch64 | 30,657,032 | `80740991c74ea54c98d56624f12e92f82eb6a6eb4537847dfd4d3fdd14f157b1` | `18357203205` |
-| `sigilnest_0.1.0_arm64.deb` | aarch64 | 25,717,930 | `250d49830968542524b5feec426c4268a3de30d5599ddff13ce493e74616087f` | `18358085157` |
-| `sigilnest-0.1.0-1.aarch64.rpm` | aarch64 | 25,493,054 | `287349c8ccbd68bb18cd8f7caff15c0c9b3d8f923251bdaa9b849ff14aa0b41c` | `18356922910` |
-| `com.sigilnest.launcher-0.1.0-aarch64.flatpak` | aarch64 | 21,628,424 | `1fc6c51779cfb56a56665d685c4df954f2c6f9329505692576c41aa9808d0188` | `18356533592` |
+| `SigilNest-0.1.0-linux-x86_64.tar.gz` | x86_64 | 34,236,759 | `f994726b4a0ef9d15fdf9d9f9fbc0e8f67fcd092f18ef9d858a58b9f139eb778` | `18359588466` |
+| `SigilNest-0.1.0-linux-x86_64.AppImage` | x86_64 | 31,844,856 | `746e7b7565e25eba2b0a58a3d9ec07955c948f0fcc9e8919fb218678cb658e7f` | `18360600854` |
+| `sigilnest_0.1.0_amd64.deb` | x86_64 | 26,699,828 | `af2eb969eec112c7ce2b2486ec5e1fbbfd924bdb750b43f577e60ffa7f49ef3f` | `18359998542` |
+| `sigilnest-0.1.0-1.x86_64.rpm` | x86_64 | 26,403,348 | `2ef7d3f6df0917134c84f914800fe321b4597e36e5c663af086fae2da9f63e47` | `18359832755` |
+| `sigilnest-bin-0.1.0-1-x86_64.pkg.tar.zst` | x86_64 | 32,435,760 | `6bea9fba381843818954c257ebc9b82c764eef1c244733e81fc12f8b25aa2dcf` | `18359638365` |
+| `com.sigilnest.launcher-0.1.0-x86_64.flatpak` | x86_64 | 23,638,392 | `cd4b60e1886a0f78d5b690532c1f40e486b44c21cba813e1e5c8f6a082a657cc` | `18360411355` |
+| `SigilNest-0.1.0-linux-aarch64.tar.gz` | aarch64 | 32,916,324 | `9dcfbd15e722bad20450e35479bb986a18ac3cad94c3b41ab82a1f2a72ac28f3` | `18358583432` |
+| `SigilNest-0.1.0-linux-aarch64.AppImage` | aarch64 | 30,657,032 | `68ef153d73af8c94c4c890c920941b8716e9f18f9d9fddfc618c4ada9a99915c` | `18358483665` |
+| `sigilnest_0.1.0_arm64.deb` | aarch64 | 25,717,922 | `f1faab6d901ccacf0741ab5388abdc4629ab00f2592bea08e8f933a6588749a3` | `18358024713` |
+| `sigilnest-0.1.0-1.aarch64.rpm` | aarch64 | 25,493,180 | `56f0418b0d3a116cdb3dde54f3ff42f913109b8ce082e75a319deb9d2551cfab` | `18359262383` |
+| `com.sigilnest.launcher-0.1.0-aarch64.flatpak` | aarch64 | 21,630,800 | `401a4af9eefd0d560a30ce6d74ddfc1b48340e8655d0f7e77aded08c6bb61d54` | `18359536902` |
 
-Checksum files: `SigilNest-0.1.0-linux-x86_64-SHA256SUMS.txt` (ID `18356712708`)
-and `SigilNest-0.1.0-linux-aarch64-SHA256SUMS.txt` (ID `18356854434`).
-Diagnostics: x86_64 `18357605728`, aarch64 `18358100160`, Flatpak `18356785488`,
-verify report `18356752963`, verify diagnostics `18356378568`.
+Checksum files: `SigilNest-0.1.0-linux-x86_64-SHA256SUMS.txt` (ID `18360166796`)
+and `SigilNest-0.1.0-linux-aarch64-SHA256SUMS.txt` (ID `18359192489`).
+Diagnostics: x86_64 `18359952419`, aarch64 `18358533557`, Flatpak `18358017556`,
+verify report `18360816202`, verify diagnostics `18360821168`.
 
 Download artifacts for this run:
 
 ```bash
-run=53027462108
-for id in 18355898883 18356028632 18357022214 18357216790 18356093656 18357845325 \
-          18356333919 18357203205 18358085157 18356922910 18356533592 \
-          18356712708 18356854434; do
+run=53033419685
+for id in 18359588466 18360600854 18359998542 18359832755 18359638365 18360411355 \
+          18358583432 18358483665 18358024713 18359262383 18359536902 \
+          18360166796 18359192489; do
   name="$(gh api repos/ValenscoA/sigilnest/actions/artifacts/$id --jq .name)"
   gh api "repos/ValenscoA/sigilnest/actions/artifacts/$id/zip" > "$name"
 done

@@ -225,7 +225,7 @@ separate project (the official `archlinux` image has no arm64 manifest).
 ## 7. Real-artifact gap
 
 The real-artifact dry-run against the **hosted Linux artifacts** from run
-`53027462108` (commit `b5afe93`, downloaded from the artifacts API with
+`53033419685` (commit `264dd92`, downloaded from the artifacts API with
 build-info sidecars) verifies all 11 present Linux artifacts (x86_64 and
 aarch64: portable, AppImage, deb, rpm, Arch binary for x86_64, Flatpak) and
 **fails closed** with an accurate missing list:

@@ -7,7 +7,7 @@
 | Repository commit | `6d64106e5dacfad167789674c7377f36dc9dbd67` (working tree carries untracked M4.4.4 files) |
 | Version | `0.1.0` (`Cargo.toml`, `dist/linux/build-info/x86_64.txt`) |
 | Build baseline | Ubuntu 22.04 (`ubuntu2204`), glibc **2.35**, Rust **1.101.0** |
-| Architectures | `x86_64` locally built/verified; `aarch64` implemented and hosted native verified (`ubuntu-22.04-arm`, run `53027462108`); no local aarch64 host |
+| Architectures | `x86_64` locally built/verified; `aarch64` implemented and hosted native verified (`ubuntu-22.04-arm`, run `53033419685`); no local aarch64 host |
 | Release state | Dry-run only; existing tags `v0.1.0-alpha.1`/`.2`/`.3`, only `v0.1.0-alpha.3` published. No tags/releases created. |
 
 ## 1. Status summary
@@ -26,8 +26,8 @@ Linux Distribution workflow, and fail-closed dry-run release preparation.
 - **Final rebuild with `--remap-path-prefix`: complete.** The baseline binary
   and all six Linux artifacts were rebuilt with zero embedded `/work/` or
   `/home/` build paths, and `audit-packages.sh` passes 264/0/0.
-- **Hosted CI: verified.** `Linux Distribution` run `53027462108` on commit
-  `b5afe93519c9e2c099e2b3cca1a57a0da24006f4` passed all four jobs:
+- **Hosted CI: verified.** `Linux Distribution` run `53033419685` on commit
+  `264dd92ccd14bf3107f5dcdae834925a258154b4` passed all four jobs:
   `linux-x86_64-package`, native `linux-aarch64-package`,
   `linux-x86_64-flatpak`, and `linux-verify-x86_64` (485 passed, 0 failed,
   0 skipped). All 11 hosted Linux artifacts were independently downloaded and
@@ -62,7 +62,7 @@ Status categories: **Implemented**, **Locally verified**, **Container
 | Orchestrator (`test-linux-local.sh`) | Implemented; Locally verified | `--all --backend rootfs` passed all 7 formats (portable 32, AppImage 32/2, deb 298/6, rpm 108/2, Arch 126/2, Flatpak 30/3, desktop 32/1 after short-TMPDIR fix) |
 | Security/content audit (`audit-packages.sh`) | Implemented; Locally run (post-remap) | Final rerun: 264 pass/0 fail/0 skip against rebuilt artifacts (commit `34cc092`) |
 | Release dry-run (`prepare-release.sh`) | Implemented; Locally verified | Fixture dry-run passes 19/19 synthetic artifacts; real-artifact dry-run with hosted Linux artifacts verifies 11/11 and fails closed on missing Windows 4 + macOS arm64 2 (+2 optional Intel); negative tests reject mixed/corrupt/duplicate/unknown/missing; reproducibility check passes for two portable rebuilds |
-| Linux Distribution workflow (`.github/workflows/linux.yml`) | Implemented; **Hosted native verified** | Run `53027462108` (commit `b5afe93`): `linux-x86_64-package` success (33m10s), native `linux-aarch64-package` success (32m21s), `linux-x86_64-flatpak` success (11m50s), `linux-verify-x86_64` success (2m41s, 485/0/0); all 11 artifacts downloaded and checksum-verified |
+| Linux Distribution workflow (`.github/workflows/linux.yml`) | Implemented; **Hosted native verified** | Run `53033419685` (commit `264dd92`): `linux-x86_64-package` success (41m52s), native `linux-aarch64-package` success (32m13s), `linux-x86_64-flatpak` success (10m57s), `linux-verify-x86_64` success (2m17s, 485/0/0); all 11 artifacts downloaded and checksum-verified |
 | Release dry-run workflow (`.github/workflows/release.yml`) | Implemented; workflow_dispatch only; not dispatched | `workflow_dispatch` only, dry-run only, `contents: read`, no secrets/publishing; validated locally with fixtures and real Linux artifacts |
 | aarch64 packaging (all formats) | Implemented; **Hosted native verified** (not locally executed) | Native `ubuntu-22.04-arm` job built and tested portable/AppImage/deb/rpm/Flatpak and ran lifecycle; Arch ARM64 unsupported (`archlinux` image has no arm64 manifest; recorded `[SKIP]`) |
 | Docker/Podman backends | Implemented; **Blocked** locally; static validation only | Docker daemon permission denied/inactive; rootless Podman `newuidmap` caps failure; Dockerfiles match `images.lock` pins; rootfs backend used instead |
@@ -153,7 +153,7 @@ hosted verify job's subset passes 53/0/6.
 | L-7 Log redaction limited to HOME/work paths/one token var | Low | **Open** | `linux_redact` unchanged; tests avoid printing secrets and grep for token-like output, but it is not a general secret scrubber. |
 | L-8 Shared checksum files mode 0600 | Low | **Fixed** | All helpers now write mode 0644 (covered by M-4). |
 | L-9 Contract/doc mismatch for Flatpak runtime and permissions doc | Low | **Fixed** | `CONTRACT.md` now names Freedesktop 26.08; `docs/LINUX-PACKAGING.md` now exists and records the finish-args justification (mirroring `packaging/linux/flatpak/README.md`). |
-| L-10 No Linux packaging/audit workflow or release workflow in CI | Low | **Fixed** | `.github/workflows/linux.yml` and `.github/workflows/release.yml` added with pinned SHAs, read-only permissions, no secrets, no `pull_request_target`; Linux workflow hosted verified in run `53027462108`. |
+| L-10 No Linux packaging/audit workflow or release workflow in CI | Low | **Fixed** | `.github/workflows/linux.yml` and `.github/workflows/release.yml` added with pinned SHAs, read-only permissions, no secrets, no `pull_request_target`; Linux workflow hosted verified in run `53033419685`. |
 | L-11 Test-time dependency/tool installation from mutable repos | Low | **Accepted residual risk** | Base images digest-pinned; test/build tooling installed from signed distro/Flathub repos at mutable versions inside disposable environments; reports record tool versions where logged. |
 | I-1 Bundled public OAuth client ID present | Informational | **Expected** | `5754860b-7eec-470b-9c2f-87a49f5e1160` is a public identifier, present twice per 0.1.0 binary; audited PASS. |
 | I-2 Artifact structural/ELF audit clean | Informational | **Clean (post-remap)** | No setuid/symlink/credentials/scripts; PIE/NX/full RELRO/no RPATH; NEEDED set as expected; max `GLIBC_2.35`. |
@@ -180,7 +180,7 @@ hosted verify job's subset passes 53/0/6.
 - `.github/workflows/release.yml` is `workflow_dispatch` only, dry-run only,
   `contents: read`, uploads dry-run outputs; no publishing hook.
 - **Hosted results are verified and recorded in `docs/CI.md`.** Run
-  `53027462108` (commit `b5afe93`) passed all four jobs; the verify report
+  `53033419685` (commit `264dd92`) passed all four jobs; the verify report
   shows 485 passed/0 failed/0 skipped, and all 11 hosted Linux artifacts were
   independently downloaded and checksum-verified. `release.yml` was not
   dispatched (validated locally).
@@ -192,13 +192,13 @@ hosted verify job's subset passes 53/0/6.
    264/0/0; `test-linux-local.sh --all` passed all 7 formats; final hashes are
    in `dist/linux/out/SigilNest-0.1.0-linux-x86_64-SHA256SUMS.txt` and the
    release dry-run manifest.
-2. **Hosted CI verified:** `.github/workflows/linux.yml` run `53027462108`
+2. **Hosted CI verified:** `.github/workflows/linux.yml` run `53033419685`
    passed all four jobs (x86_64, native aarch64, Flatpak, artifact
    verification); results are recorded in `docs/CI.md`. `.github/workflows/release.yml`
    was not dispatched on GitHub (validated locally with fixtures and real Linux
    artifacts).
 3. **aarch64 not executed locally:** no aarch64 host; native `ubuntu-22.04-arm`
-   CI run `53027462108` built and tested aarch64 packages and lifecycle.
+   CI run `53033419685` built and tested aarch64 packages and lifecycle.
    Arch ARM64 is unsupported.
 4. **Docker/Podman runtime untested:** daemon inaccessible and rootless
    Podman broken on this host. Enable per owner authorization

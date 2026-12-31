@@ -461,8 +461,8 @@ Artifact names: `sigilnest-linux-<arch>-{portable,appimage,deb,rpm,arch,flatpak,
 `sigilnest-linux-verify-report` (+ diagnostics). All are raw files (not zipped)
 with `retention-days` 14 (7 for diagnostics).
 
-**Status:** hosted verified. `Linux Distribution` run `53027462108` on commit
-`b5afe93519c9e2c099e2b3cca1a57a0da24006f4` passed all four jobs
+**Status:** hosted verified. `Linux Distribution` run `53033419685` on commit
+`264dd92ccd14bf3107f5dcdae834925a258154b4` passed all four jobs
 (`linux-x86_64-package`, native `linux-aarch64-package`,
 `linux-x86_64-flatpak`, `linux-verify-x86_64`); the verify report shows 485
 passed, 0 failed, 0 skipped, and all 11 hosted Linux artifacts were
