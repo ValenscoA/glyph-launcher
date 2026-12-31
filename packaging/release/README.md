@@ -113,6 +113,9 @@ of this release matrix (the legacy `sigilnest-0.1.0alpha.3` source package is a
 different version and outside the M4.4.4 release set per
 `docs/AUDIT-M4.4.4-SECURITY.md` H-2/M-5). It is rejected as an unexpected
 artifact if supplied; update the matrix explicitly if the release set changes.
+Linux aarch64 Arch packaging is unsupported (Arch Linux ARM is a separate
+project; the official `archlinux` image has no arm64 manifest), so the
+aarch64 `arch` slot is not part of the matrix.
 
 ## Fail-closed checks
 

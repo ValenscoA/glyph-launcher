@@ -59,6 +59,10 @@
           "deb_arch": "arm64",
           "rpm_arch": "aarch64",
           "required": true,
+          "unsupported_formats": [
+            "arch"
+          ],
+          "unsupported_reason": "Arch Linux ARM is a separate project; the official archlinux container image has no arm64 manifest, so aarch64 Arch packaging is not supported",
           "checksum_file": "SigilNest-{version}-linux-{native_arch}-SHA256SUMS.txt",
           "build_info_files": [
             "{native_arch}.txt",
@@ -84,11 +88,6 @@
               "format": "rpm",
               "required": true,
               "filename": "sigilnest-{rpmversion}-{pkgrel}.{rpm_arch}.rpm"
-            },
-            {
-              "format": "arch",
-              "required": true,
-              "filename": "sigilnest-bin-{archver}-{pkgrel}-{native_arch}.pkg.tar.zst"
             },
             {
               "format": "flatpak",

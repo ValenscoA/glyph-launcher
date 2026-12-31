@@ -155,15 +155,15 @@ if jq -e \
         .dry_run == true and .fixture == true and
         .version == $version and .commit == $commit and
         .verification.status == "passed" and
-        .summary.present_artifacts == 20 and
+        .summary.present_artifacts == 19 and
         .summary.missing_required == 0 and
         .summary.missing_optional == 0 and
-        .summary.synthetic_artifacts == 20 and
+        .summary.synthetic_artifacts == 19 and
         (.real_artifacts_gap | length) > 0 and
         (.errors | length) == 0 and
         (.artifacts | map(select(.required and (.present | not))) | length) == 0
     ' "$manifest" >/dev/null 2>&1; then
-    release_pass "fixture manifest" "passed with 20 synthetic artifacts and explicit real-artifact gap"
+    release_pass "fixture manifest" "passed with 19 synthetic artifacts and explicit real-artifact gap"
 else
     release_fail "fixture manifest" "manifest fields did not match expected fixture state"
 fi
@@ -335,8 +335,9 @@ real_dir="$repo/dist/linux/out"
 real_info="$repo/dist/linux/build-info/x86_64.txt"
 if [[ -d "$real_dir" && -f "$real_info" ]]; then
     out_real="$work/out-real"
+    real_commit="$(awk -F= '$1 == "commit" { print $2; exit }' "$real_info")"
     run_prepare "real" "$out_real" \
-        --version "$version" --commit "$head_commit" --dry-run \
+        --version "$version" --commit "$real_commit" --dry-run \
         --artifacts-dir "$real_dir" --output "$out_real"
     if [[ "$RUN_RC" -ne 0 ]] \
         && jq -e '
