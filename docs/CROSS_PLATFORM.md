@@ -1,33 +1,47 @@
-# Cross-platform compatibility (M4.4.3)
+# Cross-platform compatibility (M4.4.4)
 
 M4.4.1 established the portable foundation for Linux, Windows, and macOS;
 M4.4.2 added Windows-native integration, installer/portable distribution, and
-the Windows Distribution workflow; M4.4.3 adds macOS-native integration,
+the Windows Distribution workflow; M4.4.3 added macOS-native integration,
 application bundle/DMG/ZIP distribution (ad-hoc signed), and the macOS
-Distribution workflow. The development machine used for implementation is
-Linux x86_64; hosted CI results and physical Windows/macOS verification are
-tracked separately and must not be claimed until observed. M4.4.3 hosted CI
-results are recorded in [docs/CI.md](CI.md#m443-ci-results). After the
-post-acceptance restructure (`d6e823ca`), **mandatory routine CI covers Apple
-Silicon only**: `macOS Distribution` run `52768006374` passed
-`macos-arm64-distribution`, `macos-java-arm64`, and `macos-verify-arm64`
-(artifacts-API download, SHA-256, bundle, signature, and DMG verification),
-baseline `CI` run `52768006290` passed all six required jobs, and `Windows
-Distribution` run `52768006288` passed 4/4; all optional Intel jobs were
-skipped. Intel distribution/Java/verification jobs are optional behind
-`workflow_dispatch` with `include_intel=true` and never block Apple Silicon
-jobs. Historical Intel verification (run `52746004085` at `3f7fa817`) is
-preserved.
+Distribution workflow; M4.4.4 adds Linux distribution packaging (portable
+`tar.gz`, AppImage, `.deb`, `.rpm`, Arch binary + source PKGBUILDs, Flatpak),
+desktop integration, local rootfs/container verification, security audit, the
+Linux Distribution workflow, and dry-run release preparation. The development
+machine used for implementation is Linux x86_64; hosted CI results and
+physical verification are tracked separately and must not be claimed until
+observed. M4.4.3 hosted CI results are recorded in
+[docs/CI.md](CI.md#m443-ci-results). After the post-acceptance restructure
+(`d6e823ca`), **mandatory routine CI covers Apple Silicon only**: `macOS
+Distribution` run `52768006374` passed `macos-arm64-distribution`,
+`macos-java-arm64`, and `macos-verify-arm64` (artifacts-API download, SHA-256,
+bundle, signature, and DMG verification), baseline `CI` run `52768006290`
+passed all six required jobs, and `Windows Distribution` run `52768006288`
+passed 4/4; all optional Intel jobs were skipped. Intel
+distribution/Java/verification jobs are optional behind `workflow_dispatch`
+with `include_intel=true` and never block Apple Silicon jobs. Historical Intel
+verification (run `52746004085` at `3f7fa817`) is preserved.
+
+M4.4.4 Linux distribution status: implemented for x86_64 and aarch64; local
+rootfs/host verification passed on the pre-remap x86_64 artifact set; the
+final `--remap-path-prefix` rebuild and hosted Linux Distribution runs
+(including native aarch64 and host-mode Flatpak) were pending at the time of
+writing; Docker/Podman container backends were blocked on the development host
+(daemon inaccessible, rootless Podman `newuidmap` failure) and all local
+container verification used the unprivileged `bwrap` rootfs harness. See
+§"Linux distribution status (M4.4.4)" below, [docs/LINUX.md](LINUX.md),
+[docs/LINUX-PACKAGING.md](LINUX-PACKAGING.md), and
+[docs/AUDIT-M4.4.4.md](AUDIT-M4.4.4.md).
 
 ## Supported and intended targets
 
 | Target | Rust target | Status at M4.4.3 |
 | --- | --- | --- |
-| Linux x86_64 | `x86_64-unknown-linux-gnu` | Primary; locally native verified and CI verified |
+| Linux x86_64 | `x86_64-unknown-linux-gnu` | Primary; locally native verified and CI verified; M4.4.4 distribution artifacts locally rootfs-verified (pre-remap), hosted Linux Distribution workflow pending |
 | Windows x86_64 | `x86_64-pc-windows-msvc` | Primary; baseline and Windows Distribution CI verified |
 | macOS Apple Silicon | `aarch64-apple-darwin` | Primary; baseline CI verified; mandatory M4.4.3 arm64 distribution + Java + artifact-verification CI verified (`d6e823ca`, run `52768006374`); physical execution pending (M4.4.5) |
 | macOS Intel | `x86_64-apple-darwin` | Secondary/optional CI; baseline CI verified; M4.4.3 x86_64 distribution + Java + Keychain CI verified historically on `3f7fa817` (run `52746004085`); optional behind `workflow_dispatch` `include_intel=true`; physical execution pending (M4.4.5) |
-| Linux ARM64 | `aarch64-unknown-linux-gnu` | Secondary; CI verified |
+| Linux ARM64 | `aarch64-unknown-linux-gnu` | Secondary; baseline CI verified; M4.4.4 packaging implemented, hosted native `ubuntu-22.04-arm` job pending (no local aarch64 host; Arch ARM64 unsupported) |
 | Windows ARM64 | `aarch64-pc-windows-msvc` | Secondary; baseline and Windows Distribution CI verified |
 
 The owner's MacBook architecture is identified with `uname -m` and
@@ -545,6 +559,54 @@ Physical items remain deferred to M4.4.5.
 - Minecraft access tokens remain visible in the process table during real
   launches (Java command-line requirement; unchanged on macOS).
 
+## Linux distribution status (M4.4.4)
+
+Build baseline: Ubuntu 22.04 (`ubuntu2204`), glibc **2.35**, Rust **1.101.0**;
+release binaries link only `libfontconfig.so.1`, `libgcc_s.so.1`, `libm.so.6`,
+`libc.so.6`, and the loader, require at most `GLIBC_2.35`, and contain no
+RPATH/RUNPATH (PIE, NX, full RELRO). `libfontconfig` is a hard load-time
+dependency even for CLI commands; D-Bus (`zbus`), TLS (`rustls`), and
+archive/image codecs are pure Rust, and Wayland/X11/XKB/GL libraries are
+loaded dynamically only for the GUI. No GPU is required (Slint software
+renderer).
+
+| Distribution | glibc | M4.4.4 status |
+| --- | --- | --- |
+| Ubuntu 22.04 | 2.35 | Build baseline; runtime-tested (rootfs) |
+| Ubuntu 24.04 | 2.39 | Runtime-tested (rootfs); deb lifecycle |
+| Ubuntu 26.04 | 2.43 | Runtime-tested (rootfs); deb lifecycle |
+| Debian 12 | 2.36 | Deb lifecycle/upgrade + runtime-tested (rootfs) |
+| Debian 13 | 2.41 | Runtime-tested (rootfs) |
+| Fedora 44 | 2.43 | RPM lifecycle + runtime-tested (rootfs) |
+| Fedora 45 | 2.44 | RPM lifecycle + runtime-tested (rootfs) |
+| Arch Linux / Omarchy | 2.44 | Binary package lifecycle + runtime-tested (rootfs); source PKGBUILD built |
+| Debian 11 / Ubuntu 20.04 / RHEL 8 | 2.31 / 2.31 / 2.28 | Unsupported (glibc < 2.35; no shim) |
+| RHEL/Rocky/Alma/openSUSE RPMs | — | Not tested (RPM suite covers Fedora 44/45 only) |
+
+Format matrix: portable `tar.gz`, AppImage (pinned appimagetool 1.9.1 /
+type2-runtime 20251108), Debian `.deb` (lintian-clean, `dpkg-shlibdeps`
+deps), RPM `.rpm` (rpmlint 0 errors, 2 man-page warnings), Arch
+`sigilnest-bin` + AUR-ready source PKGBUILD (pinned legacy
+`v0.1.0-alpha.3`, outside the 0.1.0 release set), and Flatpak
+(`org.freedesktop.Platform//26.08`, strict finish-args allowlist). Every
+format installs the shared staged tree; user data lives outside the
+application directory (`$XDG_DATA_HOME/sigilnest`, Flatpak
+`~/.var/app/com.sigilnest.launcher/data/sigilnest`, or portable
+`<exe-dir>/data`); legacy Glyph migration applies only on the default path.
+
+Limitations: x86_64 locally verified (pre-remap); aarch64 implemented but
+locally unverified and hosted pending; Arch source package is legacy and
+builds against Arch glibc (observed `GLIBC_2.43` floor); Flatpak bundle is
+binary-source only (not Flathub-eligible; no AppStream screenshots; host JDKs
+hidden; gamepads not exposed); Docker/Podman backends runtime-untested on this
+host; packages/AppImage/Flatpak/Arch artifacts are unsigned (SHA-256
+verification only); physical Wayland/Hyprland/X11, live sign-in, authenticated
+Minecraft launch, real GPU/audio/gamepad, and physical Windows/macOS
+verification are deferred to M4.4.5. Local verification evidence and security
+findings status are in [docs/AUDIT-M4.4.4.md](AUDIT-M4.4.4.md); packaging
+details and pinned tools are in
+[docs/LINUX-PACKAGING.md](LINUX-PACKAGING.md).
+
 ## Known blockers, limitations, and next milestones
 
 - Hosted GitHub Actions run `52349147028` (commit `5309531`) passed all seven
@@ -559,9 +621,14 @@ Physical items remain deferred to M4.4.5.
   this is not claimed as compile-only success.
 - M4.4.2 implemented the Windows installer/portable distribution; M4.4.3
   implements ad-hoc-signed macOS `.app`/DMG/ZIP distribution (hosted CI
-  verified, physical deferred to M4.4.5). Developer ID signing/notarization
-  and Linux distribution packaging remain **Not implemented** (future
-  milestones; M4.4.4 for Linux).
+  verified, physical deferred to M4.4.5). M4.4.4 implements Linux distribution
+  packaging (portable `tar.gz`, AppImage, `.deb`, `.rpm`, Arch binary + source
+  PKGBUILDs, Flatpak), desktop integration, local rootfs verification,
+  security audit, Linux Distribution CI, and dry-run release preparation;
+  hosted Linux CI, final remap artifact hashes, Docker/Podman runtime
+  verification, aarch64 local verification, and physical Linux verification
+  remain pending/deferred. Developer ID signing/notarization and release
+  publishing remain **Not implemented**.
 - Legacy Minecraft versions on Apple Silicon/Windows ARM64 may lack native
   ARM64 libraries; only modern metadata with matching classifiers is
   compatible without emulation. No third-party native substitution is done.

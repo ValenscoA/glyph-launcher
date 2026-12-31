@@ -94,6 +94,30 @@ and remain in the corresponding crate sources.
   cross-platform fake-Java/process tests. It is not included in release
   artifacts.
 
+## Linux packaging and build/test tooling (M4.4.4)
+
+M4.4.4 adds no new Cargo dependencies; `Cargo.toml` and `Cargo.lock` are
+unchanged. Linux packaging and verification use the following external tools,
+which are downloaded at build/test time and pinned by version and SHA-256
+where noted. None are bundled in the application artifacts except the
+AppImage type-2 runtime embedded as the outer AppImage runtime.
+
+| Component | Version / pin | License / attribution | Use / redistribution |
+| --- | --- | --- | --- |
+| `appimagetool` (AppImage project) | `1.9.1` (`x86_64` SHA-256 `ed4ce84f...`, `aarch64` `f0837e74...`) | MIT (AppImage project; see upstream `AppImage/appimagetool`/AppImageKit) | Build-time only; downloaded from the pinned GitHub release, verified, extracted, and used to build the AppImage. Not bundled in artifacts. |
+| AppImage `type2-runtime` | `20251108` (`x86_64` SHA-256 `2fca8b44...`, `aarch64` `00cbdfcf...`) | MIT (AppImage project; see upstream `AppImage/type2-runtime`) | Embedded as the outer runtime of every built AppImage (standard AppImage design); also used as a build tool. |
+| Freedesktop runtime/SDK | `org.freedesktop.Platform//26.08` and `org.freedesktop.Sdk//26.08` | Components carry their own upstream licenses (LGPL-2.1-or-later, MIT, and others); see the Freedesktop SDK/runtime metadata | Required to build/test the Flatpak bundle; not redistributed by SigilNest. The `.flatpak` bundle references the runtime rather than embedding it. |
+| `rustup` / `rustup-init` | `1.29.4` (`x86_64` SHA-256 `dd881cd2...`, `aarch64` `62688ed6...`); Rust toolchain `1.101.0` | MIT OR Apache-2.0 (Rust project) | Build/test toolchain only (host rustup toolchain for the rootfs baseline; pinned `rustup-init` in Docker build images). Not bundled in artifacts. |
+| Distribution container images (`ubuntu2204`/`2404`/`2604`, `debian12`/`13`, `fedora44`/`45`, `archlinux`) | Pinned by index + per-arch manifest digests in `scripts/linux/lib/images.lock` | Each image and package carries its own upstream licenses; Ubuntu, Debian, Fedora, and Arch are trademarks of their respective owners | Build/test environments only (rootfs harness or Docker/Podman containers); images and installed test tools are not redistributed in SigilNest artifacts. |
+| Test/build tools installed inside disposable images (lintian, rpmlint, namcap, appstreamcli, `desktop-file-utils`, `bubblewrap`, `flatpak`/`flatpak-builder`, `fakeroot`, `dpkg-dev`, `rpm`, `cpio`, `zstd`, `jq`, `curl`, `tar`, `binutils`, etc.) | Installed from signed distribution repositories at test/build time (not version-pinned) | Each tool's own distribution license | Used only inside disposable rootfs/container environments; not redistributed. |
+| Python 3 / PyYAML | Distribution packages | PSF-2.0 / MIT | Manifest validation fallback in Flatpak tooling; not bundled. |
+| GitHub Actions (`actions/checkout` v7.0.1, `dtolnay/rust-toolchain` v1, `Swatinem/rust-cache` v2.9.3, `actions/upload-artifact` v7.0.2) | Pinned immutable commit SHAs | MIT / Apache-2.0 (upstream actions) | CI only. |
+
+Packaging metadata files (`packaging/linux/debian/copyright`,
+`packaging/linux/rpm/sigilnest.spec`, Arch `license=`, Flatpak
+`/app/share/licenses/com.sigilnest.launcher/`) declare SigilNest as
+`GPL-3.0-only` and install `LICENSE` and `THIRD-PARTY.md` with every format.
+
 ## Attribution notes
 
 Rune and Rust crate licenses are compatible with GPL-3.0-only distribution

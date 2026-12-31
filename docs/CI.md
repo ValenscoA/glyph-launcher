@@ -9,7 +9,11 @@ workflow for x86_64/ARM64 installer/portable packaging and native Windows
 validation. `.github/workflows/macos.yml` is the dedicated M4.4.3 macOS
 Distribution workflow for arm64/x86_64 application bundle/DMG/ZIP packaging
 (ad-hoc signed), lifecycle/Java/Keychain/arch/GUI/visual verification, and
-independent artifact verification. All three are
+independent artifact verification. `.github/workflows/linux.yml` is the
+dedicated M4.4.4 Linux Distribution workflow (native x86_64/aarch64 package
+builds, host-mode Flatpak, and independent artifact verification), and
+`.github/workflows/release.yml` is the opt-in `workflow_dispatch` dry-run
+release preparation workflow (no publishing). All are
 validation/build/development-artifact CI only; none creates releases, tags,
 certificates, signing assets, or publishes to a store.
 
@@ -175,6 +179,74 @@ verification. Intel remains optional via `workflow_dispatch`
 `52746004085` at `3f7fa817`) is preserved in the results section. See that
 section for exact run IDs, job outcomes, artifact IDs, byte sizes, and
 SHA-256 values.
+
+## Linux Distribution workflow (M4.4.4)
+
+`.github/workflows/linux.yml` (`name: Linux Distribution`) builds and verifies
+the Linux distribution artifacts. It was added in M4.4.4; **no hosted run was
+observed at the time of writing**, so all hosted results (including aarch64
+and host-mode Flatpak) are pending.
+
+Triggers:
+
+- `workflow_dispatch` with boolean inputs `run_flatpak` (default `true`) and
+  `run_lifecycle` (default `true`).
+- `push` to `main` and `feature/m4.4.4-linux-distribution`.
+- `pull_request` targeting `main`.
+- Path filters: `packaging/linux/**`, `scripts/linux/**`,
+  `scripts/release/**`, `.github/workflows/linux.yml`,
+  `Cargo.toml`, `Cargo.lock`, `build.rs`, `src/**`, `rune/**`, `ui/**`,
+  `assets/**`.
+
+Permissions: `contents: read` and `actions: read` (read-only, for the
+artifacts API in the verify job). No secrets, no write scopes, no
+`pull_request_target`, `persist-credentials: false`, pinned action SHAs
+(`actions/checkout` v7.0.1, `dtolnay/rust-toolchain` v1,
+`Swatinem/rust-cache` v2.9.3, `actions/upload-artifact` v7.0.2), concurrency
+group `linux-<workflow>-<PR or ref>` with `cancel-in-progress: true`.
+
+Jobs:
+
+- **`linux-package`** — matrix `x86_64` on `ubuntu-22.04` and `aarch64` on
+  native `ubuntu-22.04-arm` (`fail-fast: false`, timeout 180 min). Fails if
+  the runner arch is not native or glibc is not 2.35 (no QEMU). Installs
+  build/packaging dependencies and Rust 1.101.0, runs `cargo fmt --check`,
+  Clippy `-D warnings`, `cargo test --locked`, prepares a repo-local
+  `CARGO_HOME` remapped under the repository, builds the baseline with
+  `build-linux.sh --baseline host --force`, runs
+  `scripts/linux/ci/verify-binary-baseline.sh --max-glibc 2.35`, runs
+  `scripts/test-native-linux.sh`, builds portable/AppImage/deb/rpm, Arch
+  binary (x86_64 only; aarch64 records `[SKIP]`), and Flatpak (skipped when
+  `run_flatpak=false`; aarch64 passes `--allow-unavailable-runtime`), tests
+  each format, runs desktop tests, runs the lifecycle suite
+  (`ci/run-lifecycle.sh`), finalizes combined checksums
+  (`ci/finalize-artifacts.sh`), uploads raw `archive: false` 14-day artifacts
+  (`sigilnest-linux-<arch>-{portable,appimage,deb,rpm,arch,flatpak,checksums,diagnostics}`),
+  and writes a job summary.
+- **`linux-flatpak`** — `ubuntu-24.04`, x86_64 only, host-mode Flatpak build
+  and test with flatpak/flatpak-builder, baseline built in the Ubuntu 22.04
+  rootfs, isolated `FLATPAK_USER_DIR`/HOME/XDG, 3 build attempts, uploads the
+  bundle, checksum file, and build/test logs (`sigilnest-linux-x86_64-flatpak`
+  plus diagnostics). Skipped when `run_flatpak=false`.
+- **`linux-verify-artifacts`** — `ubuntu-24.04`, `needs: linux-package`.
+  Downloads this run's artifacts via the GitHub artifacts API using the
+  read-only `github.token` (`scripts/linux/ci/download-artifacts.sh`),
+  verifies magic bytes, checksum files, extraction, CLI self-test and
+  `accounts status` (bundled client ID), installs the x86_64 `.deb`, runs
+  `scripts/linux/audit-packages.sh`, writes `sigilnest-linux-verify-report.txt`
+  and diagnostics, and cleans up.
+
+The release dry-run workflow `.github/workflows/release.yml` is separate:
+`workflow_dispatch` only, inputs `version`/`commit`/`fixture`/
+`reproducibility_check`/`artifacts_dirs`, `contents: read`, no secrets, no
+publishing hook; see [docs/RELEASE-PREPARATION.md](RELEASE-PREPARATION.md).
+
+Local Linux distribution verification (rootfs/host) and its pre-remap results
+are recorded in [docs/AUDIT-M4.4.4.md](AUDIT-M4.4.4.md) and
+[docs/TESTING-LINUX.md](TESTING-LINUX.md); packaging details are in
+[docs/LINUX-PACKAGING.md](LINUX-PACKAGING.md). **Pending hosted results must be
+recorded here (run IDs, per-job outcomes, artifact names/sizes/SHA-256) once
+observed; do not claim them before then.**
 
 ## Jobs and runner mapping
 

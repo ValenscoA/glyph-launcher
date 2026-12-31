@@ -498,6 +498,102 @@ sequenceDiagram
   gameplay/Rosetta scenarios are deferred to M4.4.5. Tokens remain visible in
   the Java process table during real launches (unchanged).
 
+### ADR-018: M4.4.4 Linux distribution packaging, verification, and dry-run release preparation
+
+- **Scope and boundary:** M4.4.4 adds Linux distribution packaging (portable
+  `tar.gz`, AppImage, `.deb`, `.rpm`, Arch binary + source PKGBUILDs, Flatpak),
+  shared desktop/AppStream/icon integration, a local container/rootfs test
+  harness, runtime/Java/keyring/desktop/lifecycle tests, a defensive artifact
+  security audit, a Linux Distribution CI workflow, and fail-closed dry-run
+  release preparation. **No production `src/` or `rune/` files changed**:
+  the host/Rune boundary, embedded Rune/Slint resources, data-directory
+  precedence, portable mode, and legacy Glyph migration are unchanged. No new
+  Cargo dependencies were added.
+- **Build baseline and staged tree:** one Ubuntu 22.04 (glibc 2.35) rootfs
+  build with Rust 1.101.0 produces the shared staged tree
+  (`dist/linux/stage/<arch>/`) and `dist/linux/build-info/<arch>.txt`; the
+  baseline passes `--remap-path-prefix` so no developer/repository/container
+  build paths are embedded. Every format installs from that tree via
+  `linux_stage_tree` (never per-format Cargo builds); both `usr/bin/sigilnest`
+  (CLI + `gui`) and `usr/bin/sigilnest-gui` are installed. Desktop entry
+  `Exec=sigilnest gui`, `StartupWMClass=com.sigilnest.launcher`, and the
+  `com.sigilnest.launcher.*` desktop/metainfo/icon assets come from
+  `packaging/linux/desktop/` and the original branding assets.
+- **Runtime dependency contract:** ELF `NEEDED` is `libfontconfig.so.1`,
+  `libgcc_s.so.1`, `libm.so.6`, `libc.so.6`, and the loader; max `GLIBC_2.35`;
+  no RPATH/RUNPATH; PIE/NX/full RELRO. `libfontconfig` is a hard load-time
+  dependency even for CLI commands because Slint/fontique is linked into the
+  shared binary. D-Bus is pure Rust (`zbus`), TLS is pure Rust (`rustls`), and
+  Wayland/X11/XKB/GL libraries are dynamically loaded by Slint/winit only for
+  the GUI. Distros with glibc < 2.35 (Debian 11, Ubuntu 20.04, RHEL 8) are
+  unsupported. Package metadata declares fontconfig and the glibc floor
+  (Debian `dpkg-shlibdeps`/`libc6 (>= 2.35)`, RPM ELF auto-requires, Arch
+  `glibc>=2.35` for `sigilnest-bin`, `glibc` for the Arch source build,
+  Freedesktop 26.08 runtime for Flatpak, host glibc/fontconfig for AppImage).
+- **Packaging contract and checksum policy:** `packaging/linux/common/CONTRACT.md`
+  and `scripts/linux/common.sh` define identity, version conversions
+  (`0.1.0-alpha.4` → `0.1.0~alpha.4` deb/rpm, `0.1.0alpha.4` Arch), arch naming
+  (`amd64`/`arm64`, `x86_64`/`aarch64`), artifact names, the staged tree, and
+  isolation rules. All formats update the per-arch
+  `SigilNest-<version>-linux-<arch>-SHA256SUMS.txt` through locked, atomic,
+  mode-`0644` helpers (`linux_merge_checksum` or the equivalent Arch/Flatpak
+  helpers) so concurrent builds cannot drop entries. The portable archive adds
+  deterministic tar/gzip metadata (`SOURCE_DATE_EPOCH` or recorded build time,
+  sorted entries, fixed owner/group, `gzip -n`) and an internal `SHA256SUMS`;
+  Rust binaries, RPM (`.comment` stripped), AppImage, Flatpak, Arch, and
+  deb/rpm timestamps are not byte-for-byte reproducible.
+- **Flatpak sandbox:** `com.sigilnest.launcher` on Freedesktop 26.08 with a
+  strict finish-args allowlist (`--share=network`, `--share=ipc`,
+  `--socket=wayland`, `--socket=fallback-x11`, `--device=dri`,
+  `--socket=pulseaudio`, `--talk-name=org.freedesktop.secrets`). No host/home
+  filesystem, session/system bus, or wildcard permissions. Host JDKs are
+  hidden; managed Java under the app data directory works; gamepads are not
+  exposed. The binary-source manifest is not Flathub-eligible (Flathub builds
+  from source); a future submission needs a public source manifest and
+  AppStream screenshots.
+- **Verification architecture:** per-format tests run in disposable containers
+  (Docker/Podman) or the unprivileged `bwrap` rootfs harness with pinned image
+  digests, synthetic HOME/XDG, and no host HOME/keyring/socket mounts; the
+  rootfs harness unshares user/PID/IPC/UTS namespaces (`--new-session`;
+  `--share-net` retained for dependency installation). Host-isolated tests use
+  `--data-dir`/temporary HOME/XDG. `test-desktop.sh` runs the actual GUI in an
+  isolated headless Sway compositor. `audit-packages.sh` audits artifacts
+  defensively without executing them. `test-linux-local.sh` selects the first
+  working backend and writes `summary.json`/`summary.txt`. On the current
+  workstation Docker was inaccessible and rootless Podman failed on
+  `newuidmap`; all local container verification used the rootfs backend and
+  Dockerfiles/helpers were statically validated only.
+- **CI and release preparation:** `.github/workflows/linux.yml` runs
+  `linux-package` (native x86_64 `ubuntu-22.04` and native aarch64
+  `ubuntu-22.04-arm`, no QEMU), `linux-flatpak` (`ubuntu-24.04` host mode),
+  and `linux-verify-artifacts` (artifacts-API download, checksum/ELF/smoke/deb
+  install/audit), with pinned action SHAs, `contents: read` + read-only
+  `actions: read`, no secrets, and no publishing. `.github/workflows/release.yml`
+  is `workflow_dispatch` dry-run only. `scripts/release/prepare-release.sh` is
+  fail-closed: it validates version/commit/metadata/checksums/archive-internal
+  checksums/Linux build-ID consistency, withholds outputs on failure, rejects
+  synthetic artifacts in real mode, and never creates tags/releases or
+  publishes. Publishing is not implemented or activated.
+- **Observed verification (pre-remap artifacts; final rebuild/hosted CI
+  pending):** local x86_64 rootfs/host results: portable 32/0/0; AppImage
+  33/0/1; Debian 239/0/5 (4 distros); RPM 106/0/2 (2 distros); Arch 124/0/2;
+  Flatpak 30/0/3; desktop 32/0/1; runtime 94/0 (8 distros); Java 25/0/2;
+  keyring 10/0; lifecycle portable 102/0/4, appimage 89/0/6, deb ubuntu2204
+  121/0/0, debian12 118/0/5, rpm fedora45 117/0/3, arch 117/0/1, flatpak
+  9/0/1; orchestrator `--quick` 64/0/2 and 5-format rootfs 305/0/5. Security
+  audit: no Critical; H-1/H-2/M-1..M-5 fixed (final remap rebuild/audit rerun
+  pending); residual L-1..L-11 documented in
+  `docs/AUDIT-M4.4.4-SECURITY.md`. Release dry-run: fixture 20/20 passes;
+  real-artifact dry-run fails closed with the accurate missing Linux
+  aarch64/Windows/macOS list; negative self-tests pass; portable
+  reproducibility check passes. Hosted Linux CI runs (including aarch64 and
+  host-mode Flatpak) were not yet observed; physical Linux verification is
+  deferred to M4.4.5. Full details: [docs/LINUX.md](LINUX.md),
+  [docs/LINUX-PACKAGING.md](LINUX-PACKAGING.md),
+  [docs/TESTING-LINUX.md](TESTING-LINUX.md),
+  [docs/RELEASE-PREPARATION.md](RELEASE-PREPARATION.md),
+  [docs/AUDIT-M4.4.4.md](AUDIT-M4.4.4.md).
+
 ## 3. Known limitations and deferred work
 
 > Post-M1 audit status: C-1 and H-1..H-7 in `docs/AUDIT-M1.md` are fixed with regression tests. Java 8/17/21/25 live metadata/plan/process compatibility was verified; actual authenticated game launch remains unverified. See `docs/AUDIT-M1.md` for medium/low residual findings and licensing evidence.
@@ -515,6 +611,7 @@ sequenceDiagram
 
 - M4.3 offline mode and local accounts are implemented and verified on Linux x86_64 with fixtures/headless Slint; owner-confirmed live Microsoft authentication on Linux x86_64 with the bundled ID; real authenticated Minecraft startup, automatic token rotation, GUI sign-in, Windows/macOS offline paths, and custom local skins remain unverified/deferred. Offline mode blocks launcher-controlled network operations (native transport + Rune guards), not Minecraft/mod/processor network activity; no OS-level isolation is claimed.
 - M4.4.3 macOS integration and distribution is complete (native bundle/DMG/ZIP, ad-hoc signing, macOS Distribution CI) and hosted-CI verified: post-restructure routine runs on `d6e823ca` passed `macOS Distribution` run `52768006374` (`macos-arm64-distribution`, `macos-java-arm64`, `macos-verify-arm64` artifacts-API download/checksum/bundle/signature/DMG verification; optional Intel jobs skipped), baseline CI `52768006290` (6/6), and Windows Distribution `52768006288` (4/4); historical x86_64 verification on `3f7fa817` (run `52746004085`) is preserved and Intel is optional behind `workflow_dispatch` `include_intel=true`. Physical Retina/window/Keychain/sign-in/Java/gameplay verification is deferred to M4.4.5. Developer ID signing/notarization and Gatekeeper trust are not implemented; see ADR-017, `docs/MACOS.md`, `docs/MACOS-PACKAGING.md`, and `docs/MACOS-SIGNING.md`.
+- M4.4.4 Linux distribution packaging and dry-run release preparation are implemented; local x86_64 rootfs/host verification passed on the pre-remap artifact set (portable, AppImage, Debian, RPM, Arch binary, Flatpak, desktop, runtime, Java, keyring, lifecycle; see ADR-018 and `docs/AUDIT-M4.4.4.md`). Pending/deferred: final `--remap-path-prefix` artifact rebuild and final audit/hash record (lead), hosted Linux CI runs including native aarch64 and host-mode Flatpak, Docker/Podman runtime verification (daemon inaccessible/rootless Podman broken on this host), aarch64 local verification (no host), Flathub-eligible source build (not implemented; current bundle is binary-source only), package signing, and physical Linux verification (M4.4.5). Residual security findings L-1..L-11 remain documented; no Critical/High findings are open. Production Rune/Rust measurements are unchanged from M4.4.3 (no `src/`/`rune/` changes): raw 13,928 Rune / 8,273 Rust (1.68:1; Rune 62.7%); nonblank/noncomment 13,251 / 7,675 (1.73:1; Rune 63.3%); packaging/test/release additions are reported separately.
 
 ## 4. Verification record (2026-12-28, Linux x86_64)
 
