@@ -37,11 +37,11 @@ rootfs harness. See
 
 | Target | Rust target | Status at M4.4.3 |
 | --- | --- | --- |
-| Linux x86_64 | `x86_64-unknown-linux-gnu` | Primary; locally native verified and CI verified; M4.4.4 distribution artifacts locally rootfs-verified and hosted verified (run `53033419685`) |
+| Linux x86_64 | `x86_64-unknown-linux-gnu` | Primary; locally native verified and CI verified; M4.4.4 distribution artifacts locally rootfs-verified and hosted verified (feature-branch run `53033419685`, integration run `53097554621`) |
 | Windows x86_64 | `x86_64-pc-windows-msvc` | Primary; baseline and Windows Distribution CI verified |
 | macOS Apple Silicon | `aarch64-apple-darwin` | Primary; baseline CI verified; mandatory M4.4.3 arm64 distribution + Java + artifact-verification CI verified (`d6e823ca`, run `52768006374`); physical execution pending (M4.4.5) |
 | macOS Intel | `x86_64-apple-darwin` | Secondary/optional CI; baseline CI verified; M4.4.3 x86_64 distribution + Java + Keychain CI verified historically on `3f7fa817` (run `52746004085`); optional behind `workflow_dispatch` `include_intel=true`; physical execution pending (M4.4.5) |
-| Linux ARM64 | `aarch64-unknown-linux-gnu` | Secondary; baseline CI verified; M4.4.4 packaging implemented and hosted native verified (`ubuntu-22.04-arm`, run `53033419685`; no local aarch64 host; Arch ARM64 unsupported) |
+| Linux ARM64 | `aarch64-unknown-linux-gnu` | Secondary; baseline CI verified; M4.4.4 packaging implemented and hosted native verified (`ubuntu-22.04-arm`, runs `53033419685` and integration `53097554621`; no local aarch64 host; Arch ARM64 unsupported) |
 | Windows ARM64 | `aarch64-pc-windows-msvc` | Secondary; baseline and Windows Distribution CI verified |
 
 The owner's MacBook architecture is identified with `uname -m` and
@@ -595,8 +595,8 @@ application directory (`$XDG_DATA_HOME/sigilnest`, Flatpak
 `<exe-dir>/data`); legacy Glyph migration applies only on the default path.
 
 Limitations: x86_64 locally verified on rebuilt artifacts (commit `34cc092`);
-aarch64 built and tested natively by hosted `ubuntu-22.04-arm` run
-`53033419685` (not executed locally); Arch source package is legacy and
+aarch64 built and tested natively by hosted `ubuntu-22.04-arm` runs
+`53033419685` and integration `53097554621` (not executed locally); Arch source package is legacy and
 builds against Arch glibc (observed `GLIBC_2.43` floor); Flatpak bundle is
 binary-source only (not Flathub-eligible; no AppStream screenshots; host JDKs
 hidden; gamepads not exposed); Docker/Podman backends runtime-untested on this

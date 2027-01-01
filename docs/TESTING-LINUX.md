@@ -445,13 +445,16 @@ ELF/smoke/deb install/audit). Triggers are `workflow_dispatch` (inputs
 filtered. Details are in [docs/LINUX-PACKAGING.md](LINUX-PACKAGING.md) §11 and
 [docs/CI.md](CI.md).
 
-**Hosted results are verified.** `Linux Distribution` run `53033419685` on
-commit `264dd92ccd14bf3107f5dcdae834925a258154b4` passed all four jobs:
-`linux-x86_64-package` (41m52s), native `linux-aarch64-package` (32m13s),
-`linux-x86_64-flatpak` (10m57s), and `linux-verify-x86_64` (2m17s; verify
-report 485 passed, 0 failed, 0 skipped). All 11 hosted Linux artifacts were
-independently downloaded and checksum-verified; artifact IDs and SHA-256
-values are recorded in [docs/CI.md](CI.md).
+**Hosted results are verified.** Feature-branch `Linux Distribution` run
+`53033419685` on commit `264dd92ccd14bf3107f5dcdae834925a258154b4` passed all
+four jobs: `linux-x86_64-package` (41m52s), native `linux-aarch64-package`
+(32m13s), `linux-x86_64-flatpak` (10m57s), and `linux-verify-x86_64` (2m17s;
+verify report 485 passed, 0 failed, 0 skipped). Integration run `53097554621`
+on main merge commit `3af4ab9a03377b305daafd1dcb41c1a1fe8b12e1` also passed all
+four jobs (37m24s total; verify report 485/0/0). All 11 hosted Linux artifacts
+from each run were independently downloaded and checksum-verified; artifact
+IDs and SHA-256 values are recorded in [docs/CI.md](CI.md). All 20 lifecycle
+skips are reconciled in §3.8 above.
 
 ## 4. Wayland verification
 

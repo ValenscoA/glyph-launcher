@@ -107,7 +107,7 @@ verification is deferred to M4.4.5.
 
 M4.4.4 provides Linux distribution packages built from one shared staged tree
 on Ubuntu 22.04 (glibc 2.35, Rust 1.101.0) for `x86_64` (locally verified) and
-`aarch64` (hosted native verified, run `53033419685`):
+`aarch64` (hosted native verified, feature-branch run `53033419685` and integration run `53097554621`):
 
 - Portable tarball: `SigilNest-<version>-linux-<arch>.tar.gz`
 - AppImage: `SigilNest-<version>-linux-<arch>.AppImage`
@@ -171,7 +171,7 @@ Not yet verified:
 - M4.1 managed Java downloads/extraction/execution were verified on Linux x86_64 only; Windows/macOS archive extraction, installation paths, and live Windows JDK zip behavior were not executed. Custom `adoptium_api_url` mirrors are trusted for metadata, while downloaded packages are still verified against the metadata SHA-256; standard HTTPS Adoptium URLs are the default.
 - Java 8 legacy argument/native compatibility is verified live with `1.12.2`; legacy `virtual` asset indexes remain unsupported. Launcher sections for Modrinth, Mods, Resource Packs, Shader Packs, Notes, Worlds, Servers, Screenshots, and Other Logs are visibly planned/disabled placeholders, not implemented features.
 - M4.4.3 hosted CI verified macOS compilation/tests, bundle/DMG/ZIP packaging, ad-hoc signing, lifecycle, GUI startup, Keychain, arch-compat, visual regression, and live Adoptium Java 21 on arm64 (`30a39919`) and on the code-identical `3f7fa817` for x86_64; the `macos-verify-*` job and the `--extended` Java majors were not executed, and physical Mac behavior (Retina rendering, native menu/window, Gatekeeper UI, Keychain ACL prompts, live sign-in, real Adoptium installs, Minecraft/loader gameplay and Rosetta scenarios) is deferred to M4.4.5; do not treat headless/fixture coverage as physical verification (see [docs/MACOS.md](docs/MACOS.md)).
-- M4.4.4 hosted Linux CI (run `53033419685`, all four jobs), native aarch64 packaging/lifecycle, and the rebuilt x86_64 artifact verification are observed and recorded in [docs/CI.md](docs/CI.md); Docker/Podman container backends remain runtime-untested on the owner host, and physical Linux verification (Wayland/Hyprland, X11, live Microsoft sign-in, authenticated Minecraft launch, real GPU/audio/gamepad) and physical Windows/macOS verification are deferred to M4.4.5. See [docs/AUDIT-M4.4.4.md](docs/AUDIT-M4.4.4.md) and [docs/TESTING-LINUX.md](docs/TESTING-LINUX.md).
+- M4.4.4 hosted Linux CI (feature-branch run `53033419685` and integration run `53097554621` on merge commit `3af4ab9`, all four jobs), native aarch64 packaging/lifecycle, and the rebuilt x86_64 artifact verification are observed and recorded in [docs/CI.md](docs/CI.md); the integration push also passed baseline CI (`53097554684`), Windows Distribution (`53097554708`) and macOS Distribution (`53097554611`), with optional Intel macOS skipped and not dispatched. Docker/Podman container backends remain runtime-untested on the owner host, and physical Linux verification (Wayland/Hyprland, X11, live Microsoft sign-in, authenticated Minecraft launch, real GPU/audio/gamepad) and physical Windows/macOS verification are deferred to M4.4.5. See [docs/AUDIT-M4.4.4.md](docs/AUDIT-M4.4.4.md) and [docs/TESTING-LINUX.md](docs/TESTING-LINUX.md).
 
 ## CLI (M1 + M2 + M3 + M4.1 + M4.2 + M4.3)
 

@@ -4,10 +4,10 @@
 | --- | --- |
 | Milestone | M4.4.4 — Linux distribution packaging, desktop integration, local verification, security audit, Linux CI, dry-run release preparation |
 | Audit date | 2027-01-01 |
-| Repository commit | `6d64106e5dacfad167789674c7377f36dc9dbd67` (working tree carries untracked M4.4.4 files) |
+| Repository commit | `3af4ab9a03377b305daafd1dcb41c1a1fe8b12e1` (main merge of `feature/m4.4.4-linux-distribution`; feature head `ca7359d362395482f661fdf4c37ab36c6e5d9847`) |
 | Version | `0.1.0` (`Cargo.toml`, `dist/linux/build-info/x86_64.txt`) |
 | Build baseline | Ubuntu 22.04 (`ubuntu2204`), glibc **2.35**, Rust **1.101.0** |
-| Architectures | `x86_64` locally built/verified; `aarch64` implemented and hosted native verified (`ubuntu-22.04-arm`, run `53033419685`); no local aarch64 host |
+| Architectures | `x86_64` locally built/verified; `aarch64` implemented and hosted native verified (`ubuntu-22.04-arm`, runs `53033419685` and integration `53097554621`); no local aarch64 host |
 | Release state | Dry-run only; existing tags `v0.1.0-alpha.1`/`.2`/`.3`, only `v0.1.0-alpha.3` published. No tags/releases created. |
 
 ## 1. Status summary
@@ -26,12 +26,20 @@ Linux Distribution workflow, and fail-closed dry-run release preparation.
 - **Final rebuild with `--remap-path-prefix`: complete.** The baseline binary
   and all six Linux artifacts were rebuilt with zero embedded `/work/` or
   `/home/` build paths, and `audit-packages.sh` passes 264/0/0.
-- **Hosted CI: verified.** `Linux Distribution` run `53033419685` on commit
-  `264dd92ccd14bf3107f5dcdae834925a258154b4` passed all four jobs:
+- **Hosted CI: verified.** Feature-branch `Linux Distribution` run
+  `53033419685` on commit `264dd92ccd14bf3107f5dcdae834925a258154b4` and
+  integration run `53097554621` on main merge commit
+  `3af4ab9a03377b305daafd1dcb41c1a1fe8b12e1` both passed all four jobs:
   `linux-x86_64-package`, native `linux-aarch64-package`,
   `linux-x86_64-flatpak`, and `linux-verify-x86_64` (485 passed, 0 failed,
-  0 skipped). All 11 hosted Linux artifacts were independently downloaded and
-  checksum-verified. See `docs/CI.md`.
+  0 skipped in each run). All 11 hosted Linux artifacts from each run were
+  independently downloaded and checksum-verified. The integration push on
+  `3af4ab9` also passed baseline CI (`53097554684`), Windows Distribution
+  (`53097554708`) and macOS Distribution (`53097554611`); optional Intel
+  macOS jobs were skipped and not dispatched. Windows installers/ZIPs and
+  macOS arm64 DMG/ZIP were independently downloaded and checksum-verified.
+  All 20 lifecycle skips are reconciled in `docs/TESTING-LINUX.md` §3.8.
+  See `docs/CI.md`.
 - **Docker/Podman container backends: blocked locally.** Docker daemon access
   was denied and rootless Podman failed on `newuidmap`; all local container
   verification used the unprivileged `bwrap` rootfs backend. Dockerfiles and

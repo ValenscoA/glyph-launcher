@@ -184,9 +184,11 @@ SHA-256 values.
 
 `.github/workflows/linux.yml` (`name: Linux Distribution`) builds and verifies
 the Linux distribution artifacts. It was added in M4.4.4 and is **hosted
-verified** by run `53033419685` on commit
-`264dd92ccd14bf3107f5dcdae834925a258154b4` (all four jobs succeeded; see
-"Observed hosted results" below).
+verified** by feature-branch run `53033419685` on commit
+`264dd92ccd14bf3107f5dcdae834925a258154b4` and by integration run
+`53097554621` on `main` merge commit
+`3af4ab9a03377b305daafd1dcb41c1a1fe8b12e1` (all four jobs succeeded in both
+runs; see "Observed hosted results" below).
 
 Triggers:
 
@@ -253,7 +255,26 @@ packaging details are in [docs/LINUX-PACKAGING.md](LINUX-PACKAGING.md).
 
 ### Observed hosted results (M4.4.4)
 
-**Final run:** `Linux Distribution` run `53033419685` —
+**Integration run (main):** `Linux Distribution` run `53097554621` —
+https://github.com/ValenscoA/sigilnest/actions/runs/53097554621 — **success**
+on merge commit `3af4ab9a03377b305daafd1dcb41c1a1fe8b12e1`, branch `main`,
+total 37m24s. Jobs: `linux-x86_64-flatpak` success 13m02s;
+`linux-x86_64-package` success 35m05s; `linux-aarch64-package` success 31m29s;
+`linux-verify-x86_64` success 2m08s. Verify report **485 passed, 0 failed,
+0 skipped**; verify audit subset **53 passed, 0 failed, 6 skipped**. All 11
+downloadable Linux artifacts were independently downloaded and SHA-256
+verified against the per-arch `SHA256SUMS.txt` files. Related integration
+workflows on the same merge commit: `CI` run `53097554684` (success, 24m47s;
+`msrv-1.95`, `linux-x86_64`, `linux-aarch64`, `windows-x86_64`,
+`windows-aarch64`, `macos-aarch64`; optional Intel `macos-x86_64` skipped),
+`Windows Distribution` run `53097554708` (success, 47m24s; both installers and
+portable ZIPs independently downloaded and checksum-verified), and `macOS
+Distribution` run `53097554611` (success, 22m26s; `macos-java-arm64`,
+`macos-arm64-distribution`, `macos-verify-arm64`; optional Intel jobs skipped
+and not dispatched; arm64 DMG/ZIP independently downloaded and
+checksum-verified).
+
+**Feature-branch verification run:** `Linux Distribution` run `53033419685` —
 https://github.com/ValenscoA/sigilnest/actions/runs/53033419685 — **success**
 on commit `264dd92ccd14bf3107f5dcdae834925a258154b4`, branch
 `feature/m4.4.4-linux-distribution`, total 44m21s.
@@ -280,7 +301,8 @@ verified after the run.
 | `53016594623` | `33cf86b` | failure | `linux-x86_64-flatpak` and `linux-aarch64-package` succeeded; x86_64 Arch test failed because the Arch base image lacks `diff`; verify skipped. Fixed by installing `diffutils` in the Arch test rootfs. |
 | `53021093551` | `ee5c9ed` | failure | All three build jobs succeeded; verify job failed on `dpkg-deb -c | grep -q` SIGPIPE under pipefail and AppImage audit using 7z (no squashfs support). Fixed by capturing `dpkg-deb -c` output and using `unsquashfs` on a validated squashfs slice; added `squashfs-tools` to the verify job. |
 | `53027462108` | `b5afe93` | **success** | All four jobs passed; verified the Linux build/verify fixes before the release-matrix/docs follow-up. |
-| `53033419685` | `264dd92` | **success** | Final run (release matrix + final documentation commit); all four jobs passed. |
+| `53033419685` | `264dd92` | **success** | Feature-branch final run (release matrix + final documentation commit); all four jobs passed. |
+| `53097554621` | `3af4ab9` | **success** | Integration run on `main` after `--no-ff` merge of `feature/m4.4.4-linux-distribution`; all four jobs passed; verify report 485/0/0; 11 artifacts independently checksum-verified. |
 
 **Hosted artifacts (run `53033419685`, commit `264dd92`):**
 
@@ -310,6 +332,41 @@ run=53033419685
 for id in 18359588466 18360600854 18359998542 18359832755 18359638365 18360411355 \
           18358583432 18358483665 18358024713 18359262383 18359536902 \
           18360166796 18359192489; do
+  name="$(gh api repos/ValenscoA/sigilnest/actions/artifacts/$id --jq .name)"
+  gh api "repos/ValenscoA/sigilnest/actions/artifacts/$id/zip" > "$name"
+done
+sha256sum -c SigilNest-0.1.0-linux-x86_64-SHA256SUMS.txt
+sha256sum -c SigilNest-0.1.0-linux-aarch64-SHA256SUMS.txt
+```
+
+**Integration-run artifacts (run `53097554621`, merge commit `3af4ab9`):**
+
+| Artifact | Arch | Size (bytes) | SHA-256 | Artifact ID |
+| --- | --- | ---: | --- | --- |
+| `SigilNest-0.1.0-linux-x86_64.tar.gz` | x86_64 | 34,236,332 | `7e38916789008ee88af1af2567f5796f88b67b754e663f6ab9541e46914e9047` | `18385234108` |
+| `SigilNest-0.1.0-linux-x86_64.AppImage` | x86_64 | 31,848,952 | `528c4a025ad8b47c2c3ca515c93a628edc29e34e4c55b2abdfcab02670447e5e` | `18386650514` |
+| `sigilnest_0.1.0_amd64.deb` | x86_64 | 26,680,062 | `cc3077302667106d7f7f03c264963fcd948e95cf5ca9027f4c6471500a83943a` | `18385333831` |
+| `sigilnest-0.1.0-1.x86_64.rpm` | x86_64 | 26,403,377 | `b851389764514059944855766e91e5c272d257b4065b244ca89c277d7f736733` | `18385079548` |
+| `sigilnest-bin-0.1.0-1-x86_64.pkg.tar.zst` | x86_64 | 32,435,761 | `3a7301823a8ff1a5a840d673bae2824ccbbf14398ee234ecbd44dfb46547f937` | `18385259004` |
+| `com.sigilnest.launcher-0.1.0-x86_64.flatpak` | x86_64 | 23,638,784 | `a7feced7082a0f010ae12f91615b644792c12e238ac43f1dba7bafbaffa5a88f` | `18385707760` |
+| `SigilNest-0.1.0-linux-aarch64.tar.gz` | aarch64 | 32,916,532 | `0f8fe99003a1a588e27a0cfbc2243d03fe19e8cf2e45a69f4febb2a571765040` | `18386261133` |
+| `SigilNest-0.1.0-linux-aarch64.AppImage` | aarch64 | 30,657,032 | `5888eaaac3b0e1db64ffadee2a6fcb448184b2d6e746d5d770e7dcd7847cdac4` | `18385004270` |
+| `sigilnest_0.1.0_arm64.deb` | aarch64 | 25,717,916 | `24d54a1135a87cfb27183050440171e6e1f59b398c5a4cf572192f2be3a56382` | `18386301019` |
+| `sigilnest-0.1.0-1.aarch64.rpm` | aarch64 | 25,493,181 | `0560afb0bac6566bfc358ae231badafe7c19606f16f03a2deb9e0f801bb9f968` | `18386650138` |
+| `com.sigilnest.launcher-0.1.0-aarch64.flatpak` | aarch64 | 21,628,152 | `2bdfc7f0aa17876c0528e1ec4e9ddb7c269944f432976ead47dc3771c28692d2` | `18384949458` |
+
+Checksum files: `SigilNest-0.1.0-linux-x86_64-SHA256SUMS.txt` (ID `18386735229`)
+and `SigilNest-0.1.0-linux-aarch64-SHA256SUMS.txt` (ID `18386490490`).
+Diagnostics: x86_64 `18385732699`, aarch64 `18385173845`, Flatpak `18385252886`,
+verify report `18384939919`, verify diagnostics `18386441219`.
+
+Download integration-run artifacts:
+
+```bash
+run=53097554621
+for id in 18385234108 18386650514 18385333831 18385079548 18385259004 18385707760 \
+          18386261133 18385004270 18386301019 18386650138 18384949458 \
+          18386735229 18386490490; do
   name="$(gh api repos/ValenscoA/sigilnest/actions/artifacts/$id --jq .name)"
   gh api "repos/ValenscoA/sigilnest/actions/artifacts/$id/zip" > "$name"
 done

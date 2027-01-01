@@ -461,12 +461,16 @@ Artifact names: `sigilnest-linux-<arch>-{portable,appimage,deb,rpm,arch,flatpak,
 `sigilnest-linux-verify-report` (+ diagnostics). All are raw files (not zipped)
 with `retention-days` 14 (7 for diagnostics).
 
-**Status:** hosted verified. `Linux Distribution` run `53033419685` on commit
-`264dd92ccd14bf3107f5dcdae834925a258154b4` passed all four jobs
-(`linux-x86_64-package`, native `linux-aarch64-package`,
-`linux-x86_64-flatpak`, `linux-verify-x86_64`); the verify report shows 485
-passed, 0 failed, 0 skipped, and all 11 hosted Linux artifacts were
-independently downloaded and checksum-verified. See [docs/CI.md](CI.md).
+**Status:** hosted verified. Feature-branch `Linux Distribution` run `53033419685`
+on commit `264dd92ccd14bf3107f5dcdae834925a258154b4` and integration run
+`53097554621` on main merge commit `3af4ab9a03377b305daafd1dcb41c1a1fe8b12e1`
+both passed all four jobs (`linux-x86_64-package`, native
+`linux-aarch64-package`, `linux-x86_64-flatpak`, `linux-verify-x86_64`); the
+verify report shows 485 passed, 0 failed, 0 skipped, and all 11 hosted Linux
+artifacts from each run were independently downloaded and checksum-verified.
+The integration push also passed baseline CI (`53097554684`), Windows
+Distribution (`53097554708`) and macOS Distribution (`53097554611`); optional
+Intel macOS was skipped and not dispatched. See [docs/CI.md](CI.md).
 
 `.github/workflows/release.yml` is separate, `workflow_dispatch` only, and
 dry-run only; see [docs/RELEASE-PREPARATION.md](RELEASE-PREPARATION.md).
