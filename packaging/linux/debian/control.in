@@ -1,0 +1,16 @@
+Package: sigilnest
+Version: @DEBVERSION@
+Architecture: @DEBARCH@
+Maintainer: SigilNest Contributors <sigilnest@users.noreply.github.com>
+Installed-Size: @INSTALLED_SIZE@
+Depends: @DEPENDS@
+Section: games
+Priority: optional
+Homepage: https://sigilnest.com
+Description: Open-source cross-platform Minecraft launcher
+ SigilNest is an open-source Minecraft launcher built with a Rune-first
+ architecture, a native Rust host, and a Slint graphical interface.
+ .
+ It manages Minecraft instances, Fabric, Quilt, Forge and NeoForge loaders,
+ managed Adoptium Temurin Java runtimes, Microsoft device-code
+ authentication, and local offline accounts.

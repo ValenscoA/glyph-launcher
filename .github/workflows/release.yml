@@ -1,0 +1,180 @@
+# Opt-in release preparation DRY-RUN workflow (M4.4.4).
+#
+# This workflow is intentionally:
+#   - workflow_dispatch ONLY (no push/pull_request/schedule triggers),
+#   - dry-run ONLY: it never creates tags, GitHub Releases, or publishes assets,
+#   - least-privilege: permissions: contents: read, no secrets, no write scopes,
+#   - pinned to immutable action commit SHAs used by the other workflows.
+#
+# Publishing is NOT implemented in this milestone and no publishing hook is
+# present. Any future publishing workflow must be separate, explicitly approved
+# by the repository owner, and gated by GitHub environment protection rules.
+#
+# The default fixture=true exercises the complete dry-run pipeline with clearly
+# labeled synthetic fixtures and uploads the manifest/checksums/report. Set
+# fixture=false and provide newline-separated repo-relative artifacts_dirs to
+# inspect real artifacts available in the checkout; the script fails closed and
+# reports missing platforms/arches/checksums rather than publishing anything.
+name: Release Dry-Run
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to prepare; must match Cargo.toml [package] version"
+        required: true
+        type: string
+      commit:
+        description: "Source commit SHA (7-40 hex); empty uses github.sha"
+        required: false
+        type: string
+        default: ""
+      fixture:
+        description: "Use clearly labeled synthetic fixtures instead of real artifacts"
+        required: false
+        type: boolean
+        default: true
+      reproducibility_check:
+        description: "Compare two portable rebuilds with fixed SOURCE_DATE_EPOCH (skipped if no staged tree)"
+        required: false
+        type: boolean
+        default: false
+      artifacts_dirs:
+        description: "Newline-separated repo-relative artifact directories (ignored when fixture=true)"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-dry-run-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release-dry-run:
+    name: release-dry-run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Syntax and shellcheck release scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          for f in scripts/release/*.sh scripts/release/lib/*.sh; do
+            bash -n "$f"
+          done
+          if command -v shellcheck >/dev/null 2>&1; then
+            shellcheck -x -P SCRIPTDIR \
+              scripts/release/prepare-release.sh \
+              scripts/release/generate-fixtures.sh \
+              scripts/release/check-reproducibility.sh \
+              scripts/release/test-prepare-release.sh \
+              scripts/release/lib/common.sh \
+              scripts/release/lib/artifacts.sh \
+              scripts/release/lib/outputs.sh
+          else
+            echo "shellcheck not installed; bash -n only"
+          fi
+
+      - name: Validate dry-run inputs
+        id: inputs
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_COMMIT: ${{ inputs.commit }}
+          DEFAULT_COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          version="$INPUT_VERSION"
+          if [[ ! "$version" =~ ^[0-9][A-Za-z0-9.+-]{0,63}$ ]]; then
+            echo "invalid version: must match ^[0-9][A-Za-z0-9.+-]{0,63}$" >&2
+            exit 1
+          fi
+          commit="${INPUT_COMMIT:-$DEFAULT_COMMIT}"
+          if [[ ! "$commit" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
+            echo "invalid commit: expected 7-40 hex characters" >&2
+            exit 1
+          fi
+          output="dist/release/${version}-${commit:0:12}-dry-run"
+          {
+            echo "version=$version"
+            echo "commit=$commit"
+            echo "output=$output"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Run release automation self-tests
+        shell: bash
+        run: bash scripts/release/test-prepare-release.sh
+
+      - name: Prepare release dry-run (no publishing)
+        shell: bash
+        env:
+          VERSION: ${{ steps.inputs.outputs.version }}
+          COMMIT: ${{ steps.inputs.outputs.commit }}
+          OUTPUT: ${{ steps.inputs.outputs.output }}
+          INPUT_FIXTURE: ${{ inputs.fixture }}
+          INPUT_REPRO: ${{ inputs.reproducibility_check }}
+          INPUT_ARTIFACTS_DIRS: ${{ inputs.artifacts_dirs }}
+        run: |
+          set -euo pipefail
+          args=(--version "$VERSION" --commit "$COMMIT" --dry-run --output "$OUTPUT")
+          if [[ "$INPUT_FIXTURE" == "true" ]]; then
+            args+=(--fixture)
+          fi
+          if [[ "$INPUT_REPRO" == "true" ]]; then
+            args+=(--reproducibility-check)
+          fi
+          if [[ "$INPUT_FIXTURE" != "true" && -n "$INPUT_ARTIFACTS_DIRS" ]]; then
+            while IFS= read -r dir; do
+              [[ -n "$dir" ]] || continue
+              case "$dir" in
+                /*|*..*)
+                  echo "invalid artifacts dir (must be repo-relative and contain no '..'): $dir" >&2
+                  exit 1
+                  ;;
+              esac
+              args+=(--artifacts-dir "$dir")
+            done <<< "$INPUT_ARTIFACTS_DIRS"
+          fi
+          bash scripts/release/prepare-release.sh "${args[@]}"
+
+      - name: Job summary
+        if: always()
+        shell: bash
+        env:
+          VERSION: ${{ steps.inputs.outputs.version }}
+          COMMIT: ${{ steps.inputs.outputs.commit }}
+          OUTPUT: ${{ steps.inputs.outputs.output }}
+        run: |
+          {
+            echo "### SigilNest release dry-run"
+            echo "- version: \`${VERSION}\`"
+            echo "- commit: \`${COMMIT}\`"
+            echo "- dry-run only: no tags, releases, or publishing"
+          } >> "$GITHUB_STEP_SUMMARY"
+          manifest="${OUTPUT}/release-manifest.json"
+          if [[ -f "$manifest" ]]; then
+            jq -r '"status=`\(.verification.status)` artifacts=`\(.summary.present_artifacts)/\(.summary.expected_slots)` missing_required=`\(.summary.missing_required)` fixture=`\(.fixture)`"' \
+              "$manifest" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload dry-run outputs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sigilnest-release-dry-run
+          path: dist/release/**
+          if-no-files-found: warn
+          retention-days: 14
+          overwrite: true

@@ -1,0 +1,45 @@
+#!/bin/sh
+# SigilNest AppImage entrypoint.
+# Relocation-safe: resolves APPDIR from $0 (or the runtime-provided APPDIR),
+# never from a hardcoded build path. Defaults to the GUI when invoked without
+# arguments and forwards all CLI arguments unchanged.
+set -eu
+
+appimage_resolve_self() {
+    self="$1"
+    hops=0
+    while [ -L "$self" ] && [ "$hops" -lt 40 ]; do
+        target="$(readlink "$self")"
+        case "$target" in
+            /*) self="$target" ;;
+            *) self="$(dirname "$self")/$target" ;;
+        esac
+        hops=$((hops + 1))
+    done
+    dir="$(dirname "$self")"
+    (CDPATH= cd -- "$dir" 2>/dev/null && pwd -P) || printf '%s\n' "$dir"
+}
+
+APPDIR="${APPDIR:-}"
+if [ -z "${APPDIR:-}" ] || [ ! -x "$APPDIR/usr/bin/sigilnest" ]; then
+    APPDIR="$(appimage_resolve_self "$0")"
+fi
+export APPDIR
+
+# Prefer the bundled CLI; keep the caller's PATH otherwise.
+export PATH="$APPDIR/usr/bin:${PATH:-/usr/local/bin:/usr/bin:/bin}"
+
+# Expose bundled desktop data (desktop file, icons, metainfo) without dropping
+# the caller's existing data dirs.
+if [ -n "${XDG_DATA_DIRS:-}" ]; then
+    export XDG_DATA_DIRS="$APPDIR/usr/share:$XDG_DATA_DIRS"
+else
+    export XDG_DATA_DIRS="$APPDIR/usr/share:/usr/local/share:/usr/share"
+fi
+
+# No arguments: launch the GUI. Explicit CLI arguments are forwarded verbatim.
+if [ "$#" -eq 0 ]; then
+    set -- gui
+fi
+
+exec "$APPDIR/usr/bin/sigilnest" "$@"

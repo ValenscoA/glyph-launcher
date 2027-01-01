@@ -1,0 +1,50 @@
+# SigilNest M4.4.4 clean test/build image for Arch Linux.
+# Base image pinned by index digest from scripts/linux/lib/images.lock.
+# The pinned Arch image is amd64-only (images.lock has no arm64 manifest).
+FROM archlinux@sha256:2ae190ae22928877ca9c8c3b6f4843db3462597fea2c376958402e05715f731c AS base
+
+LABEL org.opencontainers.image.title="sigilnest-m444-archlinux" \
+      org.opencontainers.image.description="SigilNest M4.4.4 Arch Linux test and build environment" \
+      sigilnest.m444.distro="archlinux" \
+      sigilnest.m444.base_digest="sha256:2ae190ae22928877ca9c8c3b6f4843db3462597fea2c376958402e05715f731c"
+
+ENV LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8
+
+# Runtime libraries for the SigilNest binaries plus clean-distro package
+# validation tooling. No privileged setup, host mounts or sockets.
+RUN pacman -Sy --noconfirm --needed \
+      ca-certificates \
+      fontconfig freetype2 libxkbcommon wayland libx11 libxcursor libxrandr libxi mesa \
+      binutils file \
+      pacman shadow desktop-file-utils appstream namcap \
+      coreutils findutils gzip xz zstd tar which \
+ && pacman -Scc --noconfirm \
+ && useradd --create-home --uid 1000 --shell /bin/bash tester \
+ && mkdir -p /work \
+ && chown tester:tester /work
+
+WORKDIR /work
+# Unprivileged by default; package installation is run explicitly as uid 0
+# inside a disposable container by scripts/linux/docker/run-clean.sh.
+USER 1000:1000
+CMD ["/bin/bash"]
+
+FROM base AS build
+LABEL sigilnest.m444.role="build"
+USER 0:0
+RUN pacman -Sy --noconfirm --needed \
+      base-devel pkgconf curl git \
+      fontconfig freetype2 libxkbcommon wayland libx11 libxcursor libxrandr libxi mesa \
+ && pacman -Scc --noconfirm
+COPY install-rust.sh /tmp/install-rust.sh
+RUN chmod 0755 /tmp/install-rust.sh
+USER 1000:1000
+ENV RUSTUP_HOME=/home/tester/.rustup \
+    CARGO_HOME=/home/tester/.cargo \
+    PATH=/home/tester/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# rustup-init 1.29.4 is pinned and SHA-256 verified inside install-rust.sh.
+RUN /tmp/install-rust.sh 1.101.0
+
+FROM base AS test
+LABEL sigilnest.m444.role="test"

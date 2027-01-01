@@ -1,0 +1,52 @@
+.TH SIGILNEST 1 "2026-12-31" "SigilNest" "User Commands"
+.SH NAME
+sigilnest \- open-source cross-platform Minecraft launcher
+.SH SYNOPSIS
+.B sigilnest
+[\fIOPTIONS\fR] [\fICOMMAND\fR] [\fIARGS\fR...]
+.SH DESCRIPTION
+SigilNest is an open-source Minecraft launcher built with a Rune-first
+architecture, a native Rust host, and a Slint graphical interface.
+It manages Minecraft instances, Fabric, Quilt, Forge and NeoForge loaders,
+managed Adoptium Temurin Java runtimes, Microsoft device-code authentication,
+and local offline accounts.
+.PP
+User data is stored under
+.I $XDG_DATA_HOME/sigilnest
+(falling back to
+.IR ~/.local/share/sigilnest ).
+.SH OPTIONS
+.TP
+.B \-\-help
+Show command help.
+.TP
+.B \-\-version
+Show the launcher version.
+.TP
+.B \-\-data\-dir \fIPATH\fR
+Use an explicit user data directory.
+.SH COMMANDS
+.TP
+.B gui
+Launch the graphical interface.
+.TP
+.B version
+Show the launcher version.
+.TP
+.B self\-test
+Run the built-in Rune self-tests.
+.TP
+.B accounts \fIlist\fR|\fIstatus\fR|\fIadd\-offline\fR
+Manage Microsoft and local offline accounts.
+.TP
+.B config \fIinit\fR|\fIset\fR
+Manage launcher configuration.
+.SH FILES
+.TP
+.I /usr/share/applications/com.sigilnest.launcher.desktop
+Desktop entry.
+.TP
+.I /usr/share/metainfo/com.sigilnest.launcher.metainfo.xml
+AppStream metadata.
+.SH SEE ALSO
+.BR sigilnest-gui (1)

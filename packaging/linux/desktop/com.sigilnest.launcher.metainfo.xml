@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.sigilnest.launcher</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <name>SigilNest</name>
+  <summary>An open-source, cross-platform Minecraft launcher</summary>
+  <description>
+    <p>
+      SigilNest is an open-source Minecraft launcher built with a Rune-first
+      architecture, a native Rust host, and a Slint graphical interface.
+    </p>
+    <p>
+      It manages Minecraft instances, Fabric, Quilt, Forge and NeoForge
+      loaders, managed Adoptium Temurin Java runtimes, Microsoft device-code
+      authentication and local offline accounts.
+    </p>
+    <ul>
+      <li>Instance management with isolated game directories</li>
+      <li>Fabric, Quilt, Forge and NeoForge loader installation and repair</li>
+      <li>Managed Java runtime download, verification and repair</li>
+      <li>Microsoft account authentication with OS keyring storage</li>
+      <li>Offline accounts and cached offline play</li>
+    </ul>
+  </description>
+  <developer id="com.sigilnest">
+    <name>SigilNest Contributors</name>
+  </developer>
+  <launchable type="desktop-id">com.sigilnest.launcher.desktop</launchable>
+  <url type="homepage">https://sigilnest.com</url>
+  <url type="bugtracker">https://github.com/ValenscoA/sigilnest/issues</url>
+  <provides>
+    <binary>sigilnest</binary>
+  </provides>
+  <categories>
+    <category>Game</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-31"/>
+  </releases>
+</component>

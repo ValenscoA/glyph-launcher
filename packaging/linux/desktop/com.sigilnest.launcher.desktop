@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=SigilNest
+GenericName=Minecraft Launcher
+Comment=An open-source, cross-platform Minecraft launcher
+Exec=sigilnest gui
+TryExec=sigilnest
+Icon=com.sigilnest.launcher
+Terminal=false
+Categories=Game;
+Keywords=Minecraft;Launcher;Game;
+StartupNotify=true
+StartupWMClass=com.sigilnest.launcher

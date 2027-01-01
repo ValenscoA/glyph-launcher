@@ -1,0 +1,148 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sigilnest.com/schemas/release-manifest-1.0.json",
+  "title": "SigilNest release dry-run manifest",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "product",
+    "version",
+    "commit",
+    "short_commit",
+    "dry_run",
+    "fixture",
+    "generated_utc",
+    "verification",
+    "summary",
+    "artifacts",
+    "missing"
+  ],
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "product": { "const": "SigilNest" },
+    "version": { "type": "string" },
+    "commit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "short_commit": { "type": "string" },
+    "dry_run": { "const": true },
+    "fixture": { "type": "boolean" },
+    "generated_utc": { "type": "string" },
+    "source_date_epoch": { "type": ["integer", "null"] },
+    "generator": {
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "version": { "type": "string" }
+      }
+    },
+    "verification": {
+      "type": "object",
+      "required": ["status", "checks", "error_count", "warning_count"],
+      "properties": {
+        "status": { "enum": ["passed", "failed"] },
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "status"],
+            "properties": {
+              "name": { "type": "string" },
+              "status": { "enum": ["passed", "failed", "skipped"] },
+              "detail": { "type": ["string", "null"] }
+            }
+          }
+        },
+        "error_count": { "type": "integer", "minimum": 0 },
+        "warning_count": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "required": [
+        "expected_slots",
+        "present_artifacts",
+        "missing_required",
+        "missing_optional",
+        "synthetic_artifacts"
+      ],
+      "properties": {
+        "expected_slots": { "type": "integer", "minimum": 0 },
+        "present_artifacts": { "type": "integer", "minimum": 0 },
+        "missing_required": { "type": "integer", "minimum": 0 },
+        "missing_optional": { "type": "integer", "minimum": 0 },
+        "synthetic_artifacts": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "artifacts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "filename",
+          "platform",
+          "arch",
+          "platform_arch",
+          "format",
+          "required",
+          "optional",
+          "present",
+          "synthetic",
+          "verification_status"
+        ],
+        "properties": {
+          "filename": { "type": "string" },
+          "platform": { "enum": ["linux", "windows", "macos"] },
+          "arch": { "enum": ["x86_64", "aarch64"] },
+          "platform_arch": { "type": "string" },
+          "format": { "type": "string" },
+          "required": { "type": "boolean" },
+          "optional": { "type": "boolean" },
+          "present": { "type": "boolean" },
+          "synthetic": { "type": "boolean" },
+          "size": { "type": ["integer", "null"] },
+          "sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+          "source_commit": { "type": ["string", "null"] },
+          "metadata_sources": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "build_metadata": { "type": ["object", "null"] },
+          "verification_status": { "enum": ["verified", "failed", "missing"] },
+          "checksum": {
+            "type": ["object", "null"],
+            "properties": {
+              "manifest": { "type": "string" },
+              "verified": { "type": "boolean" }
+            }
+          },
+          "internal_checksum_verified": { "type": ["boolean", "null"] },
+          "binary_sha256_observed": { "type": ["string", "null"] },
+          "build_id": { "type": ["string", "null"] },
+          "notes": { "type": "string" }
+        }
+      }
+    },
+    "missing": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["platform", "arch", "platform_arch", "format", "filename", "required", "optional", "reason"],
+        "properties": {
+          "platform": { "type": "string" },
+          "arch": { "type": "string" },
+          "platform_arch": { "type": "string" },
+          "format": { "type": "string" },
+          "filename": { "type": "string" },
+          "required": { "type": "boolean" },
+          "optional": { "type": "boolean" },
+          "reason": { "type": "string" }
+        }
+      }
+    },
+    "checksum_manifests": { "type": "array" },
+    "build_metadata_by_platform": { "type": "array" },
+    "reproducibility": { "type": "object" },
+    "real_artifacts_gap": { "type": "array" },
+    "errors": { "type": "array" },
+    "warnings": { "type": "array" }
+  }
+}
