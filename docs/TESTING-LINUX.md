@@ -335,6 +335,36 @@ removal, data preservation, legacy migration, and fixture-based launcher
 commands. Missing artifacts or unavailable external tooling are `[SKIP]` with
 the exact reason, never a pass.
 
+#### Lifecycle skipped checks (20/20 reconciled)
+
+The 20 `[SKIP]` entries in the `--format all` run are all environmental
+(tool not installed in that rootfs/host), not-applicable (format has no
+package-manager operation), or covered by another verification path. None is
+an unverified failure. Exact log lines and reconciliation:
+
+| # | Lifecycle skip line | Reconciliation |
+| --- | --- | --- |
+| 1 | `portable:appstreamcli-validate: appstreamcli not installed on host` | Environment. AppStream validated by `test-desktop.sh` (`appstreamcli validate --no-net` + `validate-tree` in ubuntu2404 rootfs, both PASS) and `test-deb.sh` ubuntu2204 (`appstreamcli-validate` PASS). |
+| 2 | `portable:prerelease-ordering: portable tar.gz archive has no package-manager version database; prerelease ordering verified for deb/rpm/arch` | Not applicable. Portable archive has no version database; prerelease ordering is verified for deb/rpm/Arch lifecycle upgrades (`0.1.0~alpha.3` -> `~alpha.4` -> `0.1.0`; Arch `alpha.3` -> `0.1.0`). |
+| 3 | `portable:purge: portable tar.gz has no package-manager purge operation; user data is XDG-owned and preserved` | Not applicable. No package-manager purge exists; removal/data-preservation checks PASS and user data is XDG-owned. |
+| 4 | `portable:appstreamcli-validate: appstreamcli not installed in this environment` | Environment (duplicate isolated-environment probe of #1). Same coverage: `test-desktop.sh` and ubuntu2204 `test-deb.sh` PASS. |
+| 5 | `appimage:appstreamcli-validate: appstreamcli not installed on host` | Environment. Same AppStream validation coverage as #1. |
+| 6 | `appimage:upgrade-from-earlier: appimagetool unavailable on host; reinstall/corruption verified instead` | Environment/not applicable. AppImage has no package-manager upgrade; reinstall/corruption checks PASS, and `test-appimage.sh` verifies relocation/read-only/extract-and-run. |
+| 7 | `appimage:prerelease-ordering: AppImage has no package-manager version database; prerelease ordering verified for deb/rpm/arch` | Not applicable; covered by deb/rpm/Arch upgrade ordering (#2). |
+| 8 | `appimage:purge: AppImage has no package-manager purge operation; user data is XDG-owned and preserved` | Not applicable; XDG data preserved. |
+| 9 | `appimage:appstreamcli-validate: appstreamcli not installed in this environment` | Environment (duplicate isolated-environment probe of #5); covered by desktop/ubuntu2204 validation. |
+| 10 | `appimage:relocated-binary: entrypoint requires its surrounding tree; full-tree relocation checked by format runner` | Covered. `test-appimage.sh` verifies full-tree relocation, Unicode/space paths and read-only operation. |
+| 11 | `deb:debian12:desktop-file-validate: desktop-file-validate not installed in rootfs` | Environment. Desktop entry validated on host/staged (`test-desktop.sh`) and in ubuntu2204 (`test-deb.sh` PASS); same shared desktop file is packaged in all debs. |
+| 12 | `deb:debian12:appstreamcli-validate: appstreamcli not installed in rootfs` | Environment. AppStream validated in ubuntu2404 (`test-desktop.sh`) and ubuntu2204 (`test-deb.sh` PASS); same shared metainfo file is packaged in all debs. |
+| 13 | `deb:debian12:lintian: lintian not installed in rootfs` | Environment. `lintian` PASS on ubuntu2204 lifecycle (`deb:ubuntu2204:lintian: no lintian errors`) and in `test-deb.sh` upgrade builds (`lintian: no errors, 0 warning(s)`). |
+| 14 | `deb:debian12:desktop-file-validate: desktop-file-validate not installed in this environment` | Environment (duplicate isolated-environment probe of #11); covered by host/ubuntu2204 validation. |
+| 15 | `deb:debian12:appstreamcli-validate: appstreamcli not installed in this environment` | Environment (duplicate isolated-environment probe of #12); covered by ubuntu2404/ubuntu2204 validation. |
+| 16 | `rpm:fedora45:appstreamcli-validate: appstreamcli not installed in rootfs` | Environment. AppStream validated via `test-desktop.sh` ubuntu2404 and `test-deb.sh` ubuntu2204; same shared metainfo is packaged in the RPM. |
+| 17 | `rpm:fedora45:purge: rpm package manager has no purge operation; removal already verified to preserve XDG user data` | Not applicable. `dnf remove` verified to preserve XDG data. |
+| 18 | `rpm:fedora45:appstreamcli-validate: appstreamcli not installed in this environment` | Environment (duplicate isolated-environment probe of #16); covered by desktop/ubuntu2204 validation. |
+| 19 | `arch:archlinux:purge: arch package manager has no purge operation; removal already verified to preserve XDG user data` | Not applicable. `pacman -R` removal verified to preserve XDG data. |
+| 20 | `flatpak:prerelease-ordering: earlier Flatpak bundle not built in this run; reinstall/uninstall lifecycle verified` | Partial/not applicable. No earlier Flatpak bundle in the 0.1.0 run; reinstall/uninstall/data-preservation verified. |
+
 In CI, `scripts/linux/ci/run-lifecycle.sh --arch <arch> --output-dir
 dist/linux/out` runs the shared lifecycle suite for portable, appimage, deb,
 rpm, and x86_64 arch artifacts in the package job.

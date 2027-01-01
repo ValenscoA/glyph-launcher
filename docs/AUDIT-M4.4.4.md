@@ -58,7 +58,7 @@ Status categories: **Implemented**, **Locally verified**, **Container
 | Runtime across 8 distros | Implemented; Locally verified; Container(rootfs) verified | 96 pass/0 fail (Ubuntu 22.04/24.04/26.04, Debian 12/13, Fedora 44/45, Arch); `--help`/`version`/`self-test`/`accounts status` |
 | Java management | Implemented; Locally verified | 25 pass/0 fail/2 skip (live Temurin 21 install/repair/remove, fake JDK 17, host Java 25; Java 8/17 discovery not installed) |
 | Keyring / Secret Service | Implemented; Locally verified | 10 pass/0 fail (no-DBus/dead-bus graceful errors; disposable dbus-run-session + gnome-keyring roundtrip) |
-| Lifecycle/regression suite | Implemented; Locally verified; Container(rootfs) verified | 673 pass/0 fail/20 skip across portable/AppImage/deb/rpm/Arch/Flatpak |
+| Lifecycle/regression suite | Implemented; Locally verified; Container(rootfs) verified | 673 pass/0 fail/20 skip across portable/AppImage/deb/rpm/Arch/Flatpak; all 20 skips reconciled in `docs/TESTING-LINUX.md` §3.8 (environmental/not-applicable/covered elsewhere) |
 | Orchestrator (`test-linux-local.sh`) | Implemented; Locally verified | `--all --backend rootfs` passed all 7 formats (portable 32, AppImage 32/2, deb 298/6, rpm 108/2, Arch 126/2, Flatpak 30/3, desktop 32/1 after short-TMPDIR fix) |
 | Security/content audit (`audit-packages.sh`) | Implemented; Locally run (post-remap) | Final rerun: 264 pass/0 fail/0 skip against rebuilt artifacts (commit `34cc092`) |
 | Release dry-run (`prepare-release.sh`) | Implemented; Locally verified | Fixture dry-run passes 19/19 synthetic artifacts; real-artifact dry-run with hosted Linux artifacts verifies 11/11 and fails closed on missing Windows 4 + macOS arm64 2 (+2 optional Intel); negative tests reject mixed/corrupt/duplicate/unknown/missing; reproducibility check passes for two portable rebuilds |
@@ -112,7 +112,7 @@ under `dist/linux/reports/`.
 | `test-runtime.sh` | 96 passed, 0 failed, 0 skipped | 8 distros; glibc 2.35 floor; ELF audit; zero `/work/` paths |
 | `test-java.sh` | 25 passed, 0 failed, 2 skipped | live Temurin 21; fake JDK 17; host Java 25; Java 8/17 discovery absent |
 | `test-keyring.sh` | 10 passed, 0 failed, 0 skipped | no-DBus/dead-bus; disposable keyring roundtrip |
-| `test-lifecycle.sh` | 673 passed, 0 failed, 20 skipped | synthetic fixtures; install/upgrade/remove/data preservation/legacy migration across all formats |
+| `test-lifecycle.sh` | 673 passed, 0 failed, 20 skipped | synthetic fixtures; install/upgrade/remove/data preservation/legacy migration across all formats; 20 skips reconciled in `docs/TESTING-LINUX.md` §3.8 |
 | `test-linux-local.sh --all` | 7/7 formats passed | portable 32/0/0; AppImage 32/0/2; deb 298/0/6; rpm 108/0/2; Arch 126/0/2; Flatpak 30/0/3; desktop 32/0/1 (after short-TMPDIR fix) |
 | `audit-packages.sh` | 264 PASS, 0 FAIL, 0 SKIP | rebuilt artifacts; no credentials/build paths/setuid/symlinks/scripts |
 | `prepare-release.sh --fixture` | passed (19/19 synthetic artifacts, 0 errors/warnings) | output under `dist/release/final-fixture/` |
